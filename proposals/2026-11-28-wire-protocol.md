@@ -1,0 +1,360 @@
+# Wire protocol - PearCare v1
+
+**Status**: Draft 2026-11-28. Approval per Constitution §3 = Tim commits this
+proposal. No code exists and no peers exist, so v1 is the forward-compat floor.
+
+**Goal**: Define how PearCare stores, links and shares care data so that it
+works fully for one person on one phone, and so that linking own devices,
+sharing with family ("Can see" or "Can help") and an opt-in seeder can be
+turned on later without changing the data.
+
+**Tier**: T3. New protocol, new pairing surfaces, key management (mnemonic
+identity) and the first share in the suite where someone other than the owner
+can write. Built on `@peerloom/core` and `@peerloom/device-link`.
+
+**Inputs**: `PLAN.md`, `DECISIONS.md` 2026-11-28, and Tim's answers of
+2026-11-28: sharing has two roles (See and Help), recovery is optional and
+lives in Settings and the PeerLoom Seeder is supported from the start, off by
+default.
+
+---
+
+## The design in brief
+
+Three kinds of base, each its own Autobase with its own encryption key:
+
+1. **Personal base** (device-link). One per person. Replicated only across
+   that person's own devices. Holds the list of their profiles and their own
+   settings that should follow them to a new phone.
+2. **Care base**. One per profile (myself, a child, a pet). Holds the care plan
+   (pills, movement, eating) and the log of what was done. Writers are the
+   owner's own devices and anyone given **Can help**.
+3. **View base**. One per **Can see** person per profile. Holds only what the
+   owner chose to show that person. Only the owner's devices write to it. The
+   viewer never gets the care base key.
+
+With no sharing turned on, a person has a personal base and one care base,
+both on one phone, and nothing is announced to anyone except their own devices.
+
+Why two sharing shapes: a helper has to edit the real plan (an adult child
+entering a parent's pills), so they must be inside the care base. A viewer
+should see "took morning pills" without seeing weight or notes, and the only
+way to keep data from a peer is to never give them the key. This is PearPetal's
+proven shape (private base plus owner-written projection) with a writer role
+added.
+
+---
+
+## Scope
+
+In scope:
+- The three base kinds, how each is created, encrypted, found and joined.
+- Invite grammars: own-device link, helper invite, viewer invite.
+- Hyperbee keys and apply rules for each base kind.
+- Member roles and who may add, change or remove them.
+- How each device turns the plan into reminders.
+- Recovery, backup file and the opt-in seeder at the level the data needs.
+
+Out of scope for v1:
+- Profiles other than "Looking after myself" in the UI. The data carries a
+  profile kind from the start so child, pet and someone-else profiles are
+  additive.
+- Alerts to family when a dose is missed. Possible later without a server
+  (the family member's phone can see the plan and the log), but not in v1.
+- Photos, documents and free-text notes shared with viewers.
+- Health platform import (Apple Health, Health Connect).
+- Medical advice of any kind. Reminders and general tips only.
+
+---
+
+## Compat
+
+No prior peers. Every replicated row carries `v: 1`. Additive changes within
+v1 (new optional fields, new row families) are free. A new required field or a
+change to apply rules bumps to `v: 2` with translation in the apply step. The
+base keys and encryption keys are the breaking layer under the rows: changing
+them is a migration to new bases, not a version bump.
+
+---
+
+## Design
+
+### 1. Identity
+
+- `@peerloom/device-link` provides the person's identity: a SLIP-48 mnemonic
+  root, created silently at first open. Setup never shows the phrase.
+- Rows in care and view bases are signed with `@peerloom/core`'s per-device
+  keypair, the same "coexist" shape PearPetal and PearList use
+  (`pearpetal/proposals/2026-07-12-adopt-device-link.md`). Each device is a
+  separate writer and a separate member row.
+- The owner's devices are tied together by the personal base, so the app can
+  show "Mom's phone" and "Mom's tablet" as one person.
+
+### 2. The bases
+
+**Personal base**: device-link's personal Autobase, namespaced `personal`.
+Created at first open. Own devices join through device-link pairing (§3a).
+
+**Care base** (`care:{profileId}`): a core group, created when the person
+finishes the first setup question. Encrypted with a random 32-byte key made at
+creation. The creating device is the bootstrap writer. Own devices are added
+through device-link's `groupPlugin` (the PearList shape: linking a device
+makes it a writer on every care base the person owns). Helpers are added
+through a helper invite (§3b).
+
+**View base** (`view:{profileId}:{viewerPubkey}`): a core group created when
+the owner invites a viewer. Its own random 32-byte encryption key, not derived
+from anything else. Owner devices write; the viewer is admitted as a writer at
+the Autobase layer only so their identity is bound, and every viewer-authored
+row except their own `member:` row is rejected (§5).
+
+### 3. Invites
+
+All links use the `/care/` path prefix on `peerloomllc.com`, with a
+`pear://pearcare/...` fallback scheme.
+
+**a. Own-device link** (device-link pair link)
+```
+pear://pearcare/pair?...   (device-link's pair link grammar)
+```
+- Shown as a QR between two of the person's own devices, never forwarded.
+- Hands over the identity, so it is short-lived (10 minutes) and single use.
+- After pairing, `groupPlugin` admits the new device to every care base and
+  every view base the person owns.
+
+**b. Helper invite** (Can help)
+```
+https://peerloomllc.com/care/help?base={hex(careBaseKey)}&enc={hex(careEncKey)}&inv={hex(inviteId)}&owner={hex(pubkey)}&ts={issuedMs}
+```
+- Gives full read access to the care base, so the app says so plainly before
+  making it: "They will see everything in this profile and can change it."
+- Single use (`inv`) and short-lived (24 hours). A second join with the same
+  `inv` is rejected.
+- Admission needs the owner's confirmation: the joiner appears as "waiting"
+  and an owner device must approve before core's `addWriter` runs
+  (the gated admission PearPetal adopted, `2026-07-09-addwriter-gating.md`).
+  Until then the joiner can read nothing new beyond what the link already
+  allows, and can write nothing.
+
+**c. Viewer invite** (Can see)
+```
+https://peerloomllc.com/care/see?base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&owner={hex(pubkey)}&ts={issuedMs}
+```
+- Carries the view base only. The absence of the care base key is the privacy
+  boundary.
+- What the viewer sees is set by the scope the owner chose (§6), enforced by
+  what owner devices write, not by the viewer's app.
+
+### 4. Hyperbee keys
+
+**Local only (never replicated):**
+
+| Key | Value |
+| --- | --- |
+| `identity` | core per-device keypair |
+| `remind:local` | `{ [profileId]: { on: boolean, quietStart?, quietEnd? }, updatedAt }` whether THIS device rings for each profile |
+| `schedule:cache` | the OS notification ids this device scheduled, so they can be cancelled |
+
+**Personal base (own devices):**
+
+| Key | Value |
+| --- | --- |
+| `profile:{profileId}` | `{ profileId, kind, careBaseKey, careEncKey, createdAt, archived?, v: 1, sig }` |
+| `pref:{profileId}` | `{ voice: 'caring'|'nagging'|'snarky'|'plain', textSize?, updatedAt, v: 1, sig }` |
+| `view:{profileId}:{viewerPubkey}` | `{ viewBaseKey, viewEncKey, scope, label?, createdAt, revoked?, v: 1, sig }` the owner's list of viewers |
+| `seeders` | `{ list: [...], updatedAt, v: 1, sig }` seeders this person chose (§9) |
+
+**Care base (owner devices and helpers):**
+
+| Key | Value |
+| --- | --- |
+| `profile` | `{ kind: 'self'|'child'|'pet'|'other', name, createdAt, updatedAt, v: 1, sig }` singleton |
+| `member:{pubkey}` | `{ pubkey, role: 'owner'|'helper', displayName?, addedBy, addedAt, updatedAt, removed?, v: 1, sig }` |
+| `item:{itemId}` | `{ itemId, type: 'pill'|'move'|'eat'|'check', name, detail?, schedule, active, updatedAt, deleted?, by, v: 1, sig }` a thing in the care plan |
+| `log:{yyyymmdd}:{itemId}:{slot}` | `{ status: 'done'|'skipped', at, by, updatedAt, deleted?, v: 1, sig }` one row per reminder occurrence |
+| `about` | `{ weightKg?, heightCm?, updatedAt, v: 1, sig }` singleton, optional |
+
+`schedule` is `{ times: ['08:00', '20:00'], days?: [1..7], everyHours?: n, start?, end? }`
+in the profile's local time. `slot` is the scheduled time (`0800`) or `x` for
+an unscheduled entry. Keying the log by occurrence means two devices (or the
+owner and a helper) marking the same 8:00 pill write the same key and settle
+by last-writer-wins, with no duplicate.
+
+`itemId` is random (`ids` module). Dates are fixed-width so scans come back in
+order.
+
+**View base (owner devices write):**
+
+| Key | Value |
+| --- | --- |
+| `share:meta` | `{ ownerName, profileKind, scope, createdAt, v: 1 }` singleton |
+| `member:{pubkey}` | viewer's self-signed `{ pubkey, displayName?, updatedAt, sig }` |
+| `day:{yyyymmdd}` | `{ date, entries: [{ label, type, slot, status }], updatedAt, v: 1, sig }` |
+
+`day:` rows are built by owner devices from the care base and contain only
+what the scope allows. Raw `item:`, `log:` and `about` rows never appear in a
+view base.
+
+### 5. Apply rules
+
+**Care base:**
+
+- `profile`: owner role only. LWW on `updatedAt`.
+- `member:{pubkey}`:
+  - Adding, changing a role or setting `removed`: owner role only.
+  - A member may update only `displayName` on their own row.
+  - The bootstrap device is `owner` from creation. Devices added through
+    `groupPlugin` are written as `owner` by an existing owner device.
+  - Helpers can never write `role: 'owner'`, so a helper cannot promote
+    themselves or remove the owner.
+  - Setting `removed` also drives core's `revokeWriter` through
+    `authorizeRevoke` (owner role only).
+- `item:` and `log:`: owner and helper roles. LWW on `updatedAt`. `deleted:
+  true` is a tombstone; a newer non-deleted write un-deletes, the suite rule.
+  `by` must equal the signing pubkey.
+- `about`: owner and helper roles (a helper sees it anyway).
+- Any row from a pubkey with no current member row, or a removed one, is
+  ignored.
+
+**View base:**
+
+- `share:meta` and `day:`: owner devices only (a pubkey listed as `owner` in the
+  care base the view comes from, checked through the signed owner device list
+  copied into `share:meta` at creation and kept current by owner devices).
+- `member:{pubkey}`: self-written by that pubkey only, `displayName` only.
+- Everything else from the viewer is rejected.
+
+All rows are canonical-JSON signed and checked in apply before the view is
+updated (`@peerloom/core` `records`). `updatedAt` more than 5 minutes in the
+future by the local clock is rejected.
+
+### 6. What a viewer sees (scope)
+
+Chosen per viewer when the invite is made:
+
+| Scope | Shows |
+| --- | --- |
+| `pills` | Each pill time as "Morning pills: taken / not yet / skipped". No pill names. |
+| `pills-named` | The same with pill names. |
+| `daily` | Pills (named or not, the owner picks) plus movement and eating check-ins. |
+
+Weight, height and the full plan are never in a view base in v1. Widening a
+scope makes a new view base and a new invite; narrowing or revoking is §8.
+
+### 7. Reminders
+
+- Each device turns the care plan into OS-scheduled local notifications. There
+  is no server and no push. Scheduling is shell-side; the worklet tells the
+  shell what to schedule after every plan change it applies.
+- Only devices with `remind:local[profileId].on` ring. The first owner device
+  is on. A newly linked own device asks. A helper's device is off by default,
+  since the helper is not the one taking the pills.
+- "Took it" on any device writes the `log:` row; every other device cancels
+  that reminder when the row arrives.
+- Voice lines are app constants keyed by profile kind, reminder type and voice.
+  The chosen voice is in `pref:{profileId}`. No lines cross the wire.
+- How exact alarms behave on Android (battery saving, the TCL against stock
+  Android) and what iOS allows is the reminder spike in `TODO.md`. This
+  proposal fixes only the data the scheduler reads.
+
+### 8. Removing people and its limits
+
+**Viewer**: mark `revoked` in the personal base, stop announcing that view
+base and abandon it (PearPetal's rule). A new share makes a fresh base and key.
+
+**Helper**: an owner device sets `removed` on their member row, which drives
+`revokeWriter`. Their later writes are ignored.
+
+What removal cannot do, and the UI must say plainly: take back what the person
+already copied. A removed helper still holds the care base key, so they could
+keep reading new data replicated to them until the base is moved. v1 therefore
+offers "Remove and start fresh" on helper removal: owner devices create a new
+care base with a new key, copy the current plan and log into it, re-admit the
+remaining owner devices and helpers then abandon the old one. See open
+question 1.
+
+### 9. Swarm topics and seeders
+
+- Every base's topic is `blake2b(baseKey)` (core standard), with the encryption
+  key kept separate so a blind seeder can hold the data without reading it.
+- The personal base is announced only by own devices. A care base is announced
+  by its members' devices. A view base by owner devices and its viewer.
+- No global topic and no directory.
+- Seeders: off by default. In Settings the person can pair a PeerLoom Seeder
+  they choose, after one plain warning about what its owner can see (that the
+  bases exist and grow, and device addresses, but not the data). The chosen
+  seeders are listed in the personal base `seeders` row and back up the
+  personal base and the person's care bases through core's `seeding` module.
+  A view base is backed up only if the owner turns it on for that viewer,
+  which lets family get check-ins when the owner's phone is off.
+- Whether the app name is sent to the seeder: same switch as PearPetal, default
+  on (DECISIONS 2026-10-14 there).
+
+### 10. Recovery and backup
+
+Per Tim's answer: setup never asks. In Settings:
+
+- **Recovery phrase**: device-link's mnemonic, shown on request with a plain
+  explanation. Restoring it on a new phone recovers the personal base and,
+  through it, every care base, as long as some copy still exists (another own
+  device, a helper's device or a seeder).
+- **Backup file**: JSON export of every profile's plan and log, optional
+  password (PearPetal's Argon2id + secretbox format,
+  `2026-07-10-encrypted-backups.md`). Saved where the person chooses, never
+  uploaded.
+
+A helper's device or a second own device already holds a full copy, so for
+many people a lost phone loses nothing even without the phrase.
+
+---
+
+## Verify
+
+- `node --test` round trips for the three invite grammars, including stale
+  `ts`, reused `inv`, missing fields and a viewer link that carries any care
+  base field.
+- Apply rule tests:
+  - helper cannot write `role: 'owner'`, change another member or `profile`;
+  - removed member's rows are ignored;
+  - viewer-authored rows other than its own `member:` are rejected;
+  - `day:` rows in a view base never carry weight, height or fields outside
+    the scope;
+  - two writers marking the same `log:` occurrence settle to one row.
+- Reminder plan tests: a plan with times and days produces the expected
+  occurrences across a daylight saving change.
+- One-phone smoke: set up "Looking after myself" with no network and confirm
+  every feature works.
+- Own-device smoke: link a second device, confirm it joins every care base and
+  asks before ringing.
+- Helper smoke (emulator plus the TCL, rule 15): helper joins, owner approves,
+  helper adds a pill, the owner's phone schedules it; owner removes the helper
+  with "start fresh" and the helper stops receiving data.
+- Viewer smoke: each scope shows only what it should; revoke stops updates.
+- Seeder smoke: with the owner's phone off, a viewer gets the day's check-ins
+  through a paired seeder.
+
+`npm run verify` is defined in the app's `CLAUDE.md` when it is scaffolded,
+matching PearPetal and PearList.
+
+## Rollback
+
+Unshipped, so rollback is a code revert until the first public build. After
+that, row changes need `v: 2` translation, and key or base changes need a
+migration to new bases.
+
+## Open questions
+
+1. **Helper removal: start fresh by default?** Recommended yes: removing a
+   helper always moves the profile to a new base, so the removed person stops
+   getting new data. The cost is a short re-sync for everyone left. The
+   alternative is to only stop their edits and offer "start fresh" as a
+   separate button.
+2. **Can a helper invite other people?** Recommended no in v1: only the owner
+   adds helpers and viewers, so the person whose data it is always decides.
+3. **Can a helper turn on reminders for themselves?** Recommended yes, off by
+   default, e.g. a parent's helper who wants the 8:00 reminder as well. It is
+   only a device-local setting, so it changes nothing on the wire.
+4. **More than one profile per install in the first release?** The data allows
+   it. Recommended: the first release builds only "Looking after myself", so
+   the UI offers one profile and adds the picker for more once the second
+   profile kind ships.
