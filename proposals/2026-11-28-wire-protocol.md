@@ -1,7 +1,7 @@
 # Wire protocol - PearCare v1
 
-**Status**: Draft 2026-11-28. Approval per Constitution §3 = Tim commits this
-proposal. No code exists and no peers exist, so v1 is the forward-compat floor.
+**Status**: Open questions answered by Tim 2026-11-28 (see the end). Approval
+per Constitution §3 = Tim merges this proposal. No code exists and no peers exist, so v1 is the forward-compat floor.
 
 **Goal**: Define how PearCare stores, links and shares care data so that it
 works fully for one person on one phone, and so that linking own devices,
@@ -248,7 +248,8 @@ scope makes a new view base and a new invite; narrowing or revoking is §8.
   shell what to schedule after every plan change it applies.
 - Only devices with `remind:local[profileId].on` ring. The first owner device
   is on. A newly linked own device asks. A helper's device is off by default,
-  since the helper is not the one taking the pills.
+  since the helper is not the one taking the pills, and the helper can turn it
+  on for their own phone.
 - "Took it" on any device writes the `log:` row; every other device cancels
   that reminder when the row arrives.
 - Voice lines are app constants keyed by profile kind, reminder type and voice.
@@ -267,11 +268,12 @@ base and abandon it (PearPetal's rule). A new share makes a fresh base and key.
 
 What removal cannot do, and the UI must say plainly: take back what the person
 already copied. A removed helper still holds the care base key, so they could
-keep reading new data replicated to them until the base is moved. v1 therefore
-offers "Remove and start fresh" on helper removal: owner devices create a new
-care base with a new key, copy the current plan and log into it, re-admit the
-remaining owner devices and helpers then abandon the old one. See open
-question 1.
+keep reading new data replicated to them until the base is moved. So removing
+a helper always starts fresh: owner devices create a new care base with a new
+key, copy the current plan and log into it, re-admit the remaining owner
+devices and helpers, update `profile:{profileId}` in the personal base, then
+abandon the old one. View bases are rebuilt from the new care base. The removed
+helper keeps whatever they had copied before removal, and the UI says so.
 
 ### 9. Swarm topics and seeders
 
@@ -344,17 +346,15 @@ migration to new bases.
 
 ## Open questions
 
-1. **Helper removal: start fresh by default?** Recommended yes: removing a
-   helper always moves the profile to a new base, so the removed person stops
-   getting new data. The cost is a short re-sync for everyone left. The
-   alternative is to only stop their edits and offer "start fresh" as a
-   separate button.
-2. **Can a helper invite other people?** Recommended no in v1: only the owner
-   adds helpers and viewers, so the person whose data it is always decides.
-3. **Can a helper turn on reminders for themselves?** Recommended yes, off by
-   default, e.g. a parent's helper who wants the 8:00 reminder as well. It is
-   only a device-local setting, so it changes nothing on the wire.
-4. **More than one profile per install in the first release?** The data allows
-   it. Recommended: the first release builds only "Looking after myself", so
-   the UI offers one profile and adds the picker for more once the second
-   profile kind ships.
+All answered by Tim 2026-11-28, each as recommended:
+
+1. **Helper removal starts fresh: yes, always.** Removing a helper moves the
+   profile to a new care base (§8). No separate button.
+2. **Helpers inviting others: no.** Only owner devices add helpers and
+   viewers. Enforced in apply: `member:` rows with a new pubkey are accepted
+   only from owner role.
+3. **Helper reminders: yes, off by default.** A device-local switch on the
+   helper's phone (§7). No wire change.
+4. **Profiles in the first release: one.** Only "Looking after myself" is
+   built, so the UI shows one profile. The data allows several from v1, so
+   adding the picker later needs no migration.
