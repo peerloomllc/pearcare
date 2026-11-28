@@ -1,0 +1,150 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const b4a = require('b4a')
+const { generateKeypair } = require('@peerloom/core/identity')
+const { signValue } = require('@peerloom/core/records')
+const wire = require('../src/careWire')
+
+const hex = (k) => b4a.toString(k.publicKey, 'hex')
+const owner = generateKeypair()
+const helper = generateKeypair()
+const stranger = generateKeypair()
+const OWNER = hex(owner)
+const HELPER = hex(helper)
+
+let clock = 1_700_000_000_000
+function row (kp, value, at) {
+  return signValue({ ...value, v: 1, signer: hex(kp), updatedAt: at ?? ++clock }, kp.secretKey)
+}
+const ownerMember = row(owner, { pubkey: OWNER, role: 'owner', addedBy: OWNER, addedAt: 1 })
+const helperMember = row(owner, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2 })
+const NOW = 1_800_000_000_000
+const ctxFor = (signerMember, anyMember = true) => ({ signerMember, anyMember, now: NOW })
+
+const ITEM_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+const pill = (kp, extra = {}, at) => row(kp, { itemId: ITEM_ID, type: 'pill', name: 'Blood pressure', schedule: { times: ['08:00'] }, active: true, by: hex(kp), ...extra }, at)
+
+test('bootstrap: the first member row must be a self-signed owner', () => {
+  assert.equal(wire.careDecision('member:' + OWNER, ownerMember, undefined, ctxFor(undefined, false)), 'accept')
+  // Someone else claiming to be the first owner of my key.
+  const forged = row(stranger, { pubkey: OWNER, role: 'owner', addedBy: OWNER, addedAt: 1 })
+  assert.equal(wire.careDecision('member:' + OWNER, forged, undefined, ctxFor(undefined, false)), 'reject')
+  // A self-signed bootstrap as helper is not a bootstrap.
+  const asHelper = row(owner, { pubkey: OWNER, role: 'helper', addedBy: OWNER, addedAt: 1 })
+  assert.equal(wire.careDecision('member:' + OWNER, asHelper, undefined, ctxFor(undefined, false)), 'reject')
+})
+
+test('after bootstrap a stranger cannot add itself', () => {
+  const self = row(stranger, { pubkey: hex(stranger), role: 'owner', addedBy: hex(stranger), addedAt: 3 })
+  assert.equal(wire.careDecision('member:' + hex(stranger), self, undefined, ctxFor(undefined)), 'reject')
+})
+
+test('an owner can add a helper', () => {
+  assert.equal(wire.careDecision('member:' + HELPER, helperMember, undefined, ctxFor(ownerMember)), 'accept')
+})
+
+test('a helper cannot write role owner, for itself or anyone', () => {
+  const promote = row(helper, { pubkey: HELPER, role: 'owner', addedBy: OWNER, addedAt: 2 })
+  assert.equal(wire.careDecision('member:' + HELPER, promote, helperMember, ctxFor(helperMember)), 'reject')
+  const newOwner = row(helper, { pubkey: hex(stranger), role: 'owner', addedBy: HELPER, addedAt: 5 })
+  assert.equal(wire.careDecision('member:' + hex(stranger), newOwner, undefined, ctxFor(helperMember)), 'reject')
+  const removeOwner = row(helper, { pubkey: OWNER, role: 'owner', addedBy: OWNER, addedAt: 1, removed: true })
+  assert.equal(wire.careDecision('member:' + OWNER, removeOwner, ownerMember, ctxFor(helperMember)), 'reject')
+})
+
+test('a helper may change only its own displayName', () => {
+  const rename = row(helper, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, displayName: 'Sam' })
+  assert.equal(wire.careDecision('member:' + HELPER, rename, helperMember, ctxFor(helperMember)), 'accept')
+})
+
+test('a helper cannot change the profile row', () => {
+  const p = row(helper, { kind: 'self', name: 'Mum', createdAt: 1 })
+  assert.equal(wire.careDecision('profile', p, undefined, ctxFor(helperMember)), 'reject')
+  const o = row(owner, { kind: 'self', name: 'Mum', createdAt: 1 })
+  assert.equal(wire.careDecision('profile', o, undefined, ctxFor(ownerMember)), 'accept')
+})
+
+test('owner and helper can write items; by must equal the signer', () => {
+  assert.equal(wire.careDecision('item:' + ITEM_ID, pill(owner), undefined, ctxFor(ownerMember)), 'accept')
+  assert.equal(wire.careDecision('item:' + ITEM_ID, pill(helper), undefined, ctxFor(helperMember)), 'accept')
+  assert.equal(wire.careDecision('item:' + ITEM_ID, pill(helper, { by: OWNER }), undefined, ctxFor(helperMember)), 'reject')
+})
+
+test('a removed member and a non-member are ignored', () => {
+  const removed = { ...helperMember, removed: true }
+  assert.equal(wire.careDecision('item:' + ITEM_ID, pill(helper), undefined, ctxFor(removed)), 'reject')
+  assert.equal(wire.careDecision('item:' + ITEM_ID, pill(stranger), undefined, ctxFor(undefined)), 'reject')
+})
+
+test('a tampered row is rejected', () => {
+  const r = pill(owner)
+  assert.equal(wire.careDecision('item:' + ITEM_ID, { ...r, name: 'Something else' }, undefined, ctxFor(ownerMember)), 'reject')
+})
+
+test('a row too far in the future is rejected', () => {
+  const r = pill(owner, {})
+  const future = signValue({ ...r, sig: undefined, updatedAt: NOW + 10 * 60 * 1000 }, owner.secretKey)
+  assert.equal(wire.careDecision('item:' + ITEM_ID, future, undefined, ctxFor(ownerMember)), 'reject')
+})
+
+test('log occurrences settle by last writer wins', () => {
+  const key = wire.logKey('20261128', ITEM_ID, '0800')
+  const early = row(owner, { status: 'done', at: 1, by: OWNER }, 1000)
+  const late = row(helper, { status: 'skipped', at: 2, by: HELPER }, 2000)
+  assert.equal(wire.careDecision(key, late, early, ctxFor(helperMember)), 'accept')
+  assert.equal(wire.careDecision(key, early, late, ctxFor(ownerMember)), 'reject')
+  // Equal timestamps: the higher signature wins on every peer.
+  const a = row(owner, { status: 'done', at: 1, by: OWNER }, 3000)
+  const b = row(helper, { status: 'done', at: 1, by: HELPER }, 3000)
+  const [lo, hi] = String(a.sig) < String(b.sig) ? [a, b] : [b, a]
+  assert.equal(wire.careDecision(key, hi, lo, ctxFor(hi === a ? ownerMember : helperMember)), 'accept')
+  assert.equal(wire.careDecision(key, lo, hi, ctxFor(lo === a ? ownerMember : helperMember)), 'reject')
+})
+
+test('malformed log keys and statuses are rejected', () => {
+  const r = row(owner, { status: 'done', at: 1, by: OWNER })
+  assert.equal(wire.careDecision('log:2026-11-28:' + ITEM_ID + ':0800', r, undefined, ctxFor(ownerMember)), 'reject')
+  const bad = row(owner, { status: 'maybe', at: 1, by: OWNER })
+  assert.equal(wire.careDecision(wire.logKey('20261128', ITEM_ID, '0800'), bad, undefined, ctxFor(ownerMember)), 'reject')
+})
+
+test('tombstones: a delete wins over older, a newer write un-deletes', () => {
+  const key = 'item:' + ITEM_ID
+  const v1 = pill(owner, {}, 1000)
+  const del = row(owner, { itemId: ITEM_ID, deleted: true, by: OWNER }, 2000)
+  const v3 = row(owner, { itemId: ITEM_ID, type: 'pill', name: 'Back again', schedule: { times: ['09:00'] }, active: true, by: OWNER }, 3000)
+  assert.equal(wire.careDecision(key, del, v1, ctxFor(ownerMember)), 'accept')
+  assert.equal(wire.careDecision(key, v1, del, ctxFor(ownerMember)), 'reject')
+  assert.equal(wire.careDecision(key, v3, del, ctxFor(ownerMember)), 'accept')
+})
+
+test('unknown keys are rejected', () => {
+  assert.equal(wire.careDecision('share:meta', row(owner, {}), undefined, ctxFor(ownerMember)), 'reject')
+})
+
+// The apply wrapper against an in-memory view, so the role lookup and bootstrap
+// detection are exercised the way the engine drives them.
+function memView () {
+  const m = new Map()
+  return {
+    async get (k) { return m.has(k) ? { key: k, value: m.get(k) } : null },
+    async put (k, v) { m.set(k, v) },
+    async * createReadStream ({ gt, lt, limit = Infinity }) {
+      let n = 0
+      for (const k of [...m.keys()].sort()) { if (k > gt && k < lt && n++ < limit) yield { key: k, value: m.get(k) } }
+    },
+    m,
+  }
+}
+
+test('applyCareOp: bootstrap, helper add, then helper removal stops its writes', async () => {
+  const view = memView()
+  const put = (key, value) => wire.applyCareOp({ type: 'put', key, value }, { view })
+  await put('member:' + OWNER, ownerMember)
+  await put('member:' + HELPER, helperMember)
+  await put('item:' + ITEM_ID, pill(helper, {}, Date.now()))
+  assert.equal(view.m.get('item:' + ITEM_ID).by, HELPER)
+  await put('member:' + HELPER, row(owner, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, removed: true }, Date.now()))
+  await put('item:' + ITEM_ID, pill(helper, { name: 'Changed' }, Date.now() + 1))
+  assert.equal(view.m.get('item:' + ITEM_ID).name, 'Blood pressure')
+})

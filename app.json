@@ -1,0 +1,83 @@
+{
+  "expo": {
+    "name": "PearCare",
+    "slug": "pearcare",
+    "version": "0.1.0",
+    "newArchEnabled": true,
+    "orientation": "portrait",
+    "scheme": "pearcare",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/images/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.peerloom.pearcare",
+      "buildNumber": "1"
+    },
+    "android": {
+      "package": "com.peerloom.pearcare",
+      "versionCode": 100,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "monochromeImage": "./assets/images/monochrome-icon.png",
+        "backgroundColor": "#1f5f8b"
+      },
+      "permissions": [
+        "ACCESS_NETWORK_STATE",
+        "WAKE_LOCK",
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "SCHEDULE_EXACT_ALARM"
+      ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.USE_EXACT_ALARM"
+      ]
+    },
+    "plugins": [
+      "./plugins/with-ios-no-associated-domains",
+      "./plugins/with-ios-pod-deployment-target",
+      [
+        "expo-router"
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 29
+          }
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/adaptive-icon.png",
+          "imageWidth": 180,
+          "backgroundColor": "#1f5f8b",
+          "resizeMode": "contain"
+        }
+      ],
+      "./plugins/with-ios-no-aps",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#1f5f8b"
+        }
+      ],
+      "./plugins/with-android-debug-standalone",
+      "./plugins/with-android-abis",
+      "./plugins/with-gradle-jvmargs",
+      "./plugins/with-android-webview-recovery",
+      "./plugins/with-android-backup-exclusion",
+      "./plugins/with-android-no-firebase",
+      "./plugins/with-android-exact-alarm",
+      "./plugins/with-android-queries"
+    ],
+    "assets": [
+      "./assets/bare-universal.bundle",
+      "./assets/bare-ios.bundle"
+    ]
+  }
+}

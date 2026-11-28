@@ -1,0 +1,253 @@
+// PearCare IPC method table, plugged into the @peerloom/core engine. The RN shell
+// forwards { id, method, args } from the WebView UI; init is a core builtin.
+//
+// Slice 1: one person, one phone, one profile. The data already has the shape
+// sharing needs later (proposals/2026-11-28-wire-protocol.md): a personal base
+// listing the person's profiles, and one care base per profile with member rows.
+
+const b4a = require('b4a')
+const { signValue } = require('@peerloom/core/records')
+const { newEntityId } = require('@peerloom/core/ids')
+const wire = require('./careWire')
+const { occurrencesOnDate, addDays } = require('./schedule')
+const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
+const { putPersonal, getPersonal, listPersonal, getDeviceLink } = require('./deviceLink')
+
+const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
+
+// Personal-base rows are signed with `pubkey` as the signer field.
+function signPersonal (ctx, value) {
+  return signValue({ ...value, v: 1, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
+}
+// Care-base rows use `signer` (see careWire.js for why).
+function signCare (ctx, value) {
+  return signValue({ ...value, v: wire.WIRE_VERSION, signer: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
+}
+
+const normYmd = (s) => {
+  const t = String(s || '').replace(/-/g, '')
+  return /^\d{8}$/.test(t) ? t : null
+}
+const cleanText = (s, max) => String(s == null ? '' : s).trim().slice(0, max)
+
+function cleanSchedule (s) {
+  const times = Array.isArray(s?.times) ? s.times : []
+  const ok = [...new Set(times.filter((t) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort()
+  const out = { times: ok }
+  if (Array.isArray(s?.days) && s.days.length) out.days = [...new Set(s.days.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))].sort()
+  return out
+}
+
+// --- profile lookup -------------------------------------------------------
+
+// The profile this device shows. Slice 1 has exactly one; the first that is not
+// archived wins.
+async function currentProfileRow (ctx) {
+  const rows = await listPersonal(ctx.localDb, 'profile:')
+  rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+  return rows.find((r) => !r.archived) || null
+}
+
+async function requireCare (ctx) {
+  const row = await currentProfileRow(ctx)
+  if (!row) throw new Error('no profile yet')
+  const base = ctx.bases.get(row.groupId)
+  if (!base) throw new Error('the care log is not open yet')
+  return { row, base, groupId: row.groupId }
+}
+
+async function viewGet (base, key) { return (await base.view.get(key))?.value ?? null }
+
+async function readItems (base) {
+  const out = []
+  for await (const { value } of base.view.createReadStream(wire.ITEM_RANGE)) if (value && !value.deleted) out.push(value)
+  return out
+}
+
+async function readLogs (base, fromYmd, toYmd) {
+  const out = {}
+  for await (const { key, value } of base.view.createReadStream(wire.logRange(fromYmd, toYmd))) {
+    if (value && !value.deleted && value.status) out[key] = value.status
+  }
+  return out
+}
+
+async function putCare (ctx, groupId, key, value) {
+  const row = signCare(ctx, value)
+  await ctx.append(groupId, { type: 'put', key, value: row })
+  return row
+}
+
+const publicItem = (it) => ({ itemId: it.itemId, type: it.type, name: it.name, detail: it.detail || '', schedule: it.schedule, active: it.active !== false })
+
+async function prefFor (ctx, profileId) {
+  const p = await getPersonal(ctx.localDb, 'pref:' + profileId)
+  return { voice: VOICE_IDS.includes(p?.voice) ? p.voice : DEFAULT_VOICE }
+}
+
+// --- methods --------------------------------------------------------------
+
+const methods = {
+  // Is there a profile yet, and what does the UI need to show it.
+  'care:status': async (_args, ctx) => {
+    await getDeviceLink(ctx).catch(() => null)
+    const row = await currentProfileRow(ctx)
+    if (!row) return { hasProfile: false }
+    const base = ctx.bases.get(row.groupId)
+    const profile = base ? await viewGet(base, 'profile') : null
+    return {
+      hasProfile: true,
+      profileId: row.profileId,
+      kind: row.kind,
+      name: profile?.name || '',
+      ready: !!base,
+      pref: await prefFor(ctx, row.profileId),
+    }
+  },
+
+  // Setup step 1. Creates the personal base (silently), the care base for this
+  // profile, its bootstrap owner member row and the profile singleton.
+  'profile:create': async ({ kind = 'self', name = '' } = {}, ctx) => {
+    if (!wire.PROFILE_KINDS.includes(kind)) throw new Error('unknown profile kind')
+    if (kind !== 'self') throw new Error('only "Looking after myself" is ready so far')
+    const existing = await currentProfileRow(ctx)
+    if (existing) return { profileId: existing.profileId, created: false }
+
+    const g = await ctx.createGroup({ name: 'care' })
+    const me = pubkeyHex(ctx)
+    const now = Date.now()
+    await putCare(ctx, g.groupId, wire.memberKey(me), { pubkey: me, role: 'owner', addedBy: me, addedAt: now })
+    await putCare(ctx, g.groupId, 'profile', { kind, name: cleanText(name, 80), createdAt: now })
+
+    const profileId = newEntityId()
+    await putPersonal(ctx, 'profile', 'profile:' + profileId, signPersonal(ctx, {
+      profileId,
+      kind,
+      careBaseKey: g.bootstrap,
+      careEncKey: g.encryptionKey,
+      // Also kept so the base can be rejoined through core (its topic comes from
+      // groupKey). Additive v1 fields.
+      groupId: g.groupId,
+      groupKey: g.groupKey,
+      createdAt: now,
+    }))
+    return { profileId, created: true }
+  },
+
+  'profile:update': async ({ name } = {}, ctx) => {
+    const { base, groupId } = await requireCare(ctx)
+    const cur = await viewGet(base, 'profile')
+    if (!cur) throw new Error('profile row missing')
+    const { sig, signer, updatedAt, v, ...rest } = cur
+    await putCare(ctx, groupId, 'profile', { ...rest, name: cleanText(name, 80) })
+    return { ok: true }
+  },
+
+  'pref:get': async (_args, ctx) => {
+    const row = await currentProfileRow(ctx)
+    if (!row) return { voice: DEFAULT_VOICE }
+    return prefFor(ctx, row.profileId)
+  },
+
+  'pref:set': async ({ voice } = {}, ctx) => {
+    if (!VOICE_IDS.includes(voice)) throw new Error('unknown voice')
+    const row = await currentProfileRow(ctx)
+    if (!row) throw new Error('no profile yet')
+    await putPersonal(ctx, 'pref', 'pref:' + row.profileId, signPersonal(ctx, { voice }))
+    return { voice }
+  },
+
+  'item:list': async (_args, ctx) => {
+    const { base } = await requireCare(ctx)
+    return (await readItems(base)).map(publicItem)
+  },
+
+  'item:add': async ({ type = 'pill', name, detail = '', schedule } = {}, ctx) => {
+    if (!wire.ITEM_TYPES.includes(type)) throw new Error('unknown item type')
+    const n = cleanText(name, 120)
+    if (!n) throw new Error('name required')
+    const s = cleanSchedule(schedule)
+    const { groupId } = await requireCare(ctx)
+    const itemId = newEntityId()
+    await putCare(ctx, groupId, wire.itemKey(itemId), { itemId, type, name: n, detail: cleanText(detail, 500), schedule: s, active: true, by: pubkeyHex(ctx) })
+    return { itemId }
+  },
+
+  'item:update': async ({ itemId, name, detail, schedule, active } = {}, ctx) => {
+    const { base, groupId } = await requireCare(ctx)
+    const cur = await viewGet(base, wire.itemKey(String(itemId)))
+    if (!cur || cur.deleted) throw new Error('no such item')
+    const next = { itemId: cur.itemId, type: cur.type, name: cur.name, detail: cur.detail || '', schedule: cur.schedule, active: cur.active !== false }
+    if (name !== undefined) { next.name = cleanText(name, 120); if (!next.name) throw new Error('name required') }
+    if (detail !== undefined) next.detail = cleanText(detail, 500)
+    if (schedule !== undefined) next.schedule = cleanSchedule(schedule)
+    if (active !== undefined) next.active = !!active
+    await putCare(ctx, groupId, wire.itemKey(cur.itemId), { ...next, by: pubkeyHex(ctx) })
+    return { ok: true }
+  },
+
+  'item:delete': async ({ itemId } = {}, ctx) => {
+    const { base, groupId } = await requireCare(ctx)
+    const cur = await viewGet(base, wire.itemKey(String(itemId)))
+    if (!cur) throw new Error('no such item')
+    await putCare(ctx, groupId, wire.itemKey(cur.itemId), { itemId: cur.itemId, deleted: true, by: pubkeyHex(ctx) })
+    return { ok: true }
+  },
+
+  // Mark one occurrence. status 'done' | 'skipped', or null to undo (a tombstone).
+  'log:mark': async ({ date, itemId, slot, status } = {}, ctx) => {
+    const ymd = normYmd(date)
+    if (!ymd) throw new Error('date must be yyyymmdd')
+    const key = wire.logKey(ymd, String(itemId), String(slot))
+    if (!wire.parseLogKey(key)) throw new Error('bad occurrence')
+    const { groupId } = await requireCare(ctx)
+    const me = pubkeyHex(ctx)
+    if (status == null) await putCare(ctx, groupId, key, { deleted: true, by: me })
+    else if (wire.LOG_STATUSES.includes(status)) await putCare(ctx, groupId, key, { status, at: Date.now(), by: me })
+    else throw new Error('unknown status')
+    return { ok: true, key }
+  },
+
+  // The occurrences due on one date (the screen's local date), with status.
+  'today:get': async ({ date } = {}, ctx) => {
+    const ymd = normYmd(date)
+    if (!ymd) throw new Error('date must be yyyymmdd')
+    const { base } = await requireCare(ctx)
+    const items = await readItems(base)
+    const logs = await readLogs(base, ymd, ymd)
+    return occurrencesOnDate(items, ymd).map((o) => ({ ...o, status: logs[wire.logKey(ymd, o.itemId, o.slot)] || null }))
+  },
+
+  // What the shell needs to schedule the rolling window of reminders. The shell
+  // expands it into local-time instants itself (schedule.planWindow), because
+  // only it reliably knows the phone's timezone.
+  'plan:get': async ({ from, days = 3 } = {}, ctx) => {
+    const row = await currentProfileRow(ctx)
+    if (!row) return { items: [], status: {}, voice: DEFAULT_VOICE, kind: 'self', name: '' }
+    const base = ctx.bases.get(row.groupId)
+    if (!base) return { items: [], status: {}, voice: DEFAULT_VOICE, kind: row.kind, name: '' }
+    const fromYmd = normYmd(from)
+    if (!fromYmd) throw new Error('from must be yyyymmdd')
+    const n = Math.max(1, Math.min(14, Number(days) || 3))
+    const items = (await readItems(base)).map(publicItem)
+    const status = await readLogs(base, addDays(fromYmd, -1), addDays(fromYmd, n))
+    const profile = await viewGet(base, 'profile')
+    return { items, status, voice: (await prefFor(ctx, row.profileId)).voice, kind: row.kind, name: profile?.name || '' }
+  },
+
+  // Two-week donation nudge (suite pattern). Device-local, never replicated.
+  // The UI does not ask on iOS while donations are hidden there.
+  'donation:status': async (_args, ctx) => {
+    let row = (await ctx.localDb.get('donateReminder'))?.value
+    if (!row) { row = { firstUseAt: Date.now(), shown: false }; await ctx.localDb.put('donateReminder', row) }
+    const FOURTEEN_DAYS = 14 * 24 * 60 * 60 * 1000
+    return { due: !row.shown && (Date.now() - row.firstUseAt >= FOURTEEN_DAYS), shown: !!row.shown }
+  },
+  'donation:dismiss': async (_args, ctx) => {
+    const row = (await ctx.localDb.get('donateReminder'))?.value || { firstUseAt: Date.now() }
+    await ctx.localDb.put('donateReminder', { ...row, shown: true })
+    return { ok: true }
+  },
+}
+
+module.exports = methods

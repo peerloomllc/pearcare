@@ -1,0 +1,117 @@
+// Turns the care plan into reminder occurrences. Pure, no Autobase and no expo.
+//
+// Two halves, on purpose:
+//   - Calendar-date logic (occurrencesOnDate, addDays, weekdayOf) works on
+//     yyyymmdd strings with UTC arithmetic only, so it gives the same answer in
+//     the worklet whatever timezone the Bare runtime thinks it is in. The worklet
+//     uses it for the "Today" screen, with the date the screen asked for.
+//   - localInstant / planWindow turn a date and a wall-clock time into a moment
+//     in the phone's local time. Only the RN shell calls these (Hermes knows the
+//     phone's timezone), to schedule one-shot notifications. new Date(y, m, d,
+//     h, min) handles daylight saving: on a spring-forward day a time inside the
+//     skipped hour moves forward by an hour, and on a fall-back day the first of
+//     the two repeated hours is used.
+//
+// A schedule is { times: ['08:00', '20:00'], days?: [1..7] } in the profile's
+// local time, days being ISO weekdays (1 = Monday). An occurrence's slot is its
+// time without the colon ('0800'), which is how log rows are keyed.
+
+const MS_DAY = 86400000
+
+const pad2 = (n) => String(n).padStart(2, '0')
+
+// The local calendar date of a Date (or ms) as yyyymmdd.
+function ymdOf (d) {
+  const x = d instanceof Date ? d : new Date(d)
+  return String(x.getFullYear()) + pad2(x.getMonth() + 1) + pad2(x.getDate())
+}
+
+function parseYmd (ymd) {
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(ymd))
+  if (!m) return null
+  return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) }
+}
+
+function addDays (ymd, n) {
+  const p = parseYmd(ymd)
+  if (!p) throw new Error('bad date ' + ymd)
+  const t = Date.UTC(p.y, p.m - 1, p.d) + n * MS_DAY
+  const x = new Date(t)
+  return String(x.getUTCFullYear()) + pad2(x.getUTCMonth() + 1) + pad2(x.getUTCDate())
+}
+
+// ISO weekday, 1 = Monday ... 7 = Sunday.
+function weekdayOf (ymd) {
+  const p = parseYmd(ymd)
+  const wd = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
+  return wd === 0 ? 7 : wd
+}
+
+const slotOf = (time) => String(time).replace(':', '')
+const timeOfSlot = (slot) => slot.slice(0, 2) + ':' + slot.slice(2)
+
+function isDue (item, ymd) {
+  if (!item || item.deleted === true || item.active === false) return false
+  const s = item.schedule
+  if (!s || !Array.isArray(s.times) || !s.times.length) return false
+  if (Array.isArray(s.days) && s.days.length && !s.days.includes(weekdayOf(ymd))) return false
+  if (s.start && ymd < String(s.start)) return false
+  if (s.end && ymd > String(s.end)) return false
+  return true
+}
+
+// Every occurrence of the plan on one calendar date, sorted by time.
+function occurrencesOnDate (items, ymd) {
+  const out = []
+  for (const item of items || []) {
+    if (!isDue(item, ymd)) continue
+    const seen = new Set()
+    for (const time of item.schedule.times) {
+      if (seen.has(time)) continue
+      seen.add(time)
+      out.push({ itemId: item.itemId, type: item.type, name: item.name, detail: item.detail || '', date: ymd, time, slot: slotOf(time) })
+    }
+  }
+  out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))
+  return out
+}
+
+// The moment (ms) a wall-clock time on a date happens in the phone's timezone.
+function localInstant (ymd, time) {
+  const p = parseYmd(ymd)
+  const [h, min] = String(time).split(':').map(Number)
+  return new Date(p.y, p.m - 1, p.d, h, min, 0, 0).getTime()
+}
+
+// The occurrence id used as the notification identifier, so a reminder can be
+// cancelled by the occurrence it belongs to.
+const occurrenceId = (o) => 'occ:' + o.date + ':' + o.itemId + ':' + o.slot
+
+// The upcoming occurrences to hand to the OS scheduler.
+//   items     the care plan
+//   opts.now      ms, default Date.now()
+//   opts.days     how many calendar days to look at, starting today (default 3)
+//   opts.limit    the most to return (default 60; iOS keeps only 64 pending)
+//   opts.status   { [logKey]: 'done'|'skipped' } occurrences already answered
+// Returns [{ ...occurrence, at, id }] sorted by time, all strictly after now.
+function planWindow (items, opts = {}) {
+  const now = typeof opts.now === 'number' ? opts.now : Date.now()
+  const days = opts.days > 0 ? opts.days : 3
+  const limit = opts.limit > 0 ? opts.limit : 60
+  const status = opts.status || {}
+  const today = ymdOf(now)
+  const out = []
+  for (let i = 0; i < days; i++) {
+    const ymd = addDays(today, i)
+    for (const o of occurrencesOnDate(items, ymd)) {
+      const at = localInstant(ymd, o.time)
+      if (at <= now) continue
+      if (status['log:' + o.date + ':' + o.itemId + ':' + o.slot]) continue
+      out.push({ ...o, at, id: occurrenceId(o) })
+    }
+  }
+  out.sort((a, b) => a.at - b.at)
+  return out.slice(0, limit)
+}
+
+module.exports = { ymdOf, addDays, weekdayOf, slotOf, timeOfSlot, occurrencesOnDate, localInstant, occurrenceId, planWindow, isDue }

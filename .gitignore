@@ -3,8 +3,23 @@ TODO.md
 DONE.md
 
 node_modules/
+.DS_Store
+*.log
+dist/
+build/
 .expo/
-android/
-ios/build/
+# Anchored to root: the generated native projects only. Must NOT match
+# modules/backup-exclusion/ios/ (the iOS source of our Expo local module).
+/android/
+/ios/
+# Generated bundles (produced by build:bare / build:ui)
+assets/*.bundle
+assets/index.html
+# Local P2P storage / identity - never commit
+*.cores/
+store/
+corestore/
+
 *.apk
 *.aab
+spikes/*/android/
