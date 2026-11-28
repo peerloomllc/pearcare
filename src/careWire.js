@@ -1,0 +1,191 @@
+// PearCare care-base apply rules (proposals/2026-11-28-wire-protocol.md, sections
+// 4 and 5). The decision logic is pure, so it unit-tests without an Autobase,
+// the same pattern as PearPetal's petalWire.js. applyCareOp plugs it into the
+// @peerloom/core engine as its applyOps.
+//
+// Care base keys (one base per profile):
+//   profile            -> singleton { kind, name, createdAt, updatedAt }
+//   member:{pubkey}    -> { pubkey, role: 'owner'|'helper', displayName?, addedBy,
+//                           addedAt, updatedAt, removed? }
+//   item:{itemId}      -> { itemId, type, name, detail?, schedule, active,
+//                           updatedAt, deleted?, by }
+//   log:{yyyymmdd}:{itemId}:{slot} -> { status: 'done'|'skipped', at, by,
+//                           updatedAt, deleted? }
+//   about              -> singleton { weightKg?, heightCm?, updatedAt }
+//
+// Every row carries `v: 1`, `signer` (the hex pubkey of the device that signed
+// it) and `sig`, and is checked with verifyValueWithSigner(row, 'signer'). The
+// spec's member row already uses `pubkey` for the member itself, which is not
+// always the signer (an owner writes a helper's row), so the signer gets its own
+// field on every row kind. For item: and log: rows `by` must equal `signer`.
+//
+// Roles come from the member rows already in the view. A pubkey with no member
+// row, or a removed one, has no role and every row it signs is ignored. The very
+// first member row is the bootstrap: it must be self-signed with role 'owner'.
+
+const { verifyValueWithSigner } = require('@peerloom/core/records')
+
+const FUTURE_TS_TOLERANCE_MS = 5 * 60 * 1000
+const WIRE_VERSION = 1
+
+const ROLES = ['owner', 'helper']
+const ITEM_TYPES = ['pill', 'move', 'eat', 'check']
+const LOG_STATUSES = ['done', 'skipped']
+const PROFILE_KINDS = ['self', 'child', 'pet', 'other']
+
+const memberKey = (pubkey) => 'member:' + pubkey
+const itemKey = (itemId) => 'item:' + itemId
+const logKey = (yyyymmdd, itemId, slot) => 'log:' + yyyymmdd + ':' + itemId + ':' + slot
+const MEMBER_RANGE = { gt: 'member:', lt: 'member:~' }
+const ITEM_RANGE = { gt: 'item:', lt: 'item:~' }
+const logRange = (fromYmd, toYmd) => ({ gte: 'log:' + fromYmd + ':', lt: 'log:' + toYmd + ':~' })
+
+// Parse a log key into its parts, or null if it is malformed. The date is
+// fixed-width (yyyymmdd) and the slot is hhmm or 'x' (an unscheduled entry).
+function parseLogKey (key) {
+  const m = /^log:(\d{8}):([0-9a-f]{8,64}):(\d{4}|x)$/.exec(String(key))
+  return m ? { date: m[1], itemId: m[2], slot: m[3] } : null
+}
+
+function isHex64 (s) { return typeof s === 'string' && /^[0-9a-f]{64}$/.test(s) }
+
+// Role of a pubkey given its current member row (or undefined).
+function roleOf (memberRow) {
+  if (!memberRow || memberRow.removed === true) return null
+  return ROLES.includes(memberRow.role) ? memberRow.role : null
+}
+
+// Last-writer-wins on updatedAt with a deterministic tie-break on the signature,
+// so every peer converges on the same value. A tombstone is just another value,
+// so a later non-deleted write un-deletes (the suite rule).
+function lwwAccepts (incoming, existing) {
+  if (!existing || typeof existing.updatedAt !== 'number') return true
+  if (incoming.updatedAt < existing.updatedAt) return false
+  if (incoming.updatedAt === existing.updatedAt && String(incoming.sig) <= String(existing.sig)) return false
+  return true
+}
+
+// Checks every row kind shares: shape, version, clock and signature.
+function baseChecks (incoming, now) {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return false
+  if (incoming.v !== WIRE_VERSION) return false
+  if (!isHex64(incoming.signer)) return false
+  if (typeof incoming.updatedAt !== 'number' || !Number.isFinite(incoming.updatedAt)) return false
+  if (incoming.updatedAt > now + FUTURE_TS_TOLERANCE_MS) return false
+  return verifyValueWithSigner(incoming, 'signer')
+}
+
+function validSchedule (s) {
+  if (!s || typeof s !== 'object') return false
+  if (!Array.isArray(s.times) || s.times.length > 24) return false
+  if (!s.times.every((t) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t))) return false
+  if (s.days !== undefined && !(Array.isArray(s.days) && s.days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7))) return false
+  return true
+}
+
+// The decision for one care-base row. Pure.
+//   key       the Hyperbee key being written
+//   incoming  the signed row
+//   existing  the row already stored at that key (or undefined)
+//   ctx       { signerMember, anyMember, now }
+//             signerMember: the current member row of incoming.signer (or undefined)
+//             anyMember:    true if the view already holds at least one member row
+// Returns 'accept' or 'reject'.
+function careDecision (key, incoming, existing, ctx = {}) {
+  const now = typeof ctx.now === 'number' ? ctx.now : Date.now()
+  if (typeof key !== 'string') return 'reject'
+  if (!baseChecks(incoming, now)) return 'reject'
+  const signer = incoming.signer
+  const role = roleOf(ctx.signerMember)
+
+  if (key.startsWith('member:')) {
+    const pk = key.slice('member:'.length)
+    if (!isHex64(pk) || incoming.pubkey !== pk) return 'reject'
+    if (!ROLES.includes(incoming.role)) return 'reject'
+    // Bootstrap: no members yet. The creating device writes its own owner row.
+    if (!ctx.anyMember) {
+      if (pk !== signer || incoming.role !== 'owner' || incoming.addedBy !== signer) return 'reject'
+      return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    }
+    if (role === 'owner') return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    // A member that is not an owner may change only displayName on its own row.
+    if (role && pk === signer && existing) {
+      if (incoming.role !== existing.role) return 'reject'
+      if (incoming.addedBy !== existing.addedBy || incoming.addedAt !== existing.addedAt) return 'reject'
+      if (!!incoming.removed !== !!existing.removed) return 'reject'
+      return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    }
+    return 'reject'
+  }
+
+  if (key === 'profile') {
+    if (role !== 'owner') return 'reject'
+    if (!PROFILE_KINDS.includes(incoming.kind)) return 'reject'
+    if (typeof incoming.name !== 'string' || incoming.name.length > 80) return 'reject'
+    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+  }
+
+  if (key.startsWith('item:')) {
+    if (!role) return 'reject'
+    if (incoming.by !== signer) return 'reject'
+    if (key !== itemKey(incoming.itemId)) return 'reject'
+    if (incoming.deleted !== true) {
+      if (!ITEM_TYPES.includes(incoming.type)) return 'reject'
+      if (typeof incoming.name !== 'string' || !incoming.name || incoming.name.length > 120) return 'reject'
+      if (!validSchedule(incoming.schedule)) return 'reject'
+    }
+    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+  }
+
+  if (key.startsWith('log:')) {
+    if (!role) return 'reject'
+    if (incoming.by !== signer) return 'reject'
+    if (!parseLogKey(key)) return 'reject'
+    if (incoming.deleted !== true && !LOG_STATUSES.includes(incoming.status)) return 'reject'
+    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+  }
+
+  if (key === 'about') {
+    if (!role) return 'reject'
+    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+  }
+
+  return 'reject'
+}
+
+// Is there at least one member row in the view?
+async function hasAnyMember (view) {
+  for await (const _ of view.createReadStream({ ...MEMBER_RANGE, limit: 1 })) return true // eslint-disable-line no-unused-vars
+  return false
+}
+
+// engine applyOps: one op at a time, in linearized order. A delete is a put of a
+// { deleted: true } tombstone, so only 'put' ops exist.
+async function applyCareOp (op, ctx) {
+  const { view } = ctx
+  if (!op || op.type !== 'put' || typeof op.key !== 'string') return
+  const value = op.value
+  if (!value || typeof value !== 'object') return
+  const existing = (await view.get(op.key))?.value
+  const signerMember = isHex64(value.signer) ? (await view.get(memberKey(value.signer)))?.value : undefined
+  const anyMember = await hasAnyMember(view)
+  if (careDecision(op.key, value, existing, { signerMember, anyMember }) === 'accept') await view.put(op.key, value)
+}
+
+module.exports = {
+  applyCareOp,
+  careDecision,
+  roleOf,
+  parseLogKey,
+  memberKey,
+  itemKey,
+  logKey,
+  logRange,
+  MEMBER_RANGE,
+  ITEM_RANGE,
+  ITEM_TYPES,
+  LOG_STATUSES,
+  PROFILE_KINDS,
+  WIRE_VERSION,
+  FUTURE_TS_TOLERANCE_MS,
+}

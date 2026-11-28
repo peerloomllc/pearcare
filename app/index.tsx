@@ -1,0 +1,303 @@
+// PearCare RN shell. Three layers, as in the rest of the suite: this shell, the
+// WebView React UI (src/ui, bundled into assets/app-ui.bundle) and the Bare
+// worklet (src/bare.js, bundled into assets/bare-*.bundle).
+//
+// The shell starts the worklet, relays { id, method, args } from the UI to it,
+// and owns everything the OS does: notifications, exact alarm checks, haptics.
+// Methods starting with 'shell:' are answered here; everything else goes to the
+// worklet.
+
+import { useEffect, useRef, useState } from 'react'
+import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking } from 'react-native'
+import { WebView } from 'react-native-webview'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Worklet } from 'react-native-bare-kit'
+import b4a from 'b4a'
+import { Asset } from 'expo-asset'
+import * as FileSystem from 'expo-file-system/legacy'
+import * as Haptics from 'expo-haptics'
+import * as Notifications from 'expo-notifications'
+import { excludeFromBackup } from '../modules/backup-exclusion'
+import {
+  setupNotifications, notificationsGranted, requestNotifications, exactAlarmStatus,
+  openExactAlarmSettings, syncReminders, handleResponse,
+} from '../lib/reminders'
+
+const APP_STORE_DIR = 'pearcare'
+const BG = '#fffdf7'
+
+// --- worklet + IPC (module-scoped so it survives remounts) -----------------
+let _worklet: any = null
+let _workletStarted = false
+let _initError: string | null = null
+let _initDone = false
+let _webViewRef: { current: any } | null = null
+const _pending = new Map<number, (msg: any) => void>()
+let _nextId = 1
+
+function sendToWorklet (msg: object) {
+  _worklet?.IPC.write(b4a.from(JSON.stringify(msg) + '\n'))
+}
+// Every worklet call is bounded, so a stalled worklet shows an error instead of
+// a screen that never loads.
+const IPC_TIMEOUT_MS = 20_000
+const IPC_TIMEOUT_SLOW_MS = 120_000
+const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status'])
+function callRaw (method: string, args: any = {}): Promise<any> {
+  return new Promise((resolve) => {
+    const id = _nextId++
+    const ms = SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
+    const timer = setTimeout(() => {
+      if (!_pending.delete(id)) return
+      resolve({ id, error: `the engine did not answer ${method} within ${Math.round(ms / 1000)}s` })
+    }, ms)
+    _pending.set(id, (msg) => { clearTimeout(timer); resolve(msg) })
+    sendToWorklet({ id, method, args })
+  })
+}
+function emitEvent (event: string, data?: any) {
+  _webViewRef?.current?.injectJavaScript(`window.__pearEvent(${JSON.stringify(event)}, ${JSON.stringify(data ?? null)}); true;`)
+}
+
+// Show reminders even when the app is in front.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false,
+  }),
+})
+
+async function startWorklet (): Promise<string | null> {
+  if (_workletStarted) return _initError
+  _workletStarted = true
+  const asset = Asset.fromModule(
+    Platform.OS === 'ios' ? require('../assets/bare-ios.bundle') : require('../assets/bare-universal.bundle')
+  )
+  await asset.downloadAsync()
+  const bundle = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.Base64 })
+
+  _worklet = new Worklet()
+  await _worklet.start('/app.bundle', b4a.from(bundle, 'base64'))
+
+  let buffer = ''
+  _worklet.IPC.on('data', (chunk: any) => {
+    buffer += b4a.toString(chunk)
+    let nl
+    while ((nl = buffer.indexOf('\n')) !== -1) {
+      const line = buffer.slice(0, nl)
+      buffer = buffer.slice(nl + 1)
+      if (!line) continue
+      try {
+        const msg = JSON.parse(line)
+        if (msg.id != null && _pending.has(msg.id)) { _pending.get(msg.id)!(msg); _pending.delete(msg.id) }
+        else if (msg.event) emitEvent(msg.event, msg.data)
+      } catch {}
+    }
+  })
+
+  const dataDir = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
+  // Keep the care log out of iCloud Backup (Android does this declaratively, see
+  // plugins/with-android-backup-exclusion.js). Create the folder first so the flag
+  // is set before any data lands in it.
+  try { await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory! + APP_STORE_DIR, { intermediates: true }) } catch {}
+  await excludeFromBackup(`${dataDir}/${APP_STORE_DIR}`)
+  const initRes = await callRaw('init', { dataDir })
+  _initDone = !initRes?.error
+  if (initRes?.error) _initError = `dataDir=${dataDir}\n${String(initRes.error)}`
+  return _initError
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c])
+function errorHtml (err: string) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /></head><body style="margin:0;background:${BG};color:#111;font:20px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:32px 24px"><h2 style="font-size:26px;margin:0 0 12px">PearCare could not start</h2><p>Your information is still on this phone. Close the app completely and open it again. If it keeps happening, send us the text below.</p><pre style="white-space:pre-wrap;word-break:break-word;background:#eee;border-radius:12px;padding:12px;font:13px/1.5 ui-monospace,monospace">${escapeHtml(err)}</pre></body></html>`
+}
+
+function buildHtml (jsBundle: string) {
+  const platform = JSON.stringify(Platform.OS)
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${BG}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+}
+async function loadUiHtml () {
+  const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
+  await asset.downloadAsync()
+  const js = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.UTF8 })
+  return buildHtml(js)
+}
+
+const call = (method: string, args?: any) => callRaw(method, args)
+
+const { WebViewRecovery } = NativeModules
+const WEBVIEW_RECOVERY_MIN_BG_MS = 20_000
+let _backgroundedAt = 0
+const BOOT_WATCHDOG_MS = 45_000
+
+export default function Shell () {
+  const webViewRef = useRef<any>(null)
+  const [html, setHtml] = useState<string | null>(null)
+  const [webViewGen, setWebViewGen] = useState(0)
+  const webViewLoaded = useRef(false)
+  const canBackRef = useRef(false)
+  const insets = useSafeAreaInsets()
+
+  useEffect(() => { _webViewRef = webViewRef })
+
+  const injectInsets = () => {
+    webViewRef.current?.injectJavaScript(
+      `(function(){var d=document.documentElement.style;` +
+      `d.setProperty('--safe-top','${insets.top}px');` +
+      `d.setProperty('--safe-bottom','${insets.bottom}px');})(); true;`
+    )
+  }
+  useEffect(() => { if (webViewLoaded.current) injectInsets() }, [insets.top, insets.bottom])
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      await setupNotifications()
+      const initErr = await startWorklet()
+      if (cancelled) return
+      setHtml(initErr ? errorHtml(initErr) : await loadUiHtml())
+      if (!initErr) syncReminders(call).catch(() => {})
+    })().catch((e) => { if (!cancelled) setHtml(errorHtml('shell boot failed: ' + (e?.message ?? String(e)))) })
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    if (html) return undefined
+    const t = setTimeout(() => {
+      setHtml((cur) => cur || errorHtml('the app did not finish starting within ' + Math.round(BOOT_WATCHDOG_MS / 1000) + 's'))
+    }, BOOT_WATCHDOG_MS)
+    return () => clearTimeout(t)
+  }, [html])
+
+  // Buttons on a reminder, while the app is alive. Closed-app taps are a later
+  // slice (see lib/reminders.ts).
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((resp) => {
+      handleResponse(resp, call)
+        .then((r) => { if (r?.handled) emitEvent('care:changed', { from: 'notification' }) })
+        .catch(() => {})
+    })
+    return () => sub.remove()
+  }, [])
+
+  // Every app open: move the reminder window forward, and tell the UI so it can
+  // recheck the alarms permission (the person may have just changed it).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active' && _initDone) {
+        syncReminders(call).catch(() => {})
+        emitEvent('app:active')
+      }
+      if (Platform.OS !== 'android') return
+      if (s === 'background' || s === 'inactive') {
+        if (_backgroundedAt === 0) _backgroundedAt = Date.now()
+      } else if (s === 'active') {
+        const bgMs = _backgroundedAt ? Date.now() - _backgroundedAt : 0
+        _backgroundedAt = 0
+        // GrapheneOS WebView resume freeze, see plugins/with-android-webview-recovery.js.
+        if (bgMs >= WEBVIEW_RECOVERY_MIN_BG_MS && WebViewRecovery?.terminateRenderer) {
+          WebViewRecovery.terminateRenderer().catch(() => {})
+        }
+      }
+    })
+    return () => sub.remove()
+  }, [])
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (canBackRef.current) { emitEvent('back'); return true }
+      return false
+    })
+    return () => sub.remove()
+  }, [])
+
+  const reply = (id: number, result: any) =>
+    webViewRef.current?.injectJavaScript(`window.__pearResponse(${JSON.stringify({ id, result: result ?? null })}); true;`)
+  const replyError = (id: number, error: any) =>
+    webViewRef.current?.injectJavaScript(`window.__pearResponse(${JSON.stringify({ id, error: String(error) })}); true;`)
+
+  const onMessage = async (e: any) => {
+    let msg: any
+    try { msg = JSON.parse(e.nativeEvent.data) } catch { return }
+    const { id, method, args } = msg
+    try {
+      switch (method) {
+        case 'shell:haptic': {
+          try { await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium) } catch {}
+          return reply(id, { ok: true })
+        }
+        case 'shell:openUrl': {
+          if (!args?.url) return replyError(id, 'url required')
+          await Linking.openURL(String(args.url)); return reply(id, { ok: true })
+        }
+        case 'shell:canOpenURL': {
+          // The donation sheet asks whether a Lightning wallet is installed
+          // (lightning: is declared in plugins/with-android-queries.js).
+          try { return reply(id, { can: !!(await Linking.canOpenURL(String(args?.url ?? ''))) }) } catch { return reply(id, { can: false }) }
+        }
+        case 'shell:share': {
+          const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
+          return reply(id, { ok: res.action !== Share.dismissedAction })
+        }
+        case 'shell:navState': {
+          canBackRef.current = !!args?.canGoBack
+          return reply(id, { ok: true })
+        }
+        case 'shell:notifications:status':
+          return reply(id, { granted: await notificationsGranted() })
+        case 'shell:notifications:request': {
+          const granted = await requestNotifications()
+          if (granted) syncReminders(call).catch(() => {})
+          return reply(id, { granted })
+        }
+        case 'shell:alarms:status':
+          return reply(id, await exactAlarmStatus())
+        case 'shell:alarms:open':
+          return reply(id, { opened: await openExactAlarmSettings() })
+        case 'shell:reminders:sync':
+          return reply(id, await syncReminders(call))
+        case 'shell:reminders:pending': {
+          const all = await Notifications.getAllScheduledNotificationsAsync()
+          return reply(id, { count: all.length })
+        }
+        default: {
+          const wm = await callRaw(method, args)
+          if (wm?.error) return replyError(id, wm.error)
+          return reply(id, wm?.result)
+        }
+      }
+    } catch (err: any) {
+      replyError(id, err?.message ?? String(err))
+    }
+  }
+
+  const onLoad = () => {
+    webViewLoaded.current = true
+    injectInsets()
+  }
+
+  if (!html) return <View style={{ flex: 1, backgroundColor: BG }} />
+  return (
+    <View style={{ flex: 1, backgroundColor: BG }}>
+      <StatusBar barStyle='dark-content' translucent backgroundColor='transparent' />
+      <WebView
+        key={webViewGen}
+        ref={webViewRef}
+        source={{ html, baseUrl: 'https://localhost/' }}
+        onMessage={onMessage}
+        onLoad={onLoad}
+        onRenderProcessGone={() => {
+          webViewLoaded.current = false
+          webViewRef.current?.reload()
+        }}
+        onContentProcessDidTerminate={() => {
+          webViewLoaded.current = false
+          setWebViewGen((g) => g + 1)
+        }}
+        style={{ flex: 1, backgroundColor: BG }}
+        originWhitelist={['*']}
+        javaScriptEnabled
+        domStorageEnabled
+      />
+    </View>
+  )
+}

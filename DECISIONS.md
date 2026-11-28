@@ -2,6 +2,35 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-28 - Exact alarms: ask during setup, never USE_EXACT_ALARM
+Tier: T2
+Context: without the exact alarm permission Android may deliver a reminder up to
+75% of its lead time late (spikes/reminders/FINDINGS.md); a missed pill matters.
+On Android 14+ SCHEDULE_EXACT_ALARM is off on a fresh install.
+Choice: declare SCHEDULE_EXACT_ALARM, explain it in plain words during setup and
+open Android's "Alarms & reminders" page for the app; check it on every open and
+show a warning banner while it is off. USE_EXACT_ALARM is blocked in the manifest.
+Decided by Tim 2026-11-28.
+Alternatives: USE_EXACT_ALARM (granted at install with no prompt; rejected,
+Google Play allows it only for alarm and calendar apps).
+Consequences: a person who skips the step gets late reminders until they turn it
+on; the banner keeps telling them. Native check in plugins/with-android-exact-alarm.js.
+
+## 2026-11-28 - Wire protocol v1 approved
+Tier: T3
+Context: PearCare needs data that works for one person on one phone and allows
+own-device linking, helpers who can write, viewers and a seeder later.
+Choice: proposals/2026-11-28-wire-protocol.md (PR #2): a device-link personal
+base, one care base per profile (core group, owner and helper roles), one view
+base per viewer. First implemented in the scaffold PR (slice 1). One addition
+made there: every care-base row carries a `signer` field and is verified against
+it, because a member row's `pubkey` names the member, not always the signer (an
+owner writes a helper's row). The profile row in the personal base also keeps
+core's `groupId` and `groupKey` (additive v1 fields) so the base can be rejoined.
+Alternatives: see the proposal.
+Consequences: data changes follow the proposal's compat rules (v: 1, additive
+only). Sharing slices must add gated writer admission and revocation hooks.
+
 ## 2026-11-28 - One person first, profile chosen at setup, voices everywhere
 Tier: T1 (product direction, no wire format yet)
 Context: PearCare was catalogued in APP-IDEAS.md as a shared care log, with
