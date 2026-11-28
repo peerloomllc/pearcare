@@ -94,6 +94,12 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
   today = await call('today:get', { date: '20261128' })
   assert.equal(today[0].status, null)
   await call('log:mark', { date: '20261128', itemId, slot: '2000', status: 'skipped' })
+  // A queued notification tap keeps its own time; a time in the future does not.
+  const { key } = await call('log:mark', { date: '20261127', itemId, slot: '0800', status: 'done', at: 1234 })
+  const g = engine.bases.values().next().value
+  assert.equal((await g.view.get(key)).value.at, 1234)
+  await call('log:mark', { date: '20261127', itemId, slot: '0800', status: 'done', at: Date.now() + 3600e3 })
+  assert.ok((await g.view.get(key)).value.at <= Date.now())
 
   const plan = await call('plan:get', { from: '20261128', days: 3 })
   assert.equal(plan.voice, 'snarky')

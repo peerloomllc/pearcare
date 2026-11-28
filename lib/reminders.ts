@@ -10,13 +10,9 @@
 // can be cancelled by the occurrence it belongs to. A "Later" repeat is
 // 'later:' + that id.
 //
-// TODO(next slice): handle "Took it" and "Later" with the app CLOSED. Today the
-// buttons only act through the JS listener below, so they work while the app is
-// alive (foreground or background) and do nothing when it has been closed
-// (FINDINGS.md: no app code runs, and "last response" keeps only one tap). The
-// fix is native: an Android receiver and an iOS notification handler that queue
-// the tap, dismiss the notification and reschedule "Later", with the worklet
-// reading the queue on start. Tracked in TODO.md.
+// "Took it" and "Later" are handled natively, with or without app code running
+// (plugins/with-android-care-taps.js, modules/care-taps); lib/taps.ts drains the
+// taps into log: rows. Nothing here listens for notification responses.
 
 import { Platform, NativeModules } from 'react-native'
 import * as Notifications from 'expo-notifications'
@@ -29,7 +25,6 @@ const voices = require('../src/voices')
 export const CHANNEL_ID = 'reminders'
 const WINDOW_DAYS = 3
 const MAX_PENDING = 60
-const LATER_MS = 10 * 60 * 1000
 
 type Call = (method: string, args?: any) => Promise<any>
 
@@ -149,29 +144,4 @@ async function syncOnce (call: Call) {
   }
   console.warn('[reminders] items=' + (plan?.items || []).length + ' window=' + window.length + ' scheduled=' + scheduled + ' failed=' + failed + ' later=' + laterCount)
   return { scheduled, failed, later: laterCount }
-}
-
-// A button on a notification was tapped while the app is alive.
-export async function handleResponse (resp: Notifications.NotificationResponse, call: Call) {
-  const req = resp.notification.request
-  const data: any = req.content.data || {}
-  if (!data.occ) return { handled: false }
-  const action = resp.actionIdentifier
-  if (action === 'took') {
-    await Notifications.dismissNotificationAsync(req.identifier).catch(() => {})
-    await call('log:mark', { date: data.date, itemId: data.itemId, slot: data.slot, status: 'done' })
-    await Notifications.cancelScheduledNotificationAsync('later:' + data.occ).catch(() => {})
-    syncReminders(call).catch(() => {})
-    return { handled: true, marked: 'done' }
-  }
-  if (action === 'later') {
-    await Notifications.dismissNotificationAsync(req.identifier).catch(() => {})
-    await Notifications.scheduleNotificationAsync({
-      identifier: 'later:' + data.occ,
-      content: { title: req.content.title ?? 'Reminder', body: req.content.body ?? '', sound: 'default', categoryIdentifier: req.content.categoryIdentifier ?? 'pill', data },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: Date.now() + LATER_MS, channelId: CHANNEL_ID },
-    }).catch(() => {})
-    return { handled: true, later: true }
-  }
-  return { handled: false }
 }

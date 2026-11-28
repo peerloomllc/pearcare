@@ -195,7 +195,8 @@ const methods = {
   },
 
   // Mark one occurrence. status 'done' | 'skipped', or null to undo (a tombstone).
-  'log:mark': async ({ date, itemId, slot, status } = {}, ctx) => {
+  // `at` is when it happened (a queued notification tap); defaults to now.
+  'log:mark': async ({ date, itemId, slot, status, at } = {}, ctx) => {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
     const key = wire.logKey(ymd, String(itemId), String(slot))
@@ -203,7 +204,11 @@ const methods = {
     const { groupId } = await requireCare(ctx)
     const me = pubkeyHex(ctx)
     if (status == null) await putCare(ctx, groupId, key, { deleted: true, by: me })
-    else if (wire.LOG_STATUSES.includes(status)) await putCare(ctx, groupId, key, { status, at: Date.now(), by: me })
+    else if (wire.LOG_STATUSES.includes(status)) {
+      const now = Date.now()
+      const when = Number.isFinite(at) && at > 0 && at <= now ? at : now
+      await putCare(ctx, groupId, key, { status, at: when, by: me })
+    }
     else throw new Error('unknown status')
     return { ok: true, key }
   },
