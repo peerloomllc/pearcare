@@ -31,13 +31,21 @@ Slice 1 (one person, one phone, no sharing UI):
 - `src/deviceLink.js` - the personal base (`profile:{profileId}`,
   `pref:{profileId}`), mirrored into localDb under `personal:`.
 - `src/careMethods.js` - IPC methods: `care:status`, `profile:create|update`,
-  `pref:get|set`, `item:list|add|update|delete`, `log:mark`, `today:get`,
-  `plan:get`, `donation:status|dismiss`.
+  `pref:get|set`, `item:list|add|update|delete`, `log:mark` (optional `at`),
+  `today:get`, `plan:get`, `donation:status|dismiss`.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
 - `src/voices.js` - PLACEHOLDER voice lines (Tim writes the real ones).
 - `lib/reminders.ts` - rolling window of one-shot notifications (3 days, at most
-  60 pending for iOS's 64 limit), "Took it" / "Later" handled while the app is
-  alive. Closed-app button handling is the next slice.
+  60 pending for iOS's 64 limit).
+- "Took it" / "Later" are handled natively, with or without app code running:
+  `plugins/with-android-care-taps.js` (a `NotificationsService` subclass that
+  expo-notifications picks first, plus the `CareTaps` module) and
+  `modules/care-taps` (iOS notification center delegate). The native side
+  queues each tap in a file, dismisses the notification and schedules "Later"
+  itself; `lib/taps.ts` drains the queue into `log:` rows on start, on every
+  open and on a `CareTapsChanged` event (decision logic `src/tapQueue.js`).
+  JS never listens for notification responses. Debug builds only: a file
+  `files/debug-later-ms` (via `adb shell run-as`) shortens "Later" for tests.
 - `plugins/with-android-exact-alarm.js` - `ExactAlarm` native module
   (`canSchedule`, `openSettings`). SCHEDULE_EXACT_ALARM is requested in setup;
   USE_EXACT_ALARM is blocked (DECISIONS 2026-11-28).

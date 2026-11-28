@@ -1,0 +1,9 @@
+{
+  "name": "care-taps",
+  "version": "1.0.0",
+  "description": "Handle Took it and Later on PearCare reminders with no app code running (iOS)",
+  "main": "index.ts",
+  "license": "MIT",
+  "author": "PeerLoom",
+  "homepage": "https://peerloomllc.com"
+}

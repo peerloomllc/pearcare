@@ -73,7 +73,8 @@
       "./plugins/with-android-backup-exclusion",
       "./plugins/with-android-no-firebase",
       "./plugins/with-android-exact-alarm",
-      "./plugins/with-android-queries"
+      "./plugins/with-android-queries",
+      "./plugins/with-android-care-taps"
     ],
     "assets": [
       "./assets/bare-universal.bundle",

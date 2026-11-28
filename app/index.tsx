@@ -20,8 +20,9 @@ import * as Notifications from 'expo-notifications'
 import { excludeFromBackup } from '../modules/backup-exclusion'
 import {
   setupNotifications, notificationsGranted, requestNotifications, exactAlarmStatus,
-  openExactAlarmSettings, syncReminders, handleResponse,
+  openExactAlarmSettings, syncReminders,
 } from '../lib/reminders'
+import { drainTaps, onTapQueued } from '../lib/taps'
 
 const APP_STORE_DIR = 'pearcare'
 const BG = '#fffdf7'
@@ -124,6 +125,15 @@ async function loadUiHtml () {
 
 const call = (method: string, args?: any) => callRaw(method, args)
 
+// Drain queued notification taps into the log, then move the reminder window on
+// (a drained "Took it" cancels that occurrence's reminders).
+function drainAndSync () {
+  drainTaps(call)
+    .then((r) => { if (r?.marked) emitEvent('care:changed', { from: 'notification' }) })
+    .catch(() => {})
+    .finally(() => { syncReminders(call).catch(() => {}) })
+}
+
 const { WebViewRecovery } = NativeModules
 const WEBVIEW_RECOVERY_MIN_BG_MS = 20_000
 let _backgroundedAt = 0
@@ -155,7 +165,7 @@ export default function Shell () {
       const initErr = await startWorklet()
       if (cancelled) return
       setHtml(initErr ? errorHtml(initErr) : await loadUiHtml())
-      if (!initErr) syncReminders(call).catch(() => {})
+      if (!initErr) drainAndSync()
     })().catch((e) => { if (!cancelled) setHtml(errorHtml('shell boot failed: ' + (e?.message ?? String(e)))) })
     return () => { cancelled = true }
   }, [])
@@ -168,23 +178,16 @@ export default function Shell () {
     return () => clearTimeout(t)
   }, [html])
 
-  // Buttons on a reminder, while the app is alive. Closed-app taps are a later
-  // slice (see lib/reminders.ts).
-  useEffect(() => {
-    const sub = Notifications.addNotificationResponseReceivedListener((resp) => {
-      handleResponse(resp, call)
-        .then((r) => { if (r?.handled) emitEvent('care:changed', { from: 'notification' }) })
-        .catch(() => {})
-    })
-    return () => sub.remove()
-  }, [])
+  // Taps on "Took it" / "Later" are queued natively (even with no JS running);
+  // drain them on start, on every open and whenever one lands while we are alive.
+  useEffect(() => onTapQueued(() => { if (_initDone) drainAndSync() }), [])
 
   // Every app open: move the reminder window forward, and tell the UI so it can
   // recheck the alarms permission (the person may have just changed it).
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active' && _initDone) {
-        syncReminders(call).catch(() => {})
+        drainAndSync()
         emitEvent('app:active')
       }
       if (Platform.OS !== 'android') return

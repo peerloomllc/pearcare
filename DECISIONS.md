@@ -2,6 +2,26 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-28 - Notification buttons are handled natively, with one owner
+Tier: T2
+Context: with the app closed, "Took it" and "Later" did nothing; the tap was
+seen only at the next open, earlier taps were lost and "Later" never rang again
+(spikes/reminders/FINDINGS.md).
+Choice: native code owns every took/later tap, app alive or not. Android: a
+subclass of expo-notifications' NotificationsService declared at a higher
+priority, so expo routes every notification event to it; it handles our two
+actions and passes everything else to expo. iOS: a NotificationDelegate added to
+expo's NotificationCenterManager at launch. Both append the tap to a file queue,
+dismiss the notification and schedule "Later" (+10 min) themselves. JS only
+drains the queue into log: rows and no longer listens for responses.
+Alternatives: register a listener on expo's NotificationManager (rejected: it
+exists only once the React host is up, so a cold process never sees the tap);
+our own BroadcastReceiver with our own action PendingIntents (rejected: would
+mean building the notifications ourselves instead of through expo).
+Consequences: depends on expo-notifications' receiver lookup
+(findDesignatedBroadcastReceiver) and NotificationDelegate API; recheck both on
+an expo-notifications upgrade. iOS compiles but is untested on a device.
+
 ## 2026-11-28 - Exact alarms: ask during setup, never USE_EXACT_ALARM
 Tier: T2
 Context: without the exact alarm permission Android may deliver a reminder up to
