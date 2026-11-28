@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "PC Reminder Spike",
+    "slug": "pearcare-reminder-spike",
+    "version": "0.0.1",
+    "orientation": "portrait",
+    "ios": { "bundleIdentifier": "com.peerloom.pearcare.spike" },
+    "android": {
+      "package": "com.peerloom.pearcare.spike",
+      "permissions": ["android.permission.SCHEDULE_EXACT_ALARM", "android.permission.POST_NOTIFICATIONS"]
+    },
+    "plugins": [
+      "expo-notifications",
+      ["expo-build-properties", { "android": { "minSdkVersion": 29 } }],
+      "./plugins/with-android-debug-standalone"
+    ]
+  }
+}
