@@ -1,0 +1,45 @@
+const test = require('node:test')
+const assert = require('node:assert')
+const { setupSteps, stepProgress, startScreen } = require('../src/onboarding.js')
+
+test('alarms step only on Android when exact alarms are not allowed', () => {
+  assert.deepStrictEqual(setupSteps({ platform: 'android', alarms: { applies: true, allowed: false } }), ['who', 'name', 'voice', 'notify', 'alarms'])
+  assert.deepStrictEqual(setupSteps({ platform: 'android', alarms: { applies: true, allowed: true } }), ['who', 'name', 'voice', 'notify'])
+  assert.deepStrictEqual(setupSteps({ platform: 'android', alarms: { applies: false } }), ['who', 'name', 'voice', 'notify'])
+  assert.deepStrictEqual(setupSteps({ platform: 'android', alarms: null }), ['who', 'name', 'voice', 'notify'])
+  assert.deepStrictEqual(setupSteps({ platform: 'ios', alarms: { applies: true, allowed: false } }), ['who', 'name', 'voice', 'notify'])
+})
+
+test('step progress counts the real steps', () => {
+  const four = setupSteps({ platform: 'ios' })
+  assert.deepStrictEqual(stepProgress('who', four), { n: 1, m: 4 })
+  assert.deepStrictEqual(stepProgress('notify', four), { n: 4, m: 4 })
+  const five = setupSteps({ platform: 'android', alarms: { applies: true, allowed: false } })
+  assert.deepStrictEqual(stepProgress('alarms', five), { n: 5, m: 5 })
+  // Alarms needed after all, though the start said no: one more step.
+  assert.deepStrictEqual(stepProgress('alarms', four), { n: 5, m: 5 })
+})
+
+test('first run opens the welcome, and resumes the tour', () => {
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: null }), { name: 'welcome' })
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'welcome' }), { name: 'welcome' })
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'tour' }), { name: 'welcome', tour: true })
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'who' }), { name: 'setup', step: 'who' })
+  // A later step with no profile means the profile was never made: start at who.
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'voice' }), { name: 'setup', step: 'who' })
+})
+
+test('setup resumes where it stopped', () => {
+  for (const step of ['who', 'name', 'voice', 'notify', 'alarms']) {
+    assert.deepStrictEqual(startScreen({ hasProfile: true, stored: step }), { name: 'setup', step })
+  }
+  assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'allset' }), { name: 'allset' })
+})
+
+test('someone who already finished setup never sees the welcome', () => {
+  assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'done' }), { name: 'today' })
+  // Set up before this flow existed and nothing stored.
+  assert.deepStrictEqual(startScreen({ hasProfile: true, stored: null }), { name: 'today' })
+  assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'welcome' }), { name: 'today' })
+  assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'tour' }), { name: 'today' })
+})

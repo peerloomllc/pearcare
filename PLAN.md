@@ -42,6 +42,12 @@ A profile is a template: the list of things to track, the reminder kinds, the
 vocabulary ("Took it" vs "Gave it"), icons and the voice lines. The engine
 underneath (a timestamped log plus reminders) is the same for all of them.
 
+PearCare is a care app, not a pill reminder (Tim, 2026-11-29). Onboarding
+belongs to the profile too: the answer to "Who is this for?" decides the
+welcome wording, the tour cards, the setup steps and the "all set" action. The
+first onboarding (PR #13) is written for "Looking after myself"; make it
+per-profile when the second profile type lands.
+
 Whether one install can hold more than one profile (a parent tracking their own
 pills and their dog's) is an open question for the wire proposal. The data
 should allow it from the start even if the first release shows only one.

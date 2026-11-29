@@ -90,6 +90,26 @@ b{font-weight:700}
 
 .foot{position:sticky;bottom:0;background:var(--color-surface-base);margin:0 -20px calc(-28px - var(--pear-safe-bottom));padding:0 20px calc(var(--pear-safe-bottom) + 8px);border-top:1px solid var(--color-border)}
 .foot .btn{margin:8px 0}
+.pair{display:flex;gap:12px}
+.pair .btn{flex:1 1 0;min-width:0;margin:0;padding-left:10px;padding-right:10px}
+.foot .pair{padding-top:12px}
+.btn.secondary:disabled{background:transparent;border-color:var(--color-border);color:var(--color-text-muted)}
+
+/* First run and setup: the page fills the screen, so the footer sits at the
+   bottom even when the step is short, and the status bar strip is covered. */
+.setup{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+.setup::before{content:'';position:fixed;top:0;left:0;right:0;height:var(--pear-safe-top);background:var(--color-surface-base);z-index:50;pointer-events:none}
+.setup>.foot{margin-top:auto}
+.setup>.stage{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:18px;text-align:center;padding:16px 8px}
+.setup>.bottom .btn:first-child{margin-top:0}
+.disc{border-radius:50%;background:var(--color-primary-tint);color:var(--color-primary);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.progress{display:flex;align-items:center;gap:12px;margin:0 0 12px}
+.progress .track{flex:1;height:8px;border-radius:4px;background:var(--color-border);overflow:hidden}
+.progress .fill{height:100%;background:var(--color-primary);transition:width 200ms ease}
+.progress .count{font-size:17px;font-weight:600;color:var(--color-text-secondary);flex-shrink:0}
+.preview{background:var(--color-surface-card);border-radius:6px;border-top:8px solid var(--color-note);box-shadow:var(--note-shadow);padding:14px 16px;margin:20px 0 8px}
+.preview .tag{display:block;font-size:17px;font-weight:600;color:var(--color-text-secondary);letter-spacing:0.04em;text-transform:uppercase}
+.preview .voice{margin:4px 0 0;font-family:${SERIF};font-size:21px;line-height:1.4;font-weight:500}
 
 .card{background:var(--color-surface-card);border:1px solid var(--color-border);border-radius:10px;padding:16px 18px;margin:12px 0}
 .card.flush{padding:0;overflow:hidden}
