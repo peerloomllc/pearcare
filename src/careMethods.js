@@ -9,7 +9,10 @@ const b4a = require('b4a')
 const { signValue } = require('@peerloom/core/records')
 const { newEntityId } = require('@peerloom/core/ids')
 const wire = require('./careWire')
-const { occurrencesOnDate, addDays } = require('./schedule')
+const viewWire = require('./viewWire')
+const { projectDay, sameEntries } = require('./shareProjection')
+const { encodeSeeLink } = require('./shareLink')
+const { occurrencesOnDate, addDays, ymdOf } = require('./schedule')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
 const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic } = require('./deviceLink')
 
@@ -102,6 +105,128 @@ async function prefFor (ctx, profileId) {
   return { voice: VOICE_IDS.includes(p?.voice) ? p.voice : DEFAULT_VOICE }
 }
 
+// --- viewer shares ("Can see", wire sections 2, 3c, 4, 5 and 8) --------------
+//
+// Each share is its own view base. The owner's list of shares lives in the
+// personal base as view:{profileId}:{shareId} rows (shareId = the view base's
+// group id; the viewer's pubkey is not known when the invite is made). Owner
+// devices keep share:meta and today's day: row current from the care base.
+
+// The screen's local date, as last told by the UI (today:get, share:refresh).
+// Only the shell knows the phone's timezone; the worklet's clock is the fallback.
+let lastDate = null
+const currentYmd = () => lastDate || ymdOf(Date.now())
+
+const viewRowKey = (profileId, shareId) => 'view:' + profileId + ':' + shareId
+
+async function listShares (ctx, profileId) {
+  const rows = await listPersonal(ctx.localDb, 'view:' + profileId + ':')
+  rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+  return rows
+}
+
+// The care base's current owner devices, copied into share:meta.owners.
+async function ownerDevices (careBase) {
+  const out = []
+  for await (const { value } of careBase.view.createReadStream(wire.MEMBER_RANGE)) {
+    if (wire.roleOf(value) === 'owner') out.push(value.pubkey)
+  }
+  return out.sort()
+}
+
+async function readLogRows (base, ymd) {
+  const out = {}
+  for await (const { key, value } of base.view.createReadStream(wire.logRange(ymd, ymd))) {
+    if (value && !value.deleted && value.status) out[key] = value
+  }
+  return out
+}
+
+function cleanAlerts (a) {
+  if (!a) return undefined
+  const g = Number.isInteger(a?.graceMinutes) ? a.graceMinutes : viewWire.DEFAULT_GRACE_MINUTES
+  return { pills: true, graceMinutes: Math.max(viewWire.GRACE_MIN, Math.min(viewWire.GRACE_MAX, g)) }
+}
+
+// The share:meta a share should have now. Only the fields that change are
+// compared on refresh (name, owners), so an unchanged share writes nothing.
+async function metaFor (care, share) {
+  const profile = await viewGet(care.base, 'profile')
+  const meta = {
+    ownerName: profile?.name || '',
+    profileKind: care.row.kind,
+    scope: share.scope,
+    owners: await ownerDevices(care.base),
+    createdAt: share.createdAt,
+  }
+  if (share.scope === 'daily' && share.names === true) meta.names = true
+  if (share.alerts) meta.alerts = share.alerts
+  return meta
+}
+
+const metaChanged = (cur, next) => !cur ||
+  cur.ownerName !== next.ownerName ||
+  JSON.stringify(cur.owners) !== JSON.stringify(next.owners) ||
+  JSON.stringify(cur.alerts || null) !== JSON.stringify(next.alerts || null)
+
+// Bring one share's view base up to date for the given dates. Writes only what
+// changed, and only from a device that can write to that base.
+async function refreshShare (ctx, care, share, dates) {
+  if (share.revoked) return
+  const vb = ctx.bases.get(share.shareId)
+  if (!vb || !vb.writable) return
+  const cur = await viewGet(vb, viewWire.META_KEY)
+  if (cur?.revoked) return
+  const next = await metaFor(care, share)
+  if (metaChanged(cur, next)) await putCare(ctx, share.shareId, viewWire.META_KEY, next)
+  const items = await readItems(care.base)
+  for (const date of dates) {
+    const entries = projectDay({ items, logs: await readLogRows(care.base, date), date, scope: share.scope, names: share.names === true })
+    const existing = await viewGet(vb, viewWire.dayKey(date))
+    if (existing && sameEntries(existing.entries, entries)) continue
+    if (!existing && !entries.length) continue
+    await putCare(ctx, share.shareId, viewWire.dayKey(date), { date, entries })
+  }
+}
+
+// Every active share, best effort: a share that fails never blocks the care log.
+async function refreshShares (ctx, dates = [currentYmd()]) {
+  let care
+  try { care = await requireCare(ctx) } catch { return 0 }
+  const shares = (await listShares(ctx, care.row.profileId)).filter((x) => !x.revoked)
+  const ds = [...new Set(dates.filter(Boolean))]
+  let n = 0
+  for (const share of shares) {
+    try { await refreshShare(ctx, care, share, ds); n++ } catch (e) {
+      try { console.warn('[pearcare] share refresh failed: ' + e.message) } catch {}
+    }
+  }
+  return n
+}
+
+async function publicShare (ctx, share) {
+  let viewer = null
+  const vb = ctx.bases.get(share.shareId)
+  if (vb && !share.revoked) {
+    const me = pubkeyHex(ctx)
+    for await (const { value } of vb.view.createReadStream(wire.MEMBER_RANGE)) {
+      if (value && value.pubkey && value.pubkey !== me) { viewer = { pubkey: value.pubkey, name: value.displayName || '' }; break }
+    }
+  }
+  return {
+    shareId: share.shareId,
+    label: share.label || '',
+    scope: share.scope,
+    names: share.names === true,
+    alerts: share.alerts || null,
+    createdAt: share.createdAt,
+    revoked: !!share.revoked,
+    revokedAt: share.revokedAt || null,
+    link: share.revoked ? null : share.link,
+    viewer,
+  }
+}
+
 // --- methods --------------------------------------------------------------
 
 const methods = {
@@ -163,6 +288,7 @@ const methods = {
     if (!cur) throw new Error('profile row missing')
     const { sig, signer, updatedAt, v, ...rest } = cur
     await putCare(ctx, groupId, 'profile', { ...rest, name: cleanText(name, 80) })
+    await refreshShares(ctx)
     return { ok: true }
   },
 
@@ -196,6 +322,7 @@ const methods = {
     const m = type === 'move' ? cleanMoves(moves) : undefined
     if (m) row.moves = m
     await putCare(ctx, groupId, wire.itemKey(itemId), row)
+    await refreshShares(ctx)
     return { itemId }
   },
 
@@ -213,6 +340,7 @@ const methods = {
       if (m) next.moves = m
     }
     await putCare(ctx, groupId, wire.itemKey(cur.itemId), { ...next, by: pubkeyHex(ctx) })
+    await refreshShares(ctx)
     return { ok: true }
   },
 
@@ -221,6 +349,7 @@ const methods = {
     const cur = await viewGet(base, wire.itemKey(String(itemId)))
     if (!cur) throw new Error('no such item')
     await putCare(ctx, groupId, wire.itemKey(cur.itemId), { itemId: cur.itemId, deleted: true, by: pubkeyHex(ctx) })
+    await refreshShares(ctx)
     return { ok: true }
   },
 
@@ -240,6 +369,7 @@ const methods = {
       await putCare(ctx, groupId, key, { status, at: when, by: me })
     }
     else throw new Error('unknown status')
+    await refreshShares(ctx, [ymd, currentYmd()])
     return { ok: true, key }
   },
 
@@ -247,6 +377,7 @@ const methods = {
   'today:get': async ({ date } = {}, ctx) => {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
+    lastDate = ymd
     const { base } = await requireCare(ctx)
     const items = await readItems(base)
     const logs = await readLogs(base, ymd, ymd)
@@ -268,6 +399,87 @@ const methods = {
     const status = await readLogs(base, addDays(fromYmd, -1), addDays(fromYmd, n))
     const profile = await viewGet(base, 'profile')
     return { items, status, voice: (await prefFor(ctx, row.profileId)).voice, kind: row.kind, name: profile?.name || '' }
+  },
+
+  // --- viewer shares, owner side -------------------------------------------
+
+  'share:list': async (_args, ctx) => {
+    const row = await currentProfileRow(ctx)
+    if (!row) return []
+    const out = []
+    for (const share of await listShares(ctx, row.profileId)) out.push(await publicShare(ctx, share))
+    return out
+  },
+
+  // Make a view base for one viewer, fill it and return the invite link.
+  //   scope   'pills' | 'pills-named' | 'daily'
+  //   names   'daily' only: show pill and check-in names
+  //   alerts  truthy turns on "tell them if a pill is not marked"
+  //           ({ graceMinutes } optional, default 120)
+  //   label   who it is for, shown only on the owner's list
+  //   date    the screen's local date (yyyymmdd)
+  'share:create': async ({ scope, names = false, alerts = null, label = '', date } = {}, ctx) => {
+    if (!viewWire.SCOPES.includes(scope)) throw new Error('unknown scope')
+    const ymd = normYmd(date)
+    if (ymd) lastDate = ymd
+    const care = await requireCare(ctx)
+    const me = pubkeyHex(ctx)
+    const now = Date.now()
+    const g = await ctx.createGroup({ name: 'view' })
+    const share = {
+      shareId: g.groupId,
+      profileId: care.row.profileId,
+      viewBaseKey: g.bootstrap,
+      viewEncKey: g.encryptionKey,
+      groupId: g.groupId,
+      groupKey: g.groupKey,
+      scope,
+      label: cleanText(label, 40),
+      createdAt: now,
+    }
+    if (scope === 'daily' && names === true) share.names = true
+    const al = cleanAlerts(alerts)
+    if (al) share.alerts = al
+    share.link = encodeSeeLink({ bootstrap: g.bootstrap, encryptionKey: g.encryptionKey, groupId: g.groupId, groupKey: g.groupKey, owner: me, ts: now })
+    await putPersonal(ctx, 'view', viewRowKey(care.row.profileId, g.groupId), signPersonal(ctx, share))
+    await refreshShare(ctx, care, share, [currentYmd()])
+    return { shareId: g.groupId, link: share.link, scope, label: share.label }
+  },
+
+  // Stop sharing with one viewer (wire section 8): mark the share:meta ended so
+  // a viewer still connected sees it, mark it revoked in the personal base, stop
+  // announcing and close the base. A new share is a new base and key.
+  'share:revoke': async ({ shareId } = {}, ctx) => {
+    const row = await currentProfileRow(ctx)
+    if (!row) throw new Error('no profile yet')
+    const share = (await listShares(ctx, row.profileId)).find((x) => x.shareId === shareId)
+    if (!share) throw new Error('share not found')
+    if (share.revoked) return { ok: true, already: true }
+    const vb = ctx.bases.get(share.shareId)
+    if (vb && vb.writable) {
+      try {
+        const cur = await viewGet(vb, viewWire.META_KEY)
+        if (cur && !cur.revoked) {
+          const { sig, signer, updatedAt, v, ...rest } = cur
+          await putCare(ctx, share.shareId, viewWire.META_KEY, { ...rest, revoked: true, revokedAt: Date.now() })
+        }
+      } catch {}
+    }
+    const { sig, pubkey, updatedAt, v, ...keep } = share
+    await putPersonal(ctx, 'view', viewRowKey(row.profileId, share.shareId), signPersonal(ctx, { ...keep, revoked: true, revokedAt: Date.now() }))
+    await ctx.localDb.del('groups:joined:' + share.shareId).catch(() => {})
+    await ctx.destroyGroup(share.shareId).catch(() => {})
+    return { ok: true }
+  },
+
+  // Bring every share up to date. The UI calls it when the app opens and when
+  // the care log changes from another device; the care methods below call it
+  // after every change made here.
+  'share:refresh': async ({ date } = {}, ctx) => {
+    const ymd = normYmd(date)
+    if (ymd) lastDate = ymd
+    const d = currentYmd()
+    return { shares: await refreshShares(ctx, [d, addDays(d, -1)]) }
   },
 
   // Two-week donation nudge (suite pattern). Device-local, never replicated.

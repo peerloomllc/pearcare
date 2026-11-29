@@ -18,18 +18,30 @@
 // sharing slice: an owner device decides there, then calls mintAddWriter. Until
 // sharing exists nothing hands out a care base key, so nobody can ask to join.
 //
-// Only care bases exist so far. A base with no owner member row (a future view
-// base, section 2) admits nobody through these hooks; the view base slice must
-// add its own rule here.
+// View bases (section 2) have no care member rows. There the owner devices are
+// the pubkeys in the signed share:meta.owners list (src/viewWire.js), and an
+// admission or removal counts only when one of them signed it. The viewer is
+// admitted this way so their member row can be written; a viewer mints nothing.
+// Care bases are unchanged. A base with neither owner rows nor share:meta
+// admits nobody.
 
 const b4a = require('b4a')
 const { signValue, verifyValueWithSigner } = require('@peerloom/core/records')
 const { memberKey, roleOf } = require('./careWire')
+const { META_KEY, isOwnerIn } = require('./viewWire')
 
 const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 
+async function shareMeta (view) {
+  try { return (await view.get(META_KEY))?.value ?? null } catch { return null }
+}
+
+// An owner device of this base: an owner member row on a care base, or a pubkey
+// in share:meta.owners on a view base.
 async function isOwner (view, pubkey) {
   if (!isHex64(pubkey)) return false
+  const meta = await shareMeta(view)
+  if (meta) return meta.revoked !== true && isOwnerIn(meta, pubkey) // an ended share admits nobody
   let row = null
   try { row = (await view.get(memberKey(pubkey)))?.value ?? null } catch {}
   return roleOf(row) === 'owner'

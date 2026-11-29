@@ -22,8 +22,12 @@
 // Roles come from the member rows already in the view. A pubkey with no member
 // row, or a removed one, has no role and every row it signs is ignored. The very
 // first member row is the bootstrap: it must be self-signed with role 'owner'.
+//
+// View bases (src/viewWire.js) go through the same applyCareOp, which hands
+// them to applyViewOp (see isViewBase).
 
 const { verifyValueWithSigner } = require('@peerloom/core/records')
+const { applyViewOp, META_KEY } = require('./viewWire')
 
 const FUTURE_TS_TOLERANCE_MS = 5 * 60 * 1000
 const WIRE_VERSION = 1
@@ -159,6 +163,17 @@ async function hasAnyMember (view) {
   return false
 }
 
+// Which kind of base this view belongs to. The worklet runs one engine for
+// every base, so the apply step tells them apart from replicated state only (so
+// every peer decides the same way):
+//   - a view holding share:meta is a view base;
+//   - an empty view whose first row is share:meta is a view base being created;
+//   - anything else is a care base, whose rules reject share:meta outright.
+async function isViewBase (view, key) {
+  if ((await view.get(META_KEY))?.value) return true
+  return key === META_KEY && !(await hasAnyMember(view))
+}
+
 // engine applyOps: one op at a time, in linearized order. A delete is a put of a
 // { deleted: true } tombstone, so only 'put' ops exist.
 async function applyCareOp (op, ctx) {
@@ -166,6 +181,7 @@ async function applyCareOp (op, ctx) {
   if (!op || op.type !== 'put' || typeof op.key !== 'string') return
   const value = op.value
   if (!value || typeof value !== 'object') return
+  if (await isViewBase(view, op.key)) return applyViewOp(op, ctx)
   const existing = (await view.get(op.key))?.value
   const signerMember = isHex64(value.signer) ? (await view.get(memberKey(value.signer)))?.value : undefined
   const anyMember = await hasAnyMember(view)
@@ -174,6 +190,7 @@ async function applyCareOp (op, ctx) {
 
 module.exports = {
   applyCareOp,
+  isViewBase,
   careDecision,
   roleOf,
   parseLogKey,

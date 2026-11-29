@@ -2,7 +2,8 @@
 //
 // One personal base per person, replicated only across that person's own
 // devices. It holds profile:{profileId} (which care bases this person owns, with
-// their keys) and pref:{profileId} (the chosen voice), so both follow the person
+// their keys), pref:{profileId} (the chosen voice) and view:{profileId}:{shareId}
+// (who can see their day, with the view base keys), so all follow the person
 // to a new phone once linking exists. Slice 1 has no linking UI: the base is
 // created silently at the first setup step and only this phone writes to it.
 //
@@ -74,6 +75,9 @@ async function migrateLegacyMnemonic (localDb) {
 }
 
 const MIRROR_PREFIX = 'personal:'
+// Personal row families: profile:{profileId}, pref:{profileId} and
+// view:{profileId}:{shareId} (the owner's list of viewers, wire section 4).
+const PERSONAL_TYPES = ['profile', 'pref', 'view']
 
 // A personal row is signed by one of the person's devices and carries v: 1.
 function validPersonalRow (v) {
@@ -84,6 +88,7 @@ function makeRecords () {
   return {
     profile: { validate: validPersonalRow },
     pref: { validate: validPersonalRow },
+    view: { validate: validPersonalRow },
   }
 }
 
@@ -101,7 +106,7 @@ async function mirrorPut (localDb, key, value) {
 
 function makeMirror (localDb) {
   return async (type, key, value) => {
-    if (type !== 'profile' && type !== 'pref') return
+    if (!PERSONAL_TYPES.includes(type)) return
     if (value == null) { await localDb.del(MIRROR_PREFIX + key).catch(() => {}); return }
     await mirrorPut(localDb, key, value).catch(() => {})
   }
@@ -169,7 +174,7 @@ async function republishMirror (localDb, dl) {
   for await (const { key, value } of localDb.createReadStream({ gt: MIRROR_PREFIX, lt: MIRROR_PREFIX + '~' })) {
     const k = key.slice(MIRROR_PREFIX.length)
     const type = k.split(':')[0]
-    if ((type === 'profile' || type === 'pref') && value) rows.push([type, k, value])
+    if (PERSONAL_TYPES.includes(type) && value) rows.push([type, k, value])
   }
   if (!rows.length) return
   await dl.enable()

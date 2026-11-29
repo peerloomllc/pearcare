@@ -56,3 +56,25 @@ test('only an owner can remove a writer', async () => {
   assert.equal(await authorizeRevoke({ ...op, type: 'addWriter' }, { view, groupId: GID }), false)
   assert.equal(await authorizeRevoke(op, { view, groupId: 'other' }), false)
 })
+
+// View bases: the owner devices are share:meta.owners (src/viewWire.js).
+test('a view base admits only through an owner device listed in share:meta', async () => {
+  const viewer = crypto.keyPair()
+  const vb = fakeView({ 'share:meta': { scope: 'pills', owners: [hex(owner)] } })
+  const op = await mintAddWriter(newWriter, { base: { view: vb }, groupId: GID, identity: owner })
+  assert.equal(op.by, hex(owner))
+  assert.equal(await authorizeWriter(op, { view: vb, groupId: GID }), true)
+  // The viewer (a writer there) mints nothing and cannot sign for the owner.
+  assert.equal(await mintAddWriter(newWriter, { base: { view: vb }, groupId: GID, identity: viewer }), null)
+  const byViewer = signValue({ type: 'addWriter', pubkey: newWriter, by: hex(viewer), groupId: GID }, viewer.secretKey)
+  assert.equal(await authorizeWriter(byViewer, { view: vb, groupId: GID }), false)
+  assert.equal(await authorizeRevoke(mintRevokeWriter(newWriter, { groupId: GID, identity: viewer }), { view: vb, groupId: GID }), false)
+  assert.equal(await authorizeRevoke(mintRevokeWriter(newWriter, { groupId: GID, identity: owner }), { view: vb, groupId: GID }), true)
+  // A care base owner row means nothing on a view base.
+  const mixed = fakeView({ 'share:meta': { scope: 'pills', owners: [hex(owner)] }, ['member:' + hex(helper)]: { pubkey: hex(helper), role: 'owner' } })
+  assert.equal(await mintAddWriter(newWriter, { base: { view: mixed }, groupId: GID, identity: helper }), null)
+  // An ended share admits nobody.
+  const ended = fakeView({ 'share:meta': { scope: 'pills', owners: [hex(owner)], revoked: true } })
+  assert.equal(await mintAddWriter(newWriter, { base: { view: ended }, groupId: GID, identity: owner }), null)
+  assert.equal(await authorizeWriter(op, { view: ended, groupId: GID }), false)
+})

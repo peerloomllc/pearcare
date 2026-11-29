@@ -1,0 +1,90 @@
+// What each viewer scope shows (src/shareProjection.js).
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { projectDay, partOfDay } = require('../src/shareProjection')
+
+const DATE = '20261129'
+const ID = (n) => String(n).repeat(32).slice(0, 32)
+const items = [
+  { itemId: ID('a'), type: 'pill', name: 'Heart pill', detail: 'with food, 5mg', schedule: { times: ['08:00', '20:00'] }, active: true },
+  { itemId: ID('b'), type: 'pill', name: 'Water pill', detail: 'secret note', schedule: { times: ['08:00'] }, active: true },
+  { itemId: ID('c'), type: 'move', name: 'Movement', schedule: { times: ['10:00'] }, active: true, moves: ['Stand up'] },
+  { itemId: ID('d'), type: 'eat', name: 'Protein check', schedule: { times: ['12:30'] }, active: true },
+  { itemId: ID('e'), type: 'check', name: 'Blood sugar', schedule: { times: ['09:00'] }, active: true },
+  { itemId: ID('f'), type: 'pill', name: 'Old pill', schedule: { times: ['07:00'] }, active: false },
+]
+const logs = {
+  ['log:' + DATE + ':' + ID('a') + ':0800']: { status: 'done', at: 1000 },
+  ['log:' + DATE + ':' + ID('b') + ':0800']: { status: 'done', at: 2000 },
+  ['log:' + DATE + ':' + ID('c') + ':1000']: { status: 'done', at: 3000 },
+}
+const ALLOWED = ['label', 'type', 'slot', 'status', 'at']
+const NAMES = ['Heart pill', 'Water pill', 'Blood sugar', 'Old pill', 'Protein check']
+const SECRETS = ['with food', 'secret note', '5mg', 'Stand up']
+
+function noLeaks (entries, { names = true } = {}) {
+  const text = JSON.stringify(entries)
+  for (const e of entries) for (const k of Object.keys(e)) assert.ok(ALLOWED.includes(k), 'unexpected field ' + k)
+  for (const s of SECRETS) assert.ok(!text.includes(s), 'leaked ' + s)
+  if (names) for (const n of NAMES) assert.ok(!text.includes(n), 'leaked name ' + n)
+}
+
+test('pills: one entry per pill time, never a name', () => {
+  const out = projectDay({ items, logs, date: DATE, scope: 'pills' })
+  assert.deepEqual(out, [
+    { label: 'Morning pills', type: 'pill', slot: '0800', status: 'done', at: 2000 },
+    { label: 'Evening pills', type: 'pill', slot: '2000', status: 'open' },
+  ])
+  noLeaks(out)
+  // Names stay hidden even when the owner chose names (that switch is daily only).
+  noLeaks(projectDay({ items, logs, date: DATE, scope: 'pills', names: true }))
+})
+
+test('pills: a time is not yet while any pill at it is unmarked, skipped only if all were', () => {
+  const one = { ['log:' + DATE + ':' + ID('a') + ':0800']: { status: 'done', at: 1 } }
+  assert.equal(projectDay({ items, logs: one, date: DATE, scope: 'pills' })[0].status, 'open')
+  assert.equal(projectDay({ items, logs: one, date: DATE, scope: 'pills' })[0].at, undefined)
+  const both = { ...one, ['log:' + DATE + ':' + ID('b') + ':0800']: { status: 'skipped', at: 2 } }
+  assert.equal(projectDay({ items, logs: both, date: DATE, scope: 'pills' })[0].status, 'done')
+  const skipped = {
+    ['log:' + DATE + ':' + ID('a') + ':0800']: { status: 'skipped', at: 1 },
+    ['log:' + DATE + ':' + ID('b') + ':0800']: { status: 'skipped', at: 2 },
+  }
+  assert.equal(projectDay({ items, logs: skipped, date: DATE, scope: 'pills' })[0].status, 'skipped')
+})
+
+test('pills-named: each pill with its name, nothing else', () => {
+  const out = projectDay({ items, logs, date: DATE, scope: 'pills-named' })
+  assert.deepEqual(out, [
+    { label: 'Heart pill', type: 'pill', slot: '0800', status: 'done', at: 1000 },
+    { label: 'Water pill', type: 'pill', slot: '0800', status: 'done', at: 2000 },
+    { label: 'Heart pill', type: 'pill', slot: '2000', status: 'open' },
+  ])
+  noLeaks(out, { names: false })
+  assert.ok(!JSON.stringify(out).includes('Blood sugar'))
+})
+
+test('daily: pills plus movement and eating, names only when chosen', () => {
+  const plain = projectDay({ items, logs, date: DATE, scope: 'daily' })
+  assert.deepEqual(plain.map((e) => [e.slot, e.type, e.label, e.status]), [
+    ['0800', 'pill', 'Morning pills', 'done'],
+    ['1000', 'move', 'Movement', 'done'],
+    ['1230', 'eat', 'Eating', 'open'],
+    ['2000', 'pill', 'Evening pills', 'open'],
+  ])
+  noLeaks(plain)
+  const named = projectDay({ items, logs, date: DATE, scope: 'daily', names: true })
+  assert.deepEqual(named.map((e) => e.label), ['Heart pill', 'Water pill', 'Movement', 'Protein check', 'Heart pill'])
+  noLeaks(named, { names: false })
+  assert.ok(!JSON.stringify(named).includes('Blood sugar'), 'check items are never shown')
+})
+
+test('undo and unknown scopes', () => {
+  const undone = { ['log:' + DATE + ':' + ID('a') + ':2000']: { status: 'done', at: 1, deleted: true } }
+  assert.equal(projectDay({ items, logs: undone, date: DATE, scope: 'pills-named' })[2].status, 'open')
+  assert.throws(() => projectDay({ items, logs, date: DATE, scope: 'all' }), /scope/)
+  assert.deepEqual(projectDay({ items: [], date: DATE, scope: 'daily' }), [])
+  assert.equal(partOfDay('1300'), 'Afternoon')
+  assert.equal(partOfDay('2230'), 'Night')
+})
