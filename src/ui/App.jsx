@@ -205,7 +205,7 @@ function StepPage ({ step, steps, title, children, back, next, nextLabel, nextDi
           <button className='btn secondary' disabled={!back} onClick={back || undefined}>Back</button>
           <button className='btn' disabled={nextDisabled} onClick={next}>{nextLabel || 'Next'}</button>
         </div>
-        {skip && <button className='btn plain' onClick={skip}>{skipLabel}</button>}
+        {skip ? <button className='btn plain' onClick={skip}>{skipLabel}</button> : <div className='btn plain' aria-hidden='true' style={{ visibility: 'hidden' }} />}
       </div>
     </div>
   )
@@ -216,7 +216,9 @@ function Setup ({ step, steps, status, go, reload }) {
   const [msg, setMsg] = useState('')
   const [kind, setKind] = useState('self')
   const [name, setName] = useState(status?.name || '')
-  const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
+  // No voice is pre-picked in setup: the default (Plain) is last in the list
+  // and sat half under the footer. Next waits for a pick; Skip keeps Plain.
+  const [voice, setVoice] = useState(status?.pref?.voice || null)
 
   const afterNotifications = async () => {
     if (!isAndroid()) return go('done')
@@ -281,6 +283,7 @@ function Setup ({ step, steps, status, go, reload }) {
         step='voice' steps={steps} title='Who should remind you?'
         back={() => go('name')}
         next={async () => { await call('pref:set', { voice }).catch(() => {}); await reload(); go('notify') }}
+        nextDisabled={!voice}
         skip={() => go('notify')}
       >
         <p className='muted'>Pick the voice of your reminders. You can change it later.</p>
@@ -691,7 +694,7 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
       <button className='btn secondary' onClick={async () => { await call('profile:update', { name }).catch(() => {}); reload() }}>Save name</button>
 
       <h2>Light or dark</h2>
-      <p className='muted'>Phone follows your phone's own setting.</p>
+      <p className='muted'>Phone matches the light or dark setting on this phone.</p>
       <ThemePicker value={themeMode} onChange={setThemeMode} />
 
       <BottomSheet open={voiceSheet} onClose={() => setVoiceSheet(false)} title='Who should remind you?'>
