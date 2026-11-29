@@ -69,7 +69,9 @@ function occurrencesOnDate (items, ymd) {
     for (const time of item.schedule.times) {
       if (seen.has(time)) continue
       seen.add(time)
-      out.push({ itemId: item.itemId, type: item.type, name: item.name, detail: item.detail || '', date: ymd, time, slot: slotOf(time) })
+      const o = { itemId: item.itemId, type: item.type, name: item.name, detail: item.detail || '', date: ymd, time, slot: slotOf(time) }
+      if (Array.isArray(item.moves) && item.moves.length) o.moves = item.moves
+      out.push(o)
     }
   }
   out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))

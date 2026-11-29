@@ -170,7 +170,7 @@ https://peerloomllc.com/care/see?base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&o
 | --- | --- |
 | `profile` | `{ kind: 'self'|'child'|'pet'|'other', name, createdAt, updatedAt, v: 1, sig }` singleton |
 | `member:{pubkey}` | `{ pubkey, role: 'owner'|'helper', displayName?, addedBy, addedAt, updatedAt, removed?, v: 1, sig }` |
-| `item:{itemId}` | `{ itemId, type: 'pill'|'move'|'eat'|'check', name, detail?, schedule, active, updatedAt, deleted?, by, v: 1, sig }` a thing in the care plan |
+| `item:{itemId}` | `{ itemId, type: 'pill'|'move'|'eat'|'check', name, detail?, schedule, active, moves?, updatedAt, deleted?, by, v: 1, sig }` a thing in the care plan. `moves` (added 2026-11-29, `move` items only): up to 20 prompt lines that take turns; absent means the built-in ones |
 | `log:{yyyymmdd}:{itemId}:{slot}` | `{ status: 'done'|'skipped', at, by, updatedAt, deleted?, v: 1, sig }` one row per reminder occurrence |
 | `about` | `{ weightKg?, heightCm?, updatedAt, v: 1, sig }` singleton, optional |
 

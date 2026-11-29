@@ -116,6 +116,22 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
   assert.equal((await call('today:get', { date: '20261128' })).length, 0)
   await call('item:delete', { itemId })
   assert.equal((await call('item:list', {})).length, 0)
+
+  // Movement: the person's own list of prompts, cleaned, and carried onto
+  // each occurrence so the reminder can pick from it.
+  const mv = await call('item:add', { type: 'move', name: 'Movement', schedule: { times: ['10:00'] }, moves: ['  Walk to the gate ', 'Walk to the gate', '', 'Stand up and do 10 squats'] })
+  let move = (await call('item:list', {})).find((i) => i.itemId === mv.itemId)
+  assert.deepEqual(move.moves, ['Walk to the gate', 'Stand up and do 10 squats'])
+  await call('item:update', { itemId: mv.itemId, schedule: { times: ['11:00'] } })
+  move = (await call('item:list', {})).find((i) => i.itemId === mv.itemId)
+  assert.deepEqual(move.moves, ['Walk to the gate', 'Stand up and do 10 squats'], 'kept when another field changes')
+  assert.deepEqual((await call('today:get', { date: '20261128' })).find((o) => o.itemId === mv.itemId).moves, ['Walk to the gate', 'Stand up and do 10 squats'])
+  await call('item:update', { itemId: mv.itemId, moves: [] })
+  move = (await call('item:list', {})).find((i) => i.itemId === mv.itemId)
+  assert.equal(move.moves, undefined, 'an empty list means the built-in ones')
+  // A pill never stores moves.
+  const pl = await call('item:add', { type: 'pill', name: 'Vitamin D', schedule: { times: ['09:00'] }, moves: ['x'] })
+  assert.equal((await call('item:list', {})).find((i) => i.itemId === pl.itemId).moves, undefined)
 })
 
 test('the profile and plan survive a restart', async (t) => {

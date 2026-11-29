@@ -18,14 +18,24 @@ const VOICES = [
 const VOICE_IDS = VOICES.map((v) => v.id)
 const DEFAULT_VOICE = 'plain'
 
-// Built-in movement prompts, picked in turn for each movement reminder.
-const MOVES = [
+// Built-in movement prompts. The person picks which ones to use in Settings
+// (stored on the movement item as `moves`, their own ones included); with no
+// pick, the first five (MOVES) take turns. Gentle, chair-safe where possible.
+const MOVE_LIBRARY = [
   'Stand up and do 10 squats',
   'Lift a can of soup 10 times with each arm',
   'Walk around the room twice',
   'Stand on one leg for 20 seconds, then the other',
   'Roll your shoulders 10 times',
+  'March on the spot for 30 seconds',
+  'Sit down and stand up 5 times without using your hands',
+  'Hold a chair and rise up on your toes 10 times',
+  'Reach your arms up high and hold for 10 seconds',
+  'Walk to the front door and back',
+  'Turn your head slowly left and right 5 times',
+  'Squeeze a rolled-up sock 10 times with each hand',
 ]
+const MOVES = MOVE_LIBRARY.slice(0, 5)
 
 // The eating prompt shown in Settings and used for the daily nudge.
 const EAT_PROMPT = 'Had some protein today? Eggs, yogurt, beans or fish all count'
@@ -160,9 +170,10 @@ function lineFor ({ kind = 'self', type, voice = DEFAULT_VOICE, vars = {}, seed 
   const byType = byKind[type] || byKind.pill
   const lines = byType[voice] || byType[DEFAULT_VOICE]
   let line = lines[hashIndex(seed, lines.length)]
-  const move = vars.move || MOVES[hashIndex(seed + ':move', MOVES.length)]
+  const pool = Array.isArray(vars.moves) && vars.moves.length ? vars.moves : MOVES
+  const move = vars.move || pool[hashIndex(seed + ':move', pool.length)]
   line = line.replace(/\{pill\}/g, vars.pill || 'pills').replace(/\{move\}/g, move).replace(/\{person\}/g, vars.person || '')
   return line.charAt(0).toUpperCase() + line.slice(1)
 }
 
-module.exports = { VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, EAT_PROMPT, LINES, TITLES, lineFor }
+module.exports = { VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }

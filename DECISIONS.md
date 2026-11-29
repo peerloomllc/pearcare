@@ -2,6 +2,17 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Movement items carry their own prompts
+Tier: T2 (additive wire field)
+Context: slice 1 rotated five built-in movement prompts; people need to pick
+the ones that suit them and add their own.
+Choice: an optional `moves` field on `item:` rows of type `move`: up to 20
+distinct lines of at most 120 characters, stored as text so custom ones need no
+lookup table. Absent or empty means the built-in five (`MOVES`). Older builds
+ignore the field and keep their built-in prompts; LWW and signing unchanged.
+Rejected: ids into the built-in list (custom prompts would need a second
+field) and per-prompt rows (more writes for a short list).
+
 ## 2026-11-28 - The recovery phrase lives in the OS keystore
 Tier: T2
 Context: slice 1 kept the device-link mnemonic in localDb in plain text, as

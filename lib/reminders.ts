@@ -72,7 +72,7 @@ export async function openExactAlarmSettings (): Promise<boolean> {
 }
 
 function contentFor (o: any, plan: any) {
-  const body = voices.lineFor({ kind: plan.kind, type: o.type, voice: plan.voice, vars: { pill: o.name, person: plan.name }, seed: o.id })
+  const body = voices.lineFor({ kind: plan.kind, type: o.type, voice: plan.voice, vars: { pill: o.name, person: plan.name, moves: o.moves }, seed: o.id })
   const title = o.type === 'pill' ? o.name : (voices.TITLES[o.type] || 'Reminder')
   return {
     title,
@@ -162,7 +162,7 @@ export async function remindLater (call: Call, o: { date: string, itemId: string
   await Notifications.cancelScheduledNotificationAsync(laterId).catch(() => {})
   await Notifications.scheduleNotificationAsync({
     identifier: laterId,
-    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, at }, plan),
+    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, moves: item.moves, at }, plan),
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
   })
   return { at }
