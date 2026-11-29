@@ -8,7 +8,7 @@
 // worklet.
 
 import { useEffect, useRef, useState } from 'react'
-import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking, Appearance } from 'react-native'
+import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking, Appearance, KeyboardAvoidingView } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -378,8 +378,13 @@ export default function Shell () {
   const bg = PAPER[theme]
   const barStyle = theme === 'dark' ? 'light-content' : 'dark-content'
   if (!html) return <View style={{ flex: 1, backgroundColor: bg }}><StatusBar barStyle={barStyle} translucent backgroundColor='transparent' /></View>
+  // iOS does not resize a WebView for the keyboard: it scrolls the whole page
+  // instead, so the heading slid under the clock and the sticky Back/Next sat
+  // behind the keyboard (Simulator, 2026-11-29). Shrinking the WebView itself
+  // keeps the page's own layout (100dvh, sticky footers) above the keyboard.
+  // Android already resizes the window (adjustResize).
   return (
-    <View style={{ flex: 1, backgroundColor: bg }}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} enabled={Platform.OS === 'ios'}>
       <StatusBar barStyle={barStyle} translucent backgroundColor='transparent' />
       <WebView
         key={webViewGen}
@@ -399,7 +404,9 @@ export default function Shell () {
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
+        automaticallyAdjustContentInsets={false}
+        contentInsetAdjustmentBehavior='never'
       />
-    </View>
+    </KeyboardAvoidingView>
   )
 }
