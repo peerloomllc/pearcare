@@ -5,13 +5,16 @@
 //   tabs; first run, setup and the pill editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
 //   Following someone else's day (src/ui/Follow.jsx): welcome or Settings -> join -> shared
 //   with me. Someone with no profile of their own has "Shared with me" in place of Today.
+//   Helping someone (src/ui/Helping.jsx): the same join screen with a "Can help" link; once
+//   approved the person helped is a profile on Today, with a switcher when there are two.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
-import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview } from '../voices.js'
+import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import Sharing from './Sharing.jsx'
+import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
 import { setupSteps, stepProgress, startScreen } from '../onboarding.js'
@@ -100,7 +103,7 @@ export default function App () {
       ])
       if (!st) return
       setSteps(setupSteps({ platform: window.__pearPlatform, alarms }))
-      const start = startScreen({ hasProfile: st.hasProfile, stored: store.get(SETUP_KEY), following: st.following || 0 })
+      const start = startScreen({ hasProfile: st.hasProfile, stored: store.get(SETUP_KEY), following: st.following || 0, helping: st.helping || 0 })
       // Opened from a "Can see" link: the join screen first, with it filled in.
       const link = (await call('shell:link:take', {}).catch(() => null))?.url
       if (link) { setScreen({ name: 'join', link, back: start }); return }
@@ -112,7 +115,7 @@ export default function App () {
   // A link opened while the app runs.
   const screenRef = useRef(screen)
   screenRef.current = screen
-  useEffect(() => on('link:see', async () => {
+  useEffect(() => on('link:invite', async () => {
     const link = (await call('shell:link:take', {}).catch(() => null))?.url
     if (!link) return
     setTour(null)
@@ -121,7 +124,7 @@ export default function App () {
   }), [])
 
   // Home: Today, or "Shared with me" for someone who only follows.
-  const home = status && !status.hasProfile ? 'shared' : 'today'
+  const home = status && !status.hasProfile && !(status.helping > 0) ? 'shared' : 'today'
 
   // Hardware back: the join screen goes back where it came from; anything else
   // but home goes home.
@@ -155,9 +158,12 @@ export default function App () {
         link={screen.link}
         defaultName={status?.name || ''}
         onBack={() => setScreen(screen.back || { name: home })}
-        onJoined={async () => {
+        onJoined={async (r) => {
           const st = await loadStatus()
-          if (st && !st.hasProfile) {
+          if (r && r.help) {
+            if (st && !st.hasProfile && (!store.get(SETUP_KEY) || ['welcome', 'tour', 'follow'].includes(store.get(SETUP_KEY)))) store.set(SETUP_KEY, 'help')
+            setScreen({ name: 'today' })
+          } else if (st && !st.hasProfile && !(st.helping > 0)) {
             // Mid-setup of their own reminders stays where it was; otherwise this
             // phone now only follows.
             if (!store.get(SETUP_KEY) || ['welcome', 'tour'].includes(store.get(SETUP_KEY))) store.set(SETUP_KEY, 'follow')
@@ -203,7 +209,7 @@ export default function App () {
   else if (screen.name === 'about') body = <About onTour={() => setTour('again')} />
   else if (home === 'shared') {
     body = <SharedWithMe onAdd={join} onSetUp={() => { store.set(SETUP_KEY, 'tour'); setScreen({ name: 'welcome' }); setTour('first') }} />
-  } else body = <Today status={status} open={setScreen} />
+  } else body = <Today status={status} open={setScreen} reload={loadStatus} onSetUp={status && !status.hasProfile ? () => { store.set(SETUP_KEY, 'tour'); setScreen({ name: 'welcome' }); setTour('first') } : null} />
   const tab = screen.name === 'settings' || screen.name === 'about' ? screen.name : home
   return (
     <div className='app'>
@@ -409,9 +415,30 @@ const titleOf = (o) => (o.type === 'pill' ? o.name : o.type === 'move' ? 'Time t
 
 // The same line the notification uses (same seed), so the note and the
 // reminder say the same thing.
-const voiceLine = (o, status) => lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name, moves: o.moves }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
+// For someone this person helps, the plain helper wording instead (no voice).
+const voiceLine = (o, status) => {
+  const a = status?.active
+  if (a && !a.own) return helperReminder({ type: o.type, person: a.name, pill: o.name }).body
+  return lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name, moves: o.moves }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
+}
 
-function Today ({ status, open }) {
+// Switch between the person's own profile and the people they help. Shown
+// only when there is more than one.
+function ProfileSwitch ({ status, reload }) {
+  const list = status?.profiles || []
+  if (list.length < 2) return null
+  const pick = async (id) => { await call('care:select', { id }).catch(() => {}); reload() }
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <ThemePicker label='Whose day' value={status.active?.id} onChange={pick} choices={list.map((p) => [p.id, p.own ? 'Me' : (p.name || 'Someone')])} />
+    </div>
+  )
+}
+
+function Today ({ status, open, reload, onSetUp }) {
+  const active = status?.active || null
+  const helped = !!(active && !active.own)
+  const careId = active?.id || null
   const [list, setList] = useState(null)
   const [pills, setPills] = useState([])
   const [notifOk, setNotifOk] = useState(true)
@@ -422,8 +449,9 @@ function Today ({ status, open }) {
   const refresh = useCallback(async () => {
     const d = todayYmd()
     setDay(d)
+    if (!careId) { setList([]); return }
     try {
-      const [occ, items] = await Promise.all([call('today:get', { date: d }), call('item:list', {})])
+      const [occ, items] = await Promise.all([call('today:get', { date: d, care: careId }), call('item:list', { care: careId })])
       // Keep what family can see current (changes from other devices, a new day).
       call('share:refresh', { date: d }).catch(() => {})
       setList(occ)
@@ -433,7 +461,7 @@ function Today ({ status, open }) {
     setNotifOk(!!n.granted)
     const a = await call('shell:alarms:status', {}).catch(() => ({ allowed: true }))
     setAlarmOk(!a.applies || !!a.allowed)
-  }, [])
+  }, [careId])
 
   useEffect(() => {
     refresh()
@@ -445,7 +473,7 @@ function Today ({ status, open }) {
 
   const mark = async (o, st) => {
     setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
-    await call('log:mark', { date: o.date, itemId: o.itemId, slot: o.slot, status: st }).catch(() => {})
+    await call('log:mark', { date: o.date, itemId: o.itemId, slot: o.slot, status: st, care: careId }).catch(() => {})
     refresh()
   }
 
@@ -471,20 +499,42 @@ function Today ({ status, open }) {
   const waiting = list ? list.filter((o) => !o.status && snoozed[occKey(o)] > Date.now()) : []
   const sheetO = sheetFor && list ? list.find((o) => o.itemId === sheetFor.itemId && o.slot === sheetFor.slot) : null
 
+  const header = (
+    <header style={{ padding: '0 4px', marginBottom: 16 }}>
+      <span className='kicker'>{todayDate()}{helped ? ' \u00b7 Helping ' + (active.name || 'someone') : ''}</span>
+      <h1 style={{ margin: 0 }}>{todayWeekday()}</h1>
+    </header>
+  )
+
+  // A phone that only helps (or asked to) and has nobody to show yet.
+  if (!active) {
+    return (
+      <div className='screen'>
+        {header}
+        <MyHelpCards onChange={reload} />
+        {status?.following > 0 && <SharedSection />}
+        {onSetUp && <button className='btn plain' onClick={onSetUp}>Set up reminders for myself</button>}
+      </div>
+    )
+  }
+  // Reminders on this phone: always for one's own; for a helped person only
+  // with "Remind me too", so the banners are about that.
+  const ringsHere = !helped || !!active.remind
+
   return (
     <div className='screen'>
-      <header style={{ padding: '0 4px', marginBottom: 16 }}>
-        <span className='kicker'>{todayDate()}</span>
-        <h1 style={{ margin: 0 }}>{todayWeekday()}</h1>
-      </header>
+      {header}
+      <ProfileSwitch status={status} reload={reload} />
+      {!helped && <HelpRequests />}
+      <MyHelpCards onChange={reload} />
 
-      {!notifOk && (
+      {ringsHere && !notifOk && (
         <div className='banner'>
           Reminders are turned off, so PearCare cannot remind you.
           <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>Turn reminders on</button>
         </div>
       )}
-      {notifOk && !alarmOk && (
+      {ringsHere && notifOk && !alarmOk && (
         <div className='banner'>
           Reminders may come late. Android needs "Alarms and reminders" turned on for PearCare.
           <button className='btn' onClick={() => call('shell:alarms:open', {}).catch(() => {})}>Fix this</button>
@@ -495,7 +545,7 @@ function Today ({ status, open }) {
       {list && list.length === 0 && (
         <section className='note'>
           <p className='voice'>Nothing due today yet.</p>
-          <span className='due'>Add your first pill below.</span>
+          <span className='due'>{helped ? 'You can add their pills below.' : 'Add your first pill below.'}</span>
         </section>
       )}
       {list && list.length > 0 && !next && waiting.length === 0 && (
@@ -524,7 +574,7 @@ function Today ({ status, open }) {
 
       {pills.length > 0 && (
         <>
-          <h2>My pills</h2>
+          <h2>{helped ? (active.name ? active.name + "'s pills" : 'Their pills') : 'My pills'}</h2>
           <div className='card flush'>
             {pills.map((p) => (
               <button key={p.itemId} className='list-row' onClick={() => open({ name: 'edit', item: p })}>
@@ -714,11 +764,13 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   const [name, setName] = useState(status?.name || '')
   const [voiceSheet, setVoiceSheet] = useState(false)
 
+  // Settings change the person's own plan, whichever profile Today shows.
+  const ownId = status?.hasProfile ? status.profileId : null
   const refresh = useCallback(async () => {
-    setItems(await call('item:list', {}).catch(() => []))
+    setItems(ownId ? await call('item:list', { care: ownId }).catch(() => []) : [])
     setNotifOk(!!(await call('shell:notifications:status', {}).catch(() => ({}))).granted)
     setAlarm(await call('shell:alarms:status', {}).catch(() => null))
-  }, [])
+  }, [ownId])
   useEffect(() => { refresh(); return on('app:active', refresh) }, [refresh])
 
   const [textSize, setTextSize] = useState(100)
@@ -745,11 +797,11 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
 
       <h2>Movement</h2>
       <p className='muted'>Short, easy prompts, such as "{MOVES[0]}".</p>
-      <BuiltInReminder type='move' items={items} refresh={refresh} />
+      <BuiltInReminder type='move' items={items} refresh={refresh} care={ownId} />
 
       <h2>Eating</h2>
       <p className='muted'>"{EAT_PROMPT}"</p>
-      <BuiltInReminder type='eat' items={items} refresh={refresh} />
+      <BuiltInReminder type='eat' items={items} refresh={refresh} care={ownId} />
 
       </>}
 
@@ -768,7 +820,14 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
 
       <h2>Sharing</h2>
       {own && <Sharing myName={status?.name} onNamed={reload} />}
-      <button className={own ? 'btn plain' : 'btn secondary'} onClick={onFollow}>Someone shared their day with me</button>
+
+      {own && <>
+      <h2>Helpers</h2>
+      <HelperList myName={status?.name} onNamed={reload} />
+      </>}
+
+      <PeopleIHelp onChange={reload} />
+      <button className={own ? 'btn plain' : 'btn secondary'} onClick={onFollow}>Someone sent me a PearCare link</button>
 
       {own && <>
       <h2>Your name</h2>
@@ -791,20 +850,20 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   )
 }
 
-function BuiltInReminder ({ type, items, refresh }) {
+function BuiltInReminder ({ type, items, refresh, care }) {
   const item = items.find((i) => i.type === type)
   const on = !!(item && item.active)
   const [times, setTimes] = useState(item?.schedule?.times || BUILT_IN[type].times)
   useEffect(() => { if (item?.schedule?.times) setTimes(item.schedule.times) }, [item?.itemId, item?.schedule?.times?.join(',')])
 
   const toggle = async () => {
-    if (item) await call('item:update', { itemId: item.itemId, active: !on }).catch(() => {})
-    else await call('item:add', { type, name: BUILT_IN[type].name, schedule: { times } }).catch(() => {})
+    if (item) await call('item:update', { itemId: item.itemId, active: !on, care }).catch(() => {})
+    else await call('item:add', { type, name: BUILT_IN[type].name, schedule: { times }, care }).catch(() => {})
     refresh()
   }
   const saveTimes = async (next) => {
     setTimes(next)
-    if (item && next.every(Boolean) && next.length) await call('item:update', { itemId: item.itemId, schedule: { times: next } }).catch(() => {})
+    if (item && next.every(Boolean) && next.length) await call('item:update', { itemId: item.itemId, schedule: { times: next }, care }).catch(() => {})
   }
 
   return (
@@ -822,7 +881,7 @@ function BuiltInReminder ({ type, items, refresh }) {
             </div>
           ))}
           {type === 'move' && <button className='btn secondary' onClick={() => saveTimes([...times, '17:00'])}><Plus size={24} weight='bold' />Add another time</button>}
-          {type === 'move' && item && <MovesPicker item={item} refresh={refresh} />}
+          {type === 'move' && item && <MovesPicker item={item} refresh={refresh} care={care} />}
         </>
       )}
     </div>
@@ -831,14 +890,14 @@ function BuiltInReminder ({ type, items, refresh }) {
 
 // Which movement prompts take turns. Built-in ones plus the person's own; with
 // nothing saved, the first five built-in ones are used (MOVES).
-function MovesPicker ({ item, refresh }) {
+function MovesPicker ({ item, refresh, care }) {
   const [open, setOpen] = useState(false)
   const [own, setOwn] = useState('')
   const picked = Array.isArray(item.moves) && item.moves.length ? item.moves : MOVES
   const custom = picked.filter((m) => !MOVE_LIBRARY.includes(m))
   const all = [...MOVE_LIBRARY, ...custom]
   const save = async (next) => {
-    await call('item:update', { itemId: item.itemId, moves: next }).catch(() => {})
+    await call('item:update', { itemId: item.itemId, moves: next, care }).catch(() => {})
     refresh()
   }
   const toggle = (m) => {

@@ -47,6 +47,11 @@
               "scheme": "pear",
               "host": "pearcare",
               "pathPrefix": "/see"
+            },
+            {
+              "scheme": "pear",
+              "host": "pearcare",
+              "pathPrefix": "/help"
             }
           ],
           "category": [
@@ -62,6 +67,11 @@
               "scheme": "https",
               "host": "peerloomllc.com",
               "pathPrefix": "/care/see"
+            },
+            {
+              "scheme": "https",
+              "host": "peerloomllc.com",
+              "pathPrefix": "/care/help"
             }
           ],
           "category": [

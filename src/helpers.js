@@ -1,0 +1,413 @@
+// "Can help": helper invites, the owner's approval and the helper's side
+// (proposals/2026-11-29-sharing-slice.md step 4; wire sections 3b, 5 and 7).
+// The pure rules are in src/helpWire.js.
+//
+// Owner side
+//   help:create   make a single-use link for one person (24 hours)
+//   help:list     the invites and helpers, for Settings > Sharing
+//   help:approve  admit the waiting person: their member row (role helper,
+//                 with their writer key), then the owner-signed addWriter
+//                 with role helper, so they write but never index
+//   help:decline  say no to a waiting person, or cancel an unused invite
+//   help:remove   "Stop helping": member row removed plus revokeWriter. The
+//                 move to a fresh care base is step 5, a later PR.
+// Helper side
+//   help:join     open a helper link: mount the care base and ask
+//   help:mine     the people this phone helps or asked to help
+//   help:leave    stop helping on this phone (or clear a refused request)
+//
+// The request travels over a Protomux channel 'pearcare/help/1' (id = the care
+// base's group id) on the swarm connections core already has. No core change:
+// core's pair hello carries only a writer key, and the owner has to know which
+// invite a person used and what to call them before saying yes.
+
+const b4a = require('b4a')
+const Protomux = require('protomux')
+const c = require('compact-encoding')
+const { signValue } = require('@peerloom/core/records')
+const { newEntityId } = require('@peerloom/core/ids')
+const wire = require('./careWire')
+const hw = require('./helpWire')
+const { encodeHelpLink, parseHelpLink, helpLinkExpired, toInviteKey } = require('./shareLink')
+const { putPersonal, getPersonal, listPersonal } = require('./deviceLink')
+const profiles = require('./careProfiles')
+
+const RESEND_MS = 10_000
+const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
+const inviteKey = (profileId, inv) => 'helper:' + profileId + ':' + inv
+const helpingKey = (groupId) => 'helping:' + groupId
+const cleanLabel = (s) => String(s == null ? '' : s).trim().slice(0, 40)
+
+function signPersonal (ctx, value) {
+  return signValue({ ...value, v: 1, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
+}
+function strip (row) { const { sig, pubkey, updatedAt, v, ...keep } = row; return keep }
+async function putCare (ctx, groupId, key, value) {
+  const me = pubkeyHex(ctx)
+  const row = signValue({ ...value, v: wire.WIRE_VERSION, signer: me, updatedAt: Date.now() }, ctx.identity.secretKey)
+  await ctx.append(groupId, { type: 'put', key, value: row })
+  return row
+}
+
+// --- the request channel -------------------------------------------------------
+//
+// One state per swarm (a test runs two phones in one process). Every connection
+// gets a pair listener, so a channel the other side opens for a care base this
+// phone has mounted is accepted. A joiner opens the channel itself for each
+// request still waiting, sends the request on open and again every RESEND_MS
+// until it has an answer that ends it. An owner device answers each request.
+
+const states = new WeakMap() // swarm -> state
+
+function stateFor (ctx) {
+  const swarm = ctx.swarm
+  if (!swarm) return null
+  let st = states.get(swarm)
+  if (st) return st
+  st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new Set(), refresh: null }
+  states.set(swarm, st)
+  const onConn = (conn) => attachConn(st, conn)
+  if (typeof swarm.on === 'function') swarm.on('connection', onConn)
+  for (const conn of swarm.connections || []) attachConn(st, conn)
+  return st
+}
+
+function attachConn (st, conn) {
+  let mux
+  try { mux = Protomux.from(conn) } catch { return }
+  try { mux.pair({ protocol: hw.PROTOCOL }, (id) => openChannel(st, conn, b4a.toString(id))) } catch {}
+  // Requests this phone may still be waiting on (sendRequest checks).
+  profiles.helpingRows(st.ctx).then((rows) => {
+    for (const r of rows) openChannel(st, conn, r.groupId)
+  }).catch(() => {})
+}
+
+function openChannel (st, conn, groupId) {
+  const { ctx } = st
+  if (!ctx.bases.get(groupId)) return null
+  let mux
+  try { mux = Protomux.from(conn) } catch { return null }
+  let msg = null
+  let timer = null
+  const entry = { send: (m) => { try { msg.send(m); return true } catch { return false } } }
+  const ch = mux.createChannel({
+    protocol: hw.PROTOCOL,
+    id: b4a.from(groupId),
+    onopen () {
+      if (!st.channels.has(groupId)) st.channels.set(groupId, new Set())
+      st.channels.get(groupId).add(entry)
+      sendRequest(st, groupId, entry).catch(() => {})
+      timer = setInterval(() => { sendRequest(st, groupId, entry).catch(() => {}) }, RESEND_MS)
+      if (timer && typeof timer.unref === 'function') timer.unref()
+    },
+    onclose () {
+      if (timer) clearInterval(timer)
+      st.channels.get(groupId)?.delete(entry)
+    },
+  })
+  if (!ch) return null // already open on this connection
+  msg = ch.addMessage({
+    encoding: c.json,
+    onmessage: (m) => { onMessage(st, groupId, entry, m).catch(() => {}) },
+  })
+  ch.open()
+  return ch
+}
+
+// Joiner: send our request if this care base has one still waiting.
+async function sendRequest (st, groupId, entry) {
+  const { ctx } = st
+  const row = await profiles.helpingRow(ctx, groupId)
+  if (!row) return false
+  const base = ctx.bases.get(groupId)
+  if (!base || !base.local) return false
+  const info = await profiles.helpingInfo(ctx, row)
+  if (info.state !== 'waiting') return false // helping, refused or removed: nothing to ask
+  const req = hw.signRequest({ groupId, inv: row.inv, writerKey: b4a.toString(base.local.key, 'hex'), displayName: row.displayName }, ctx.identity, pubkeyHex(ctx))
+  return entry.send({ t: 'req', req })
+}
+
+async function onMessage (st, groupId, entry, m) {
+  if (!m || typeof m !== 'object') return
+  if (m.t === 'req') {
+    // One request at a time, so two people with one link cannot both bind it.
+    st.queue = st.queue.then(() => handleRequest(st, groupId, entry, m.req)).catch(() => {})
+    return st.queue
+  }
+  if (m.t === 'ans') return handleAnswer(st, groupId, m.ans)
+}
+
+// The invite row for this care base and inv, on an owner device.
+async function findInvite (ctx, groupId, inv) {
+  const own = await profiles.ownProfileRow(ctx)
+  if (!own || own.groupId !== groupId) return null
+  return getPersonal(ctx.localDb, inviteKey(own.profileId, inv))
+}
+
+async function amOwner (ctx, groupId) {
+  const base = ctx.bases.get(groupId)
+  if (!base) return false
+  return wire.roleOf(await profiles.viewGet(base, wire.memberKey(pubkeyHex(ctx)))) === 'owner'
+}
+
+// Owner: a request arrived.
+async function handleRequest (st, groupId, entry, req) {
+  const { ctx } = st
+  if (!hw.validRequest(req, groupId)) return
+  if (req.pubkey === pubkeyHex(ctx)) return
+  if (!(await amOwner(ctx, groupId))) return
+  const invite = await findInvite(ctx, groupId, req.inv)
+  const d = hw.decideRequest(invite, req)
+  if (d.bind) {
+    const next = { ...strip(invite), state: 'waiting', request: { pubkey: req.pubkey, writerKey: req.writerKey, displayName: req.displayName, requestedAt: Date.now() } }
+    await putPersonal(ctx, 'helper', inviteKey(invite.profileId, invite.inv), signPersonal(ctx, next))
+    ctx.emit('help:changed', { groupId })
+  }
+  entry.send({ t: 'ans', ans: hw.signAnswer({ groupId, inv: req.inv, state: d.answer }, ctx.identity, pubkeyHex(ctx)) })
+}
+
+// Owner: tell a waiting joiner on any open channel (after Decline).
+async function pushAnswer (ctx, groupId, inv, state) {
+  const st = stateFor(ctx)
+  if (!st) return
+  const ans = hw.signAnswer({ groupId, inv, state }, ctx.identity, pubkeyHex(ctx))
+  for (const e of st.channels.get(groupId) || []) e.send({ t: 'ans', ans })
+}
+
+// Joiner: an owner device answered.
+async function handleAnswer (st, groupId, ans) {
+  const { ctx } = st
+  const row = await profiles.helpingRow(ctx, groupId)
+  if (!row || !hw.validAnswer(ans, groupId, row.inv)) return
+  // Only an owner of this care base (its member rows are readable here) or
+  // the device that made the link may answer.
+  const base = ctx.bases.get(groupId)
+  const signerRole = base ? wire.roleOf(await profiles.viewGet(base, wire.memberKey(ans.pubkey))) : null
+  if (signerRole !== 'owner' && ans.pubkey !== row.owner) return
+  if (row.answer === ans.state) return
+  await putPersonal(ctx, 'helping', helpingKey(groupId), signPersonal(ctx, { ...strip(row), answer: ans.state, answeredAt: Date.now() }))
+  ctx.emit('help:changed', { groupId })
+}
+
+// The owner's care base updated (a helper marked a pill): keep what viewers see
+// current, a moment later, without the owner opening the app.
+function watchOwnBase (st, own, refreshShares) {
+  if (!own || st.watched.has(own.groupId) || typeof refreshShares !== 'function') return
+  const base = st.ctx.bases.get(own.groupId)
+  if (!base || typeof base.on !== 'function') return
+  st.watched.add(own.groupId)
+  let t = null
+  base.on('update', () => {
+    if (t) return
+    t = setTimeout(() => { t = null; refreshShares(st.ctx).catch(() => {}) }, 2000)
+    if (typeof t.unref === 'function') t.unref()
+  })
+}
+
+// Start listening for requests (owner) and asking (joiner). Called from
+// care:status at boot and from every help: method. refreshShares comes from
+// careMethods, which requires this file.
+let _refreshShares = null
+function ensure (ctx, refreshShares) {
+  if (refreshShares) _refreshShares = refreshShares
+  const st = stateFor(ctx)
+  if (!st) return null
+  profiles.ownProfileRow(ctx).then((own) => watchOwnBase(st, own, _refreshShares)).catch(() => {})
+  return st
+}
+
+// --- what the lists show --------------------------------------------------------
+
+async function publicInvite (ctx, row, now = Date.now()) {
+  const view = hw.inviteView(row, now)
+  const out = {
+    inv: row.inv,
+    label: row.label || '',
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    state: view, // 'open' | 'expired' | 'waiting' | 'helping'
+    link: view === 'open' ? row.link : null,
+    name: row.request?.displayName || '',
+    pubkey: row.request?.pubkey || null,
+  }
+  return out
+}
+
+async function publicHelping (ctx, row) {
+  const info = await profiles.helpingInfo(ctx, row)
+  const map = await profiles.remindMap(ctx)
+  return {
+    id: info.id,
+    groupId: info.groupId,
+    state: info.state, // 'waiting' | 'helping' | 'declined' | 'expired' | 'used' | 'gone' | 'removed'
+    name: info.name,
+    displayName: info.displayName,
+    joinedAt: row.joinedAt || null,
+    remind: profiles.remindOn(map, { id: info.id, own: false }),
+  }
+}
+
+async function requireOwn (ctx) {
+  const own = await profiles.ownProfileRow(ctx)
+  if (!own) throw new Error('no profile yet')
+  if (!ctx.bases.get(own.groupId)) throw new Error('the care log is not open yet')
+  if (!(await amOwner(ctx, own.groupId))) throw new Error('only the person themselves can do this')
+  return own
+}
+
+async function inviteRow (ctx, own, inv) {
+  const row = await getPersonal(ctx.localDb, inviteKey(own.profileId, String(inv)))
+  if (!row) throw new Error('invite not found')
+  return row
+}
+
+// --- methods --------------------------------------------------------------------
+
+const methods = {
+  // Make a helper link for one person.
+  //   label  who it is for, shown on the owner's list
+  'help:create': async ({ label = '' } = {}, ctx) => {
+    ensure(ctx)
+    const own = await requireOwn(ctx)
+    const inv = newEntityId()
+    const now = Date.now()
+    const link = encodeHelpLink({ bootstrap: own.careBaseKey, encryptionKey: own.careEncKey, groupId: own.groupId, groupKey: own.groupKey, inv, owner: pubkeyHex(ctx), ts: now })
+    const row = { inv, profileId: own.profileId, groupId: own.groupId, label: cleanLabel(label), createdAt: now, expiresAt: now + hw.INVITE_TTL_MS, link, state: 'open' }
+    await putPersonal(ctx, 'helper', inviteKey(own.profileId, inv), signPersonal(ctx, row))
+    return { inv, link, label: row.label, expiresAt: row.expiresAt }
+  },
+
+  // Invites still open or waiting, and current helpers.
+  'help:list': async (_args, ctx) => {
+    ensure(ctx)
+    const own = await profiles.ownProfileRow(ctx)
+    if (!own) return []
+    const rows = await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':')
+    rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+    const out = []
+    for (const r of rows) {
+      const p = await publicInvite(ctx, r)
+      if (p.state !== 'ended') out.push(p)
+    }
+    return out
+  },
+
+  'help:approve': async ({ inv } = {}, ctx) => {
+    ensure(ctx)
+    const own = await requireOwn(ctx)
+    const row = await inviteRow(ctx, own, inv)
+    if (row.state === 'approved') return { ok: true, already: true }
+    if (row.state !== 'waiting' || !row.request) throw new Error('nobody is waiting on this invite')
+    const me = pubkeyHex(ctx)
+    const req = row.request
+    const base = ctx.bases.get(own.groupId)
+    const cur = await profiles.viewGet(base, wire.memberKey(req.pubkey))
+    if (wire.roleOf(cur) === 'owner') throw new Error('this is one of your own devices')
+    // Member row first: the apply step reads the writer key from it, and the
+    // pair hello path (src/admission.js) admits only keys named on one.
+    const member = { pubkey: req.pubkey, role: 'helper', addedBy: me, addedAt: Date.now(), writerKey: req.writerKey, inv: row.inv }
+    if (req.displayName) member.displayName = req.displayName
+    await putCare(ctx, own.groupId, wire.memberKey(req.pubkey), member)
+    const { signAddWriter } = require('./admission')
+    await ctx.append(own.groupId, signAddWriter(req.writerKey, { groupId: own.groupId, identity: ctx.identity, role: 'helper' }))
+    await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(row), state: 'approved', approvedAt: Date.now() }))
+    pushAnswer(ctx, own.groupId, row.inv, 'approved').catch(() => {})
+    return { ok: true }
+  },
+
+  // No to a waiting person, or cancel an invite nobody used.
+  'help:decline': async ({ inv } = {}, ctx) => {
+    ensure(ctx)
+    const own = await requireOwn(ctx)
+    const row = await inviteRow(ctx, own, inv)
+    if (row.state === 'approved') throw new Error('they are helping already; use Stop helping')
+    if (row.state === 'declined') return { ok: true, already: true }
+    await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(row), state: 'declined', endedAt: Date.now() }))
+    if (row.request) pushAnswer(ctx, own.groupId, row.inv, 'declined').catch(() => {})
+    return { ok: true }
+  },
+
+  // "Stop helping": they can no longer write. Their member row is marked
+  // removed (so every row they sign from now on is ignored) and their writer
+  // is revoked. Step 5 adds the move to a fresh care base, so they stop
+  // receiving new entries too.
+  'help:remove': async ({ inv } = {}, ctx) => {
+    ensure(ctx)
+    const own = await requireOwn(ctx)
+    const row = await inviteRow(ctx, own, inv)
+    if (row.state !== 'approved' || !row.request) throw new Error('they are not helping')
+    const base = ctx.bases.get(own.groupId)
+    const cur = await profiles.viewGet(base, wire.memberKey(row.request.pubkey))
+    if (cur && wire.roleOf(cur) === 'helper') {
+      const { sig, signer, updatedAt, v, ...keep } = cur
+      await putCare(ctx, own.groupId, wire.memberKey(cur.pubkey), { ...keep, removed: true })
+      const { mintRevokeWriter } = require('./admission')
+      if (cur.writerKey) await ctx.append(own.groupId, mintRevokeWriter(cur.writerKey, { groupId: own.groupId, identity: ctx.identity }))
+    }
+    await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(row), state: 'removed', endedAt: Date.now() }))
+    return { ok: true }
+  },
+
+  // Open a helper link and ask to help.
+  //   link         https://peerloomllc.com/care/help#... (or pear:// / pearcare://)
+  //   displayName  what the owner should call them
+  'help:join': async ({ link, displayName = '' } = {}, ctx) => {
+    let parsed
+    try { parsed = parseHelpLink(link) } catch {
+      throw new Error('This is not a PearCare helper link. Check you copied all of it.')
+    }
+    const own = await profiles.ownProfileRow(ctx)
+    if (own && own.groupId === parsed.groupId) throw new Error('This is your own helper link. Send it to the person who will help you.')
+    const cur = await getPersonal(ctx.localDb, helpingKey(parsed.groupId))
+    const same = cur && !cur.removed && cur.inv === parsed.inv
+    if (!same && helpLinkExpired(parsed)) throw new Error('This invite is more than a day old. Ask them for a new one.')
+    const name = hw.cleanName(displayName)
+    if (!ctx.bases.get(parsed.groupId)) await ctx.joinGroup({ inviteKey: toInviteKey(parsed), announce: true })
+    const row = {
+      groupId: parsed.groupId,
+      groupKey: parsed.groupKey,
+      careBaseKey: parsed.bootstrap,
+      careEncKey: parsed.encryptionKey,
+      owner: parsed.owner,
+      inv: parsed.inv,
+      ts: parsed.ts,
+      displayName: name,
+      joinedAt: same && cur.joinedAt ? cur.joinedAt : Date.now(),
+    }
+    await putPersonal(ctx, 'helping', helpingKey(parsed.groupId), signPersonal(ctx, row))
+    const st = ensure(ctx)
+    if (st) for (const conn of ctx.swarm.connections || []) openChannel(st, conn, parsed.groupId)
+    // Already open on a connection: send at once rather than at the next resend.
+    if (st) for (const e of st.channels.get(parsed.groupId) || []) sendRequest(st, parsed.groupId, e).catch(() => {})
+    return { groupId: parsed.groupId, already: !!same }
+  },
+
+  // The people this phone helps or asked to help.
+  'help:mine': async (_args, ctx) => {
+    ensure(ctx)
+    const out = []
+    for (const row of await profiles.helpingRows(ctx)) out.push(await publicHelping(ctx, row))
+    return out
+  },
+
+  // Stop helping on this phone: forget the care base. Also clears a request
+  // that was declined, ran out or was refused.
+  'help:leave': async ({ groupId } = {}, ctx) => {
+    const row = await profiles.helpingRow(ctx, String(groupId))
+    if (!row) return { ok: true, already: true }
+    await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
+    await ctx.localDb.del('groups:joined:' + row.groupId).catch(() => {})
+    await ctx.destroyGroup(row.groupId).catch(() => {})
+    return { ok: true }
+  },
+
+  // "Remind me too" on this phone, for one profile (device-local, wire section 7).
+  'remind:set': async ({ id, on } = {}, ctx) => {
+    const entries = await profiles.careEntries(ctx)
+    if (!entries.some((e) => e.id === id)) throw new Error('unknown profile')
+    await profiles.setRemind(ctx, String(id), !!on)
+    return { ok: true, on: !!on }
+  },
+}
+
+module.exports = { methods, ensure, openChannel }

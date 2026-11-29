@@ -22,7 +22,8 @@ function guard (kind) {
 }
 if (typeof Bare !== 'undefined') { guard('unhandledRejection'); guard('uncaughtException') }
 
-// Only owner devices may admit or remove a care base writer (src/admission.js).
+// Only owner devices may admit or remove a care base writer, and helpers are
+// admitted as writers that never index (src/admission.js).
 // Diagnostics: core's trace points (swarm, pairing, apply) go to the Android
 // log as warnings tagged [pearcare trace]. Cheap, and the only way to see why
 // two phones did not meet.

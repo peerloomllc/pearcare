@@ -211,4 +211,22 @@ function namePreview (person, pill = 'heart pill') {
   return out.charAt(0).toUpperCase() + out.slice(1)
 }
 
-module.exports = { namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }
+// A reminder on a helper's phone ("Remind me too"): the helper is not the one
+// taking the pill, so it names the person plainly and uses no voice.
+//   person  the helped person's first name ('' when they gave none)
+function helperReminder ({ type, person = '', pill = '' } = {}) {
+  const who = String(person || '').trim()
+  const name = String(pill || '').trim()
+  if (type === 'pill') {
+    return {
+      title: (who ? who + ': ' : '') + (name || 'Pills'),
+      body: who ? 'Time for ' + who + "'s " + (name || 'pills') + '.' : 'Time for their ' + (name || 'pills') + '.',
+    }
+  }
+  const title = (who ? who + ': ' : '') + (TITLES[type] || 'Reminder')
+  if (type === 'move') return { title, body: who ? 'Time for ' + who + ' to move.' : 'Time for them to move.' }
+  if (type === 'eat') return { title, body: who ? 'Protein check for ' + who + '.' : 'Time for their protein check.' }
+  return { title, body: name ? name + '.' : 'Time to check in.' }
+}
+
+module.exports = { helperReminder, namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }

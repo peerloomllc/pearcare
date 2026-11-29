@@ -35,8 +35,10 @@ Slice 1 (one person, one phone, no sharing UI):
   2026-11-28).
 - `src/careMethods.js` - IPC methods: `care:status`, `profile:create|update`,
   `pref:get|set`, `item:list|add|update|delete`, `log:mark` (optional `at`),
-  `today:get`, `plan:get`, `share:list|create|revoke|refresh`, `follow:join|list|remove`,
-  `donation:status|dismiss`.
+  `today:get`, `plan:get`, `care:select`, `share:list|create|revoke|refresh`, `follow:join|list|remove`,
+  `help:create|list|approve|decline|remove|join|mine|leave`, `remind:set`,
+  `donation:status|dismiss`. Item and log methods take an optional `care`
+  (profile id); without it they act on the profile the app shows.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
 - `src/voices.js` - PLACEHOLDER voice lines (Tim writes the real ones).
 - `lib/reminders.ts` - rolling window of one-shot notifications (3 days, at most
@@ -67,13 +69,23 @@ Slice 1 (one person, one phone, no sharing UI):
   admission arrives), the join screen and cards in `src/ui/Follow.jsx`, viewer
   alerts decided in `src/followAlerts.js` and scheduled as `see:` notifications
   by `lib/followAlerts.ts` inside the reminder sync. Invite links reach the UI
-  through `shell:link:take` and the `link:see` event (`app/index.tsx`,
+  through `shell:link:take` and the `link:invite` event (`app/index.tsx`,
   `app/+native-intent.tsx`); Android intent filters for
-  `https://peerloomllc.com/care/see` and `pear://pearcare/see` are in `app.json`.
+  `https://peerloomllc.com/care/see|help` and `pear://pearcare/see|help` are in `app.json`.
+- Helpers ("Can help", sharing slice step 4): link grammar in `src/shareLink.js`
+  (`/care/help#...`, 24 hours, single use), request and answer rules in
+  `src/helpWire.js` (pure), the `pearcare/help/1` Protomux channel and the
+  `help:*` methods in `src/helpers.js` (personal base rows
+  `helper:{profileId}:{inv}` on the owner, `helping:{groupId}` on the helper),
+  the profiles a phone can open in `src/careProfiles.js` (own plus helped,
+  device-local active choice and `remind:local`), UI in `src/ui/Helping.jsx`.
+  Helpers are admitted as non-indexers (`role: 'helper'` on the owner-signed
+  addWriter, `src/admission.js`). Removing a helper only revokes for now; the
+  fresh care base is step 5.
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 
-Not built yet: an in-app QR scanner, iOS tap-to-open for invite links, helpers, device linking UI, seeder,
+Not built yet: iOS tap-to-open for invite links, the fresh care base when a helper is removed, device linking UI, seeder,
 showing the recovery phrase, backup file, other profiles.
 
 ## Canonical verify

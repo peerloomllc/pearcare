@@ -74,9 +74,18 @@ export async function openExactAlarmSettings (): Promise<boolean> {
   try { return !!(await ExactAlarm.openSettings()) } catch { return false }
 }
 
+// Items carry `care` (their profile); plan.people has each profile's voice,
+// kind and name. A helped person's reminder is worded for the helper.
 function contentFor (o: any, plan: any) {
-  const body = voices.lineFor({ kind: plan.kind, type: o.type, voice: plan.voice, vars: { pill: o.name, person: plan.name, moves: o.moves }, seed: o.id })
-  const title = o.type === 'pill' ? o.name : (voices.TITLES[o.type] || 'Reminder')
+  const who = (o.care && plan.people && plan.people[o.care]) || plan
+  let title: string
+  let body: string
+  if (who.helped) {
+    ;({ title, body } = voices.helperReminder({ type: o.type, person: who.name, pill: o.name }))
+  } else {
+    body = voices.lineFor({ kind: who.kind, type: o.type, voice: who.voice, vars: { pill: o.name, person: who.name, moves: o.moves }, seed: o.id })
+    title = o.type === 'pill' ? o.name : (voices.TITLES[o.type] || 'Reminder')
+  }
   return {
     title,
     body,
@@ -169,7 +178,7 @@ export async function remindLater (call: Call, o: { date: string, itemId: string
   await Notifications.cancelScheduledNotificationAsync(laterId).catch(() => {})
   await Notifications.scheduleNotificationAsync({
     identifier: laterId,
-    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, moves: item.moves, at }, plan),
+    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, moves: item.moves, care: item.care, at }, plan),
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
   })
   return { at }

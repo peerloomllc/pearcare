@@ -135,6 +135,30 @@ https://peerloomllc.com/care/help?base={hex(careBaseKey)}&enc={hex(careEncKey)}&
   (the gated admission PearPetal adopted, `2026-07-09-addwriter-gating.md`).
   Until then the joiner can read nothing new beyond what the link already
   allows, and can write nothing.
+- Amended 2026-11-29 (sharing slice step 4), grammar in `src/shareLink.js`:
+  ```
+  https://peerloomllc.com/care/help#base={hex}&enc={hex}&gid={groupId}&topic={hex}&inv={hex(16 bytes)}&owner={hex}&ts={issuedMs}
+  pear://pearcare/help#...   pearcare://help#...   (same fields)
+  ```
+  The fields ride in the `#fragment` and carry `gid` and `topic`, as the
+  viewer link does. The joining phone refuses a link older than 24 hours.
+- Asking (amended 2026-11-29, rules in `src/helpWire.js`): core's pair hello
+  carries only a writer key, so the joiner sends the owner's device a signed
+  request on a Protomux channel `pearcare/help/1` (id = the care base's group
+  id) over the swarm connection core already has:
+  `{ type: 'helpRequest', groupId, inv, writerKey, pubkey, displayName, ts, v: 1, sig }`,
+  signed by the joiner's `pubkey`. The owner's device answers
+  `{ type: 'helpAnswer', groupId, inv, state, pubkey, ts, v: 1, sig }` with
+  state `waiting | approved | declined | expired | used | gone`. The first
+  valid request binds the invite (`inv`) to that joiner; any other pubkey or
+  writer key with the same `inv` gets `used`; a request after 24 hours gets
+  `expired`. A request that arrived in time stays waiting until the owner
+  answers. Nothing is written to the care base before approval.
+- Approval: an owner device writes the helper's `member:` row (role
+  `helper`, with `writerKey` and `inv`), then appends an owner-signed
+  `addWriter` op carrying `role: 'helper'`. On a care base core's pair hello
+  path admits only a writer key named on a current member row, so anyone else
+  with the link is declined there too.
 
 **c. Viewer invite** (Can see)
 ```
@@ -170,6 +194,8 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 | `pref:{profileId}` | `{ voice: 'caring'|'nagging'|'snarky'|'plain', textSize?, updatedAt, v: 1, sig }` |
 | `view:{profileId}:{shareId}` | `{ shareId, profileId, viewBaseKey, viewEncKey, groupId, groupKey, scope, names?, alerts?, label?, link, createdAt, revoked?, revokedAt?, v: 1, sig }` the owner's list of viewers. Amended 2026-11-29: keyed by `shareId` (the view base's group id) because the viewer's pubkey is not known when the invite is made |
 | `follow:{shareId}` | `{ shareId, groupId, groupKey, viewBaseKey, viewEncKey, owner, displayName, ownerName, joinedAt, removed?, removedAt?, v: 1, sig }` the shares this person follows (viewer side). Added 2026-11-29 (sharing slice step 2). `ownerName` is a copy from `share:meta` so the card keeps a name if the base never opens again. Removing writes `{ shareId, removed: true, removedAt }` so another device cannot bring it back by LWW |
+| `helper:{profileId}:{inv}` | `{ inv, profileId, groupId, label, createdAt, expiresAt, link, state: 'open'|'waiting'|'approved'|'declined'|'removed', request?: { pubkey, writerKey, displayName, requestedAt }, approvedAt?, endedAt?, v: 1, sig }` the owner's helper invites (§3b). Added 2026-11-29 (sharing slice step 4) |
+| `helping:{groupId}` | `{ groupId, groupKey, careBaseKey, careEncKey, owner, inv, ts, displayName, joinedAt, answer?, answeredAt?, removed?, removedAt?, v: 1, sig }` the people this person helps or asked to help. Added 2026-11-29. Leaving writes `{ groupId, removed: true, removedAt }` |
 | `seeders` | `{ list: [...], updatedAt, v: 1, sig }` seeders this person chose (§9) |
 
 **Care base (owner devices and helpers):**
@@ -177,7 +203,7 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 | Key | Value |
 | --- | --- |
 | `profile` | `{ kind: 'self'|'child'|'pet'|'other', name, createdAt, updatedAt, v: 1, sig }` singleton |
-| `member:{pubkey}` | `{ pubkey, role: 'owner'|'helper', displayName?, addedBy, addedAt, updatedAt, removed?, v: 1, sig }` |
+| `member:{pubkey}` | `{ pubkey, role: 'owner'|'helper', displayName?, addedBy, addedAt, updatedAt, removed?, writerKey?, inv?, v: 1, sig }`. `writerKey` (the helper's Autobase writer key on this base) and `inv` (the invite they came with) added 2026-11-29, owner-written; a member's own displayName update must keep both unchanged |
 | `item:{itemId}` | `{ itemId, type: 'pill'|'move'|'eat'|'check', name, detail?, schedule, active, moves?, updatedAt, deleted?, by, v: 1, sig }` a thing in the care plan. `moves` (added 2026-11-29, `move` items only): up to 20 prompt lines that take turns; absent means the built-in ones |
 | `log:{yyyymmdd}:{itemId}:{slot}` | `{ status: 'done'|'skipped', at, by, updatedAt, deleted?, v: 1, sig }` one row per reminder occurrence |
 | `about` | `{ weightKg?, heightCm?, updatedAt, v: 1, sig }` singleton, optional |
@@ -233,6 +259,13 @@ view base.
     themselves or remove the owner.
   - Setting `removed` also drives core's `revokeWriter` through
     `authorizeRevoke` (owner role only).
+  - Amended 2026-11-29: `writerKey` must be 64 hex and `inv` 32 hex when
+    present; a non-owner updating its own row must keep both unchanged.
+- Writer admission (amended 2026-11-29): an `addWriter` counts only when an
+  owner device signed it (`src/admission.js`). One with `role: 'helper'`
+  (inside the signature) admits a writer that does NOT index, so a helper's
+  phone being off never holds up the owner's log; any other admission keeps
+  core's default, so care bases made before this are unchanged.
 - `item:` and `log:`: owner and helper roles. LWW on `updatedAt`. `deleted:
   true` is a tombstone; a newer non-deleted write un-deletes, the suite rule.
   `by` must equal the signing pubkey.
@@ -280,6 +313,9 @@ scope makes a new view base and a new invite; narrowing or revoking is §8.
   is on. A newly linked own device asks. A helper's device is off by default,
   since the helper is not the one taking the pills, and the helper can turn it
   on for their own phone.
+- Amended 2026-11-29: on a helper's phone `remind:local` is keyed by the care
+  base's group id (the helper has no `profileId` for it). Its reminders name
+  the person plainly ("Time for Rose's heart pill.") and use no voice.
 - "Took it" on any device writes the `log:` row; every other device cancels
   that reminder when the row arrives.
 - Voice lines are app constants keyed by profile kind, reminder type and voice.

@@ -16,6 +16,8 @@ const { occurrencesOnDate, addDays, ymdOf } = require('./schedule')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
 const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic } = require('./deviceLink')
 const follow = require('./follow')
+const profiles = require('./careProfiles')
+const helpers = require('./helpers')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 
@@ -57,20 +59,41 @@ function cleanSchedule (s) {
 
 // --- profile lookup -------------------------------------------------------
 
-// The profile this device shows. Slice 1 has exactly one; the first that is not
-// archived wins.
-async function currentProfileRow (ctx) {
-  const rows = await listPersonal(ctx.localDb, 'profile:')
-  rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
-  return rows.find((r) => !r.archived) || null
+// The person's own profile (slice 1 has at most one). Helped profiles are in
+// src/careProfiles.js.
+const currentProfileRow = profiles.ownProfileRow
+
+// The care log a method acts on: the profile with this id (own profileId or a
+// helped care base's group id), or the one the app shows now.
+async function requireCare (ctx, careId) {
+  const entries = await profiles.careEntries(ctx)
+  const entry = careId ? entries.find((e) => e.id === careId) : await profiles.activeEntry(ctx, entries)
+  if (!entry) throw new Error(careId ? 'unknown profile' : 'no profile yet')
+  const base = ctx.bases.get(entry.groupId)
+  if (!base) throw new Error('the care log is not open yet')
+  return { row: entry.row, base, groupId: entry.groupId, own: entry.own, entry }
 }
 
-async function requireCare (ctx) {
+// The person's own care log (sharing is the owner's only).
+async function requireOwnCare (ctx) {
   const row = await currentProfileRow(ctx)
   if (!row) throw new Error('no profile yet')
   const base = ctx.bases.get(row.groupId)
   if (!base) throw new Error('the care log is not open yet')
-  return { row, base, groupId: row.groupId }
+  return { row, base, groupId: row.groupId, own: true }
+}
+
+// The care log holding this item: the active one first, then the others. A
+// notification tap knows only the item, so log:mark finds its profile this way.
+async function careForItem (ctx, itemId) {
+  const entries = await profiles.careEntries(ctx)
+  const active = await profiles.activeEntry(ctx, entries)
+  const order = active ? [active, ...entries.filter((e) => e !== active)] : entries
+  for (const e of order) {
+    const base = ctx.bases.get(e.groupId)
+    if (base && await viewGet(base, wire.itemKey(itemId))) return { row: e.row, base, groupId: e.groupId, own: e.own, entry: e }
+  }
+  return requireCare(ctx)
 }
 
 async function viewGet (base, key) { return (await base.view.get(key))?.value ?? null }
@@ -193,7 +216,7 @@ async function refreshShare (ctx, care, share, dates) {
 // Every active share, best effort: a share that fails never blocks the care log.
 async function refreshShares (ctx, dates = [currentYmd()]) {
   let care
-  try { care = await requireCare(ctx) } catch { return 0 }
+  try { care = await requireOwnCare(ctx) } catch { return 0 }
   const shares = (await listShares(ctx, care.row.profileId)).filter((x) => !x.revoked)
   const ds = [...new Set(dates.filter(Boolean))]
   let n = 0
@@ -238,18 +261,32 @@ const methods = {
   },
 
   // Is there a profile yet, and what does the UI need to show it.
+  //   profiles  every profile this phone can open: { id, own, name, kind }
+  //   active    the one shown now (or null), with `remind` for this phone
+  //   helping   how many people this phone helps or asked to help (any state)
   'care:status': async (_args, ctx) => {
     await getDeviceLink(ctx).catch(() => null)
+    // Listen for helper requests (owner) and keep asking (helper) from boot on.
+    helpers.ensure(ctx, refreshShares)
     const row = await currentProfileRow(ctx)
     // How many people this phone follows ("Shared with me"). A phone that only
     // follows has no profile and never goes through setup.
     const following = (await follow.activeFollows(ctx)).length
-    if (!row) return { hasProfile: false, following }
+    const helping = (await profiles.helpingRows(ctx)).length
+    const entries = await profiles.careEntries(ctx)
+    const act = await profiles.activeEntry(ctx, entries)
+    const remind = await profiles.remindMap(ctx)
+    const list = entries.map((e) => ({ id: e.id, own: e.own, name: e.name, kind: e.kind }))
+    const active = act ? { id: act.id, own: act.own, name: act.name, kind: act.kind, ready: !!act.base, remind: profiles.remindOn(remind, act) } : null
+    if (!row) return { hasProfile: false, following, helping, profiles: list, active }
     const base = ctx.bases.get(row.groupId)
     const profile = base ? await viewGet(base, 'profile') : null
     return {
       hasProfile: true,
       following,
+      helping,
+      profiles: list,
+      active,
       profileId: row.profileId,
       kind: row.kind,
       name: profile?.name || '',
@@ -287,8 +324,16 @@ const methods = {
     return { profileId, created: true }
   },
 
+  // Show another profile (own or helped). Device-local.
+  'care:select': async ({ id } = {}, ctx) => {
+    const entries = await profiles.careEntries(ctx)
+    if (!entries.some((e) => e.id === id)) throw new Error('unknown profile')
+    await profiles.setActive(ctx, String(id))
+    return { ok: true }
+  },
+
   'profile:update': async ({ name } = {}, ctx) => {
-    const { base, groupId } = await requireCare(ctx)
+    const { base, groupId } = await requireOwnCare(ctx)
     const cur = await viewGet(base, 'profile')
     if (!cur) throw new Error('profile row missing')
     const { sig, signer, updatedAt, v, ...rest } = cur
@@ -311,17 +356,19 @@ const methods = {
     return { voice }
   },
 
-  'item:list': async (_args, ctx) => {
-    const { base } = await requireCare(ctx)
+  // Every item and log method takes an optional `care`: the profile id to act
+  // on. Without it, the profile the app shows.
+  'item:list': async ({ care } = {}, ctx) => {
+    const { base } = await requireCare(ctx, care)
     return (await readItems(base)).map(publicItem)
   },
 
-  'item:add': async ({ type = 'pill', name, detail = '', schedule, moves } = {}, ctx) => {
+  'item:add': async ({ type = 'pill', name, detail = '', schedule, moves, care } = {}, ctx) => {
     if (!wire.ITEM_TYPES.includes(type)) throw new Error('unknown item type')
     const n = cleanText(name, 120)
     if (!n) throw new Error('name required')
     const s = cleanSchedule(schedule)
-    const { groupId } = await requireCare(ctx)
+    const { groupId } = await requireCare(ctx, care)
     const itemId = newEntityId()
     const row = { itemId, type, name: n, detail: cleanText(detail, 500), schedule: s, active: true, by: pubkeyHex(ctx) }
     const m = type === 'move' ? cleanMoves(moves) : undefined
@@ -331,8 +378,8 @@ const methods = {
     return { itemId }
   },
 
-  'item:update': async ({ itemId, name, detail, schedule, active, moves } = {}, ctx) => {
-    const { base, groupId } = await requireCare(ctx)
+  'item:update': async ({ itemId, name, detail, schedule, active, moves, care } = {}, ctx) => {
+    const { base, groupId } = await requireCare(ctx, care)
     const cur = await viewGet(base, wire.itemKey(String(itemId)))
     if (!cur || cur.deleted) throw new Error('no such item')
     const next = { itemId: cur.itemId, type: cur.type, name: cur.name, detail: cur.detail || '', schedule: cur.schedule, active: cur.active !== false }
@@ -349,8 +396,8 @@ const methods = {
     return { ok: true }
   },
 
-  'item:delete': async ({ itemId } = {}, ctx) => {
-    const { base, groupId } = await requireCare(ctx)
+  'item:delete': async ({ itemId, care } = {}, ctx) => {
+    const { base, groupId } = await requireCare(ctx, care)
     const cur = await viewGet(base, wire.itemKey(String(itemId)))
     if (!cur) throw new Error('no such item')
     await putCare(ctx, groupId, wire.itemKey(cur.itemId), { itemId: cur.itemId, deleted: true, by: pubkeyHex(ctx) })
@@ -360,12 +407,12 @@ const methods = {
 
   // Mark one occurrence. status 'done' | 'skipped', or null to undo (a tombstone).
   // `at` is when it happened (a queued notification tap); defaults to now.
-  'log:mark': async ({ date, itemId, slot, status, at } = {}, ctx) => {
+  'log:mark': async ({ date, itemId, slot, status, at, care } = {}, ctx) => {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
     const key = wire.logKey(ymd, String(itemId), String(slot))
     if (!wire.parseLogKey(key)) throw new Error('bad occurrence')
-    const { groupId } = await requireCare(ctx)
+    const { groupId } = care ? await requireCare(ctx, care) : await careForItem(ctx, String(itemId))
     const me = pubkeyHex(ctx)
     if (status == null) await putCare(ctx, groupId, key, { deleted: true, by: me })
     else if (wire.LOG_STATUSES.includes(status)) {
@@ -379,11 +426,11 @@ const methods = {
   },
 
   // The occurrences due on one date (the screen's local date), with status.
-  'today:get': async ({ date } = {}, ctx) => {
+  'today:get': async ({ date, care } = {}, ctx) => {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
     lastDate = ymd
-    const { base } = await requireCare(ctx)
+    const { base } = await requireCare(ctx, care)
     const items = await readItems(base)
     const logs = await readLogs(base, ymd, ymd)
     return occurrencesOnDate(items, ymd).map((o) => ({ ...o, status: logs[wire.logKey(ymd, o.itemId, o.slot)] || null }))
@@ -392,18 +439,35 @@ const methods = {
   // What the shell needs to schedule the rolling window of reminders. The shell
   // expands it into local-time instants itself (schedule.planWindow), because
   // only it reliably knows the phone's timezone.
+  //
+  // Every profile that rings on this phone (remind:local, wire section 7): the
+  // own profile unless turned off, a helped one only with "Remind me too".
+  // Items carry `care` (their profile id); `people` has each profile's voice,
+  // kind and name, and `helped` marks the ones this phone helps. The top-level
+  // voice, kind and name are the own profile's (or the first), as before.
   'plan:get': async ({ from, days = 3 } = {}, ctx) => {
-    const row = await currentProfileRow(ctx)
-    if (!row) return { items: [], status: {}, voice: DEFAULT_VOICE, kind: 'self', name: '' }
-    const base = ctx.bases.get(row.groupId)
-    if (!base) return { items: [], status: {}, voice: DEFAULT_VOICE, kind: row.kind, name: '' }
     const fromYmd = normYmd(from)
     if (!fromYmd) throw new Error('from must be yyyymmdd')
     const n = Math.max(1, Math.min(14, Number(days) || 3))
-    const items = (await readItems(base)).map(publicItem)
-    const status = await readLogs(base, addDays(fromYmd, -1), addDays(fromYmd, n))
-    const profile = await viewGet(base, 'profile')
-    return { items, status, voice: (await prefFor(ctx, row.profileId)).voice, kind: row.kind, name: profile?.name || '' }
+    const entries = await profiles.careEntries(ctx)
+    const remind = await profiles.remindMap(ctx)
+    const ownRow = await currentProfileRow(ctx)
+    const ownVoice = ownRow ? (await prefFor(ctx, ownRow.profileId)).voice : DEFAULT_VOICE
+    const out = { items: [], status: {}, voice: ownVoice, kind: ownRow?.kind || 'self', name: '', people: {} }
+    let first = true
+    for (const e of entries) {
+      if (!profiles.remindOn(remind, e)) continue
+      const base = ctx.bases.get(e.groupId)
+      if (!base) continue
+      const profile = await viewGet(base, 'profile')
+      const person = { voice: e.own ? ownVoice : DEFAULT_VOICE, kind: profile?.kind || e.kind || 'self', name: profile?.name || '', helped: !e.own }
+      out.people[e.id] = person
+      if (e.own || first) { out.kind = person.kind; out.name = person.name; out.voice = person.voice }
+      first = false
+      for (const it of await readItems(base)) out.items.push({ ...publicItem(it), care: e.id })
+      Object.assign(out.status, await readLogs(base, addDays(fromYmd, -1), addDays(fromYmd, n)))
+    }
+    return out
   },
 
   // --- viewer shares, owner side -------------------------------------------
@@ -427,7 +491,7 @@ const methods = {
     if (!viewWire.SCOPES.includes(scope)) throw new Error('unknown scope')
     const ymd = normYmd(date)
     if (ymd) lastDate = ymd
-    const care = await requireCare(ctx)
+    const care = await requireOwnCare(ctx)
     const me = pubkeyHex(ctx)
     const now = Date.now()
     const g = await ctx.createGroup({ name: 'view' })
@@ -503,6 +567,10 @@ const methods = {
 
   // The viewer's side of a share: follow:join | list | remove (src/follow.js).
   ...follow.methods,
+
+  // "Can help": help:create | list | approve | decline | remove (owner),
+  // help:join | mine | leave and remind:set (helper), src/helpers.js.
+  ...helpers.methods,
 }
 
 module.exports = methods
