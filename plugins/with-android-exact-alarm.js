@@ -60,8 +60,16 @@ class ExactAlarmModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModul
         try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { promise.resolve(false); return }
             val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + reactApplicationContext.packageName))
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            reactApplicationContext.startActivity(intent)
+            // Start it from our own activity so Back returns to PearCare. With
+            // NEW_TASK from the app context it joined an old Settings task on the
+            // TCL and Back showed "Sound & vibration".
+            val activity = reactApplicationContext.currentActivity
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                reactApplicationContext.startActivity(intent)
+            }
             promise.resolve(true)
         } catch (e: Throwable) { promise.reject("exact_alarm_settings_failed", e) }
     }

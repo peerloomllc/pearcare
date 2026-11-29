@@ -36,6 +36,8 @@ p { margin: 0 0 16px; }
 .btn:disabled { background: #e6e6e6; border-color: #9a9a9a; color: #555; cursor: default; }
 .choice { display: block; width: 100%; text-align: left; min-height: 72px; border-radius: 14px; border: 3px solid var(--line); background: var(--card); color: var(--text); font: inherit; padding: 14px 18px; margin: 12px 0; }
 .choice.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary) inset; }
+.foot { position: sticky; bottom: 0; background: var(--bg); margin: 0 -20px calc(-28px - var(--safe-bottom)); padding: 0 20px calc(var(--safe-bottom) + 8px); border-top: 2px solid var(--line); }
+.foot .btn { margin: 8px 0; }
 .choice:disabled { color: #555; border-color: #9a9a9a; background: #f0f0f0; }
 .choice .sub { display: block; font-size: 19px; color: var(--muted); margin-top: 4px; }
 .card { background: var(--card); border: 3px solid var(--line); border-radius: 16px; padding: 16px 18px; margin: 14px 0; }
