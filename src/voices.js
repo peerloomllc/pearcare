@@ -126,7 +126,7 @@ const LINES = {
         'Coffee counts as a food group only in your dreams. Protein?',
       ],
       plain: [
-        EAT_PROMPT + '?',
+        EAT_PROMPT + '.',
         'Protein check: eggs, yogurt, beans or fish.',
         'Have you had some protein today?',
         'Reminder: include protein in your next meal.',
