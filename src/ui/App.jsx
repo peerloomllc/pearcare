@@ -53,6 +53,18 @@ function useTheme () {
 }
 
 export default function App () {
+  // Global haptics, as in PearList: one listener buzzes on every tap of a
+  // button or tappable, so no control needs its own call. `data-haptic` asks
+  // for a stronger cue: 'success' for completing, 'warn' for destructive.
+  useEffect(() => {
+    const onTap = (e) => {
+      const el = e.target?.closest?.('button, a, [role="button"], [role="radio"], label, input[type="checkbox"], input[type="radio"]')
+      if (!el || el.disabled) return
+      haptic(el.dataset?.haptic || 'light')
+    }
+    document.addEventListener('click', onTap, true)
+    return () => document.removeEventListener('click', onTap, true)
+  }, [])
   const [status, setStatus] = useState(null)
   const [error, setError] = useState(null)
   const [screen, setScreen] = useState({ name: 'loading' })
@@ -306,7 +318,6 @@ function Today ({ status, open }) {
   }, [refresh, day])
 
   const mark = async (o, st) => {
-    haptic()
     setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
     await call('log:mark', { date: o.date, itemId: o.itemId, slot: o.slot, status: st }).catch(() => {})
     refresh()
@@ -317,7 +328,6 @@ function Today ({ status, open }) {
   // notification (shell:reminders:later).
   const [snoozed, setSnoozed] = useState(loadSnoozed)
   const later = async (o) => {
-    haptic()
     const r = await call('shell:reminders:later', { date: o.date, itemId: o.itemId, slot: o.slot }).catch(() => null)
     const at = r && r.at ? r.at : Date.now() + 10 * 60 * 1000
     const nextSnoozed = { ...pruneSnoozed(snoozed), [occKey(o)]: at }
@@ -439,7 +449,7 @@ function NoteCard ({ o, status, mark, later }) {
       <p className='voice'>{line || titleOf(o)}</p>
       <span className='due'>{due}</span>
       <div className='acts'>
-        <button className='btn' onClick={() => mark(o, 'done')}>{isPill ? 'Took it' : 'Done'}</button>
+        <button className='btn' data-haptic='success' onClick={() => mark(o, 'done')}>{isPill ? 'Took it' : 'Done'}</button>
         <button className='btn secondary later' onClick={() => later(o)}>Later</button>
       </div>
     </section>
@@ -478,12 +488,12 @@ function OccurrenceSheet ({ o, status, mark, onClose }) {
     <BottomSheet open={!!o} onClose={onClose} title={titleOf(x)}>
       <p className='muted' style={{ textAlign: 'center' }}>{timeWords(x.time)}</p>
       {isPill && x.detail && <p className='muted' style={{ textAlign: 'center' }}>{x.detail}</p>}
-      {line && <p>{line}</p>}
+      {line && <p style={{ textAlign: 'center' }}>{line}</p>}
       {x.status === 'done' && <p style={{ fontWeight: 700, color: c.success }}><CheckSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{isPill ? 'Taken' : 'Done'}</p>}
       {x.status === 'skipped' && <p className='muted' style={{ fontWeight: 700 }}><MinusSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />Skipped</p>}
       {!x.status && (
         <>
-          <button className='btn' onClick={() => act('done')}>{isPill ? 'Took it' : 'Done'}</button>
+          <button className='btn' data-haptic='success' onClick={() => act('done')}>{isPill ? 'Took it' : 'Done'}</button>
           <button className='btn secondary' onClick={() => act('skipped')}>Skip this one</button>
         </>
       )}
@@ -508,8 +518,7 @@ function EditPill ({ item, done }) {
     try {
       if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule: { times: t } })
       else await call('item:add', { type: 'pill', name, detail, schedule: { times: t } })
-      haptic()
-      done()
+        done()
     } catch (e) { setMsg(e.message) }
   }
 
@@ -530,14 +539,14 @@ function EditPill ({ item, done }) {
         ))}
         <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>
         {msg && <p className='banner'>{msg}</p>}
-        <button className='btn' onClick={save}>Save</button>
+        <button className='btn' data-haptic='success' onClick={save}>Save</button>
         <button className='btn plain' onClick={done}>Cancel</button>
-        {item && <button className='btn danger' onClick={() => setConfirmDelete(true)}>Delete this pill</button>}
+        {item && <button className='btn danger' data-haptic='warn' onClick={() => setConfirmDelete(true)}>Delete this pill</button>}
       </div>
       {item && (
         <BottomSheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title={'Delete ' + item.name + '?'}>
           <p style={{ textAlign: 'center' }}>Its reminders stop.</p>
-          <button className='btn danger solid' onClick={async () => { await call('item:delete', { itemId: item.itemId }).catch(() => {}); done() }}>Yes, delete it</button>
+          <button className='btn danger solid' data-haptic='warn' onClick={async () => { await call('item:delete', { itemId: item.itemId }).catch(() => {}); done() }}>Yes, delete it</button>
           <button className='btn secondary' onClick={() => setConfirmDelete(false)}>No, keep it</button>
         </BottomSheet>
       )}

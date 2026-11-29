@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react'
 import { CaretDown, CaretRight, Copy, Check, ArrowSquareOut } from '@phosphor-icons/react'
-import { call, haptic } from './ipc.js'
+import { call } from './ipc.js'
 import { BottomSheet } from './components.jsx'
 import { colors as c, MONO } from './theme.js'
 import {
@@ -60,7 +60,7 @@ export function DonationSheet ({ detected, onClose }) {
         <p>Support PearCare with Bitcoin over Lightning (fast and low-fee){BTC_ONCHAIN_ADDRESS ? ' or on-chain' : ''}.</p>
         {detected && (
           <>
-            <button className='btn' onClick={() => { haptic(); openUrl('lightning:' + LIGHTNING_ADDRESS); onClose() }}>Open in your Lightning wallet</button>
+            <button className='btn' onClick={() => { openUrl('lightning:' + LIGHTNING_ADDRESS); onClose() }}>Open in your Lightning wallet</button>
             <p className='muted'>Or use another way:</p>
           </>
         )}

@@ -293,7 +293,15 @@ export default function Shell () {
     try {
       switch (method) {
         case 'shell:haptic': {
-          try { await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium) } catch {}
+          // Kinds as in PearList: light for an ordinary tap, success for
+          // completing something, warn for a destructive choice.
+          const k = args?.kind
+          try {
+            if (k === 'success') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+            else if (k === 'warn') await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
+            else if (k === 'medium') await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+            else await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+          } catch {}
           return reply(id, { ok: true })
         }
         case 'shell:openUrl': {

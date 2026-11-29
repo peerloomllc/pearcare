@@ -71,3 +71,12 @@ box and a line through the text.
    speaks plainly.
 4. No screen needs scrolling to reach its main button on a 720x1600 phone.
 5. Dark mode is designed, not inverted: warm browns, never pure black.
+6. Buttons side by side are the same width and height (Took it and Later
+   split 50/50); stacked buttons are full width.
+7. Text is centered wherever its block is centered (sheet titles, sheet text,
+   button labels, empty states); icon and label share one line.
+8. Every tap buzzes: one listener in `App` sends `shell:haptic` for any button
+   or tappable. `data-haptic="success"` on completing actions (Took it, Done,
+   Save), `data-haptic="warn"` on destructive ones (Delete).
+9. Nothing scrolls visibly under the status bar: the page color covers that
+   strip.

@@ -58,4 +58,4 @@ export function on (event, fn) {
   return () => listeners.get(event)?.delete(fn)
 }
 
-export function haptic () { call('shell:haptic', {}).catch(() => {}) }
+export function haptic (kind = 'light') { call('shell:haptic', { kind }).catch(() => {}) }

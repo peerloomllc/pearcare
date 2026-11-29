@@ -57,6 +57,8 @@ button:disabled:active{transform:none}
 
 const APP = `
 .app{display:flex;flex-direction:column;height:100vh;height:100dvh}
+/* Content scrolls under a transparent status bar; cover that strip with the page color. */
+.app::before{content:'';position:fixed;top:0;left:0;right:0;height:var(--pear-safe-top);background:var(--color-surface-base);z-index:50;pointer-events:none}
 .app>.scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .screen{min-height:100%;padding:calc(var(--pear-safe-top) + 24px) calc(var(--pear-safe-right) + 20px) calc(var(--pear-safe-bottom) + 28px) calc(var(--pear-safe-left) + 20px);max-width:640px;margin:0 auto}
 .app .screen{min-height:0;padding-bottom:28px}
@@ -76,7 +78,7 @@ b{font-weight:700}
 .btn.plain{background:transparent;border-color:transparent;color:var(--color-primary);text-decoration:underline;text-underline-offset:4px;min-height:52px;font-weight:600}
 .btn.danger{background:transparent;border-color:var(--color-error);color:var(--color-error)}
 .btn.danger.solid{background:var(--color-error);color:var(--color-surface-card)}
-.btn.inline{display:inline-flex;width:auto;min-height:52px;margin:0;padding:8px 16px;font-size:19px}
+.btn.inline{display:inline-flex;width:auto;min-height:60px;margin:0;padding:8px 18px;font-size:19px;flex-shrink:0}
 .btn:disabled{background:var(--color-surface-elevated);border-color:var(--color-border);color:var(--color-text-secondary);cursor:default}
 
 .choice{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:72px;border-radius:14px;border:2px solid var(--color-border);background:var(--color-surface-card);color:var(--color-text-primary);font:inherit;padding:14px 18px;margin:12px 0;cursor:pointer}
@@ -97,7 +99,7 @@ b{font-weight:700}
 .note .due{font-size:18px;color:var(--color-text-secondary)}
 .note .acts{display:flex;gap:12px}
 .note .acts .btn{margin:0}
-.note .acts .btn.later{flex:0 0 auto;width:auto;padding:12px 22px}
+.note .acts .btn{flex:1 1 0;min-width:0}
 
 .list-row{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:14px 16px;border:0;border-bottom:1px solid var(--color-divider);background:transparent;color:var(--color-text-primary);font:inherit;text-align:left;cursor:pointer}
 .list-row:last-child{border-bottom:0}
