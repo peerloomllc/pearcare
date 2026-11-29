@@ -253,7 +253,12 @@ async function publicShare (ctx, share) {
 
 // --- methods --------------------------------------------------------------
 
+const { rediscover } = require('./rediscover')
+
 const methods = {
+  // Look for the other phones again now (src/rediscover.js).
+  'swarm:rediscover': async (_args, ctx) => rediscover(ctx),
+
   // Boot: the shell hands in what secure storage holds (see deviceLink.js).
   'device:provisionMnemonic': async ({ mnemonic = null, storeReadable = true } = {}) => {
     const had = provisionMnemonic(mnemonic, storeReadable)
