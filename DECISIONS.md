@@ -2,6 +2,25 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-28 - The recovery phrase lives in the OS keystore
+Tier: T2
+Context: slice 1 kept the device-link mnemonic in localDb in plain text, as
+PearPetal does. It is the whole identity and must not sit on disk before it is
+ever shown to anyone.
+Choice: the PearList design. The shell owns it in expo-secure-store (Android
+Keystore, iOS Keychain, AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY): it hands it in at
+boot with `device:provisionMnemonic` and stores a newly minted one from the
+`deviceLink:mnemonic` event, which never reaches the WebView. A phrase found in
+localDb is adopted and the row deleted. If secure storage cannot be read, the
+personal base does not start that session (starting would mint a new identity).
+Differs from PearList: PearCare writes personal rows during setup, so the local
+mirror is written first and is enough for this phone; every mirrored row is put
+into the personal base whenever it does start (`republishMirror`, LWW so a
+repeat changes nothing). That also rebuilds the base if the keystore ever loses
+the phrase.
+Rejected: a worklet -> shell request path (a whole IPC direction for one
+string, as PearList found).
+
 ## 2026-11-28 - Notification buttons are handled natively, with one owner
 Tier: T2
 Context: with the app closed, "Took it" and "Later" did nothing; the tap was

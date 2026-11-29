@@ -29,7 +29,10 @@ Slice 1 (one person, one phone, no sharing UI):
   `profile`, `member:{pubkey}`, `item:{itemId}`, `log:{yyyymmdd}:{itemId}:{slot}`,
   `about`. Rows signed with a `signer` field, LWW, tombstones, owner/helper roles.
 - `src/deviceLink.js` - the personal base (`profile:{profileId}`,
-  `pref:{profileId}`), mirrored into localDb under `personal:`.
+  `pref:{profileId}`), mirrored into localDb under `personal:`. The recovery
+  phrase is in the OS keystore, owned by the shell (`device:provisionMnemonic`
+  at boot, `deviceLink:mnemonic` event out); never in localDb (DECISIONS
+  2026-11-28).
 - `src/careMethods.js` - IPC methods: `care:status`, `profile:create|update`,
   `pref:get|set`, `item:list|add|update|delete`, `log:mark` (optional `at`),
   `today:get`, `plan:get`, `donation:status|dismiss`.
@@ -53,7 +56,7 @@ Slice 1 (one person, one phone, no sharing UI):
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 
 Not built yet: sharing (helpers and viewers), device linking UI, seeder,
-recovery phrase, backup file, other profiles.
+showing the recovery phrase, backup file, other profiles.
 
 ## Canonical verify
 
