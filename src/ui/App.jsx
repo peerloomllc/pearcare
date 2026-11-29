@@ -1,17 +1,21 @@
 // PearCare UI, slice 1: one person, one phone, "Looking after myself".
 // One action per screen, large text, plain words. Screens:
-//   setup (who, name, voice, notifications, alarms) -> today -> pill editor,
-//   settings, about. Today, Settings and About are tabs; setup and the pill
-//   editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
+//   welcome -> tour -> setup (who, name, voice, notifications, alarms) -> all
+//   set -> today -> pill editor, settings, about. Today, Settings and About are
+//   tabs; first run, setup and the pill editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, EAT_PROMPT, lineFor } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
+import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
+import { setupSteps, stepProgress, startScreen } from '../onboarding.js'
 import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 
+// Where first run got to: a setup step name, or 'welcome', 'tour', 'allset'
+// or 'done' (see src/onboarding.js).
 const SETUP_KEY = 'pearcare:setupStep'
 const store = {
   get (k) { try { return window.localStorage.getItem(k) } catch { return null } },
@@ -69,6 +73,11 @@ export default function App () {
   const [error, setError] = useState(null)
   const [screen, setScreen] = useState({ name: 'loading' })
   const [themeMode, setThemeMode] = useTheme()
+  // The tour overlay: 'first' on first run (ends in setup), 'again' from About.
+  const [tour, setTour] = useState(null)
+  // Asked once when the app opens, so setup knows up front whether this phone
+  // gets the alarms step, and "N of M" counts the right number of steps.
+  const [steps, setSteps] = useState(() => setupSteps({ platform: window.__pearPlatform }))
 
   const loadStatus = useCallback(async () => {
     try {
@@ -80,14 +89,15 @@ export default function App () {
 
   useEffect(() => {
     (async () => {
-      const st = await loadStatus()
+      const [st, alarms] = await Promise.all([
+        loadStatus(),
+        isAndroid() ? call('shell:alarms:status', {}).catch(() => null) : null,
+      ])
       if (!st) return
-      if (!st.hasProfile) setScreen({ name: 'setup', step: 'who' })
-      else {
-        const step = store.get(SETUP_KEY)
-        if (step && step !== 'done') setScreen({ name: 'setup', step })
-        else setScreen({ name: 'today' })
-      }
+      setSteps(setupSteps({ platform: window.__pearPlatform, alarms }))
+      const start = startScreen({ hasProfile: st.hasProfile, stored: store.get(SETUP_KEY) })
+      if (start.tour) setTour('first')
+      setScreen(start)
     })()
   }, [loadStatus])
 
@@ -95,27 +105,56 @@ export default function App () {
   useEffect(() => {
     const canGoBack = screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about'
     call('shell:navState', { canGoBack }).catch(() => {})
-    return on('back', () => setScreen({ name: 'today' }))
+    return on('back', () => { setTour(null); setScreen({ name: 'today' }) })
   }, [screen.name])
+
+  const tourOverlay = (
+    <Tour
+      open={!!tour}
+      lastLabel={tour === 'first' ? 'Set it up' : 'Done'}
+      onDone={() => {
+        if (tour === 'first') { store.set(SETUP_KEY, 'who'); setScreen({ name: 'setup', step: 'who' }) }
+        setTour(null)
+      }}
+    />
+  )
+  const finish = (next) => { store.set(SETUP_KEY, 'done'); setScreen(next) }
 
   if (error) return <div className='screen'><h1>Something went wrong</h1><p>{error}</p><button className='btn' onClick={() => window.location.reload()}>Try again</button></div>
   if (screen.name === 'loading') return <div className='screen'><p className='muted'>Opening...</p></div>
+  if (screen.name === 'welcome') {
+    return (
+      <>
+        <Welcome onStart={() => { store.set(SETUP_KEY, 'tour'); setTour('first') }} />
+        {tourOverlay}
+      </>
+    )
+  }
   if (screen.name === 'setup') {
     return (
       <Setup
         step={screen.step}
+        steps={steps}
         status={status}
-        go={(step) => { store.set(SETUP_KEY, step); setScreen(step === 'done' ? { name: 'today' } : { name: 'setup', step }) }}
+        go={(step) => {
+          // Setup's 'done' is the "all set" screen; 'welcome' is Back from the first step.
+          const to = step === 'done' ? 'allset' : step
+          store.set(SETUP_KEY, to)
+          setScreen(to === 'allset' ? { name: 'allset' } : to === 'welcome' ? { name: 'welcome' } : { name: 'setup', step: to })
+        }}
         reload={loadStatus}
       />
     )
+  }
+  if (screen.name === 'allset') {
+    return <AllSet name={status?.name} onAddPill={() => finish({ name: 'edit', item: null })} onLater={() => finish({ name: 'today' })} />
   }
   if (screen.name === 'edit') return <EditPill item={screen.item} done={() => setScreen({ name: 'today' })} />
 
   // Top-level screens: scrolling content over the tab bar.
   let body
   if (screen.name === 'settings') body = <Settings status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} />
-  else if (screen.name === 'about') body = <About />
+  else if (screen.name === 'about') body = <About onTour={() => setTour('again')} />
   else body = <Today status={status} open={setScreen} />
   const tab = screen.name === 'settings' || screen.name === 'about' ? screen.name : 'today'
   return (
@@ -123,6 +162,7 @@ export default function App () {
       <div className='scroll' key={tab}>{body}</div>
       <TabBar active={tab} onChange={(key) => setScreen({ name: key })} />
       {tab === 'today' && <DonationNudge />}
+      {tourOverlay}
     </div>
   )
 }
@@ -150,9 +190,31 @@ function VoiceChoice ({ v, on: isOn, onPick }) {
   )
 }
 
-function Setup ({ step, status, go, reload }) {
+// One setup step: the progress bar, the heading, the step's own content and a
+// footer with Back and Next as an equal pair, plus Skip or Not now where the
+// step has one. The footer sticks to the bottom of the screen.
+function StepPage ({ step, steps, title, children, back, next, nextLabel, nextDisabled, skip, skipLabel = 'Skip' }) {
+  const { n, m } = stepProgress(step, steps)
+  return (
+    <div className='screen setup'>
+      <Progress n={n} m={m} />
+      <h1>{title}</h1>
+      {children}
+      <div className='foot'>
+        <div className='pair'>
+          <button className='btn secondary' disabled={!back} onClick={back || undefined}>Back</button>
+          <button className='btn' disabled={nextDisabled} onClick={next}>{nextLabel || 'Next'}</button>
+        </div>
+        {skip && <button className='btn plain' onClick={skip}>{skipLabel}</button>}
+      </div>
+    </div>
+  )
+}
+
+function Setup ({ step, steps, status, go, reload }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [kind, setKind] = useState('self')
   const [name, setName] = useState(status?.name || '')
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
 
@@ -163,66 +225,73 @@ function Setup ({ step, status, go, reload }) {
   }
 
   if (step === 'who') {
+    const create = async () => {
+      setBusy(true); setMsg('')
+      try { await call('profile:create', { kind }); await reload(); go('name') } catch (e) { setMsg(e.message) }
+      setBusy(false)
+    }
     return (
-      <div className='screen'>
-        <p className='step'>Step 1 of 5</p>
-        <h1>Who is this for?</h1>
+      <StepPage step='who' steps={steps} title='Who is this for?' back={status?.hasProfile ? null : () => go('welcome')} next={create} nextDisabled={busy || !kind}>
         {KINDS.map((k) => (
           <button
             key={k.kind}
-            className='choice'
+            className={'choice' + (kind === k.kind ? ' on' : '')}
+            aria-pressed={kind === k.kind}
             disabled={!k.ready || busy}
-            onClick={async () => {
-              setBusy(true); setMsg('')
-              try { await call('profile:create', { kind: k.kind }); await reload(); go('name') } catch (e) { setMsg(e.message) }
-              setBusy(false)
-            }}
+            onClick={() => setKind(k.kind)}
           >
             <span className='body'>
               {k.label}
               {!k.ready && <span className='sub'>Coming later</span>}
             </span>
-            {k.ready && <CaretRight size={24} color={c.text.secondary} />}
+            {kind === k.kind && <Check size={28} weight='bold' color={c.primary} />}
           </button>
         ))}
         {busy && <p className='muted'>Getting things ready...</p>}
         {msg && <p className='banner'>{msg}</p>}
-      </div>
+      </StepPage>
     )
   }
 
   if (step === 'name') {
+    const first = name.trim()
     return (
-      <div className='screen'>
-        <p className='step'>Step 2 of 5</p>
-        <h1>What is your first name?</h1>
-        <p className='muted'>Reminders can use it. You can leave it out.</p>
+      <StepPage
+        step='name' steps={steps} title='What should we call you?'
+        back={() => go('who')}
+        next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go('voice') }}
+        skip={() => go('voice')}
+      >
+        <p className='muted'>Your reminders can use it. You can leave it out.</p>
         <label htmlFor='name'>First name</label>
         <input id='name' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
-        <button className='btn' onClick={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go('voice') }}>Next</button>
-        <button className='btn plain' onClick={() => go('voice')}>Skip</button>
-      </div>
+        {/* Reminder lines do not use the name yet, so this is a fixed example,
+            labeled as one. */}
+        <section className='preview' aria-label='Preview'>
+          <span className='tag'>Preview</span>
+          <p className='voice'>"{first ? 'Morning, ' + first + '.' : 'Morning.'} Time for your pills."</p>
+        </section>
+      </StepPage>
     )
   }
 
   if (step === 'voice') {
     return (
-      <div className='screen'>
-        <p className='step'>Step 3 of 5</p>
-        <h1>Who should remind you?</h1>
+      <StepPage
+        step='voice' steps={steps} title='Who should remind you?'
+        back={() => go('name')}
+        next={async () => { await call('pref:set', { voice }).catch(() => {}); await reload(); go('notify') }}
+        skip={() => go('notify')}
+      >
         <p className='muted'>Pick the voice of your reminders. You can change it later.</p>
         {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => setVoice(v.id)} />)}
-        <div className='foot'>
-          <button className='btn' onClick={async () => { await call('pref:set', { voice }).catch(() => {}); await reload(); go('notify') }}>Next</button>
-          <button className='btn plain' onClick={() => go('notify')}>Skip</button>
-        </div>
-      </div>
+      </StepPage>
     )
   }
 
-  if (step === 'notify') return <NotifyStep next={afterNotifications} />
+  if (step === 'notify') return <NotifyStep steps={steps} back={() => go('voice')} next={afterNotifications} />
 
-  if (step === 'alarms') return <AlarmsStep go={go} />
+  if (step === 'alarms') return <AlarmsStep steps={steps} go={go} />
   return <FinishSetup go={go} />
 }
 
@@ -231,7 +300,7 @@ function FinishSetup ({ go }) {
   return null
 }
 
-function NotifyStep ({ next }) {
+function NotifyStep ({ steps, back, next }) {
   const [asked, setAsked] = useState(false)
   const moved = useRef(false)
   const go = () => { if (moved.current) return; moved.current = true; next() }
@@ -243,17 +312,19 @@ function NotifyStep ({ next }) {
     return on('app:active', () => go())
   }, [asked])
   return (
-    <div className='screen'>
-      <p className='step'>Step 4 of 5</p>
-      <h1>Can PearCare remind you?</h1>
+    <StepPage
+      step='notify' steps={steps} title='Can PearCare remind you?'
+      back={back}
+      next={async () => { setAsked(true); await call('shell:notifications:request', {}).catch(() => {}); go() }}
+      nextLabel={<><Bell size={26} />Allow</>}
+      skip={go} skipLabel='Not now'
+    >
       <p>PearCare reminds you when it is time for a pill, a little movement or some protein. Your phone will ask if that is OK.</p>
-      <button className='btn' onClick={async () => { setAsked(true); await call('shell:notifications:request', {}).catch(() => {}); go() }}><Bell size={26} />Allow reminders</button>
-      <button className='btn plain' onClick={go}>Not now</button>
-    </div>
+    </StepPage>
   )
 }
 
-function AlarmsStep ({ go }) {
+function AlarmsStep ({ steps, go }) {
   const [opened, setOpened] = useState(false)
   // Check on mount too: if Android closed PearCare while the person was in
   // Settings, the app restarts straight into this step and no 'app:active'
@@ -267,15 +338,17 @@ function AlarmsStep ({ go }) {
     return on('app:active', check)
   }, [go])
   return (
-    <div className='screen'>
-      <p className='step'>Step 5 of 5</p>
-      <h1>One more switch, so reminders come on time</h1>
+    <StepPage
+      step='alarms' steps={steps} title='One more switch, so reminders come on time'
+      back={() => go('notify')}
+      next={async () => { setOpened(true); await call('shell:alarms:open', {}).catch(() => {}) }}
+      nextLabel='Open the setting'
+      skip={() => go('done')} skipLabel='Not now'
+    >
       <p>To save battery, Android can hold reminders back, sometimes for hours. A missed pill matters, so PearCare asks Android to ring on the minute.</p>
       <p>On the next screen, turn on <b>Allow setting alarms and reminders</b>. Then come back here.</p>
-      <button className='btn' onClick={async () => { setOpened(true); await call('shell:alarms:open', {}).catch(() => {}) }}>Open the setting</button>
       {opened && <p className='muted'>Turned it on? Come back to PearCare and this step finishes by itself.</p>}
-      <button className='btn plain' onClick={() => go('done')}>Not now</button>
-    </div>
+    </StepPage>
   )
 }
 

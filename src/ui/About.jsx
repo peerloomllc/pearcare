@@ -101,7 +101,7 @@ async function openDonation (setSheet) {
   setSheet({ detected })
 }
 
-export default function About () {
+export default function About ({ onTour }) {
   const [open, setOpen] = useState(null)
   const [sheet, setSheet] = useState(null)
   const toggle = (id) => setOpen((o) => (o === id ? null : id))
@@ -119,6 +119,14 @@ export default function About () {
       </div>
 
       <div className='card flush'>
+        {onTour && (
+          <div className='section'>
+            <button className='list-row' style={{ fontWeight: 600, borderBottom: 0 }} onClick={onTour}>
+              <span className='label'>Take the tour again</span>
+              <CaretRight size={24} color={c.text.secondary} />
+            </button>
+          </div>
+        )}
         <Section id='how' title='How it works' open={open} toggle={toggle}>
           <p>PearCare keeps your pills, reminders and log on your own phone. There is no account, no server and no data collection. Later you will be able to share with your own devices and the people you choose, directly between phones.</p>
           <button className='btn secondary' onClick={() => openUrl('https://pears.com/')}>Learn about peer-to-peer</button>
