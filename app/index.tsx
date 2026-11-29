@@ -209,6 +209,16 @@ function readInitialLink () {
 
 // Drain queued notification taps into the log, then move the reminder window on
 // (a drained "Took it" cancels that occurrence's reminders).
+// Look for the other phones again (src/rediscover.js): on start, on every
+// return to the front and every 45 s while PearCare is in front.
+const REDISCOVER_MS = 45 * 1000
+let _rediscoverTimer: any = null
+function rediscoverNow () { callRaw('swarm:rediscover', {}).catch(() => {}) }
+function keepRediscovering (on: boolean) {
+  if (_rediscoverTimer) { clearInterval(_rediscoverTimer); _rediscoverTimer = null }
+  if (on) _rediscoverTimer = setInterval(rediscoverNow, REDISCOVER_MS)
+}
+
 function drainAndSync () {
   drainTaps(call)
     .then((r) => { if (r?.marked) emitEvent('care:changed', { from: 'notification' }) })
@@ -255,7 +265,7 @@ export default function Shell () {
       const initErr = await startWorklet()
       if (cancelled) return
       setHtml(initErr ? errorHtml(initErr) : await loadUiHtml(PAPER[themeRef.current], bootText))
-      if (!initErr) drainAndSync()
+      if (!initErr) { drainAndSync(); rediscoverNow(); keepRediscovering(true) }
     })().catch((e) => { if (!cancelled) setHtml(errorHtml('shell boot failed: ' + (e?.message ?? String(e)))) })
     return () => { cancelled = true }
   }, [])
@@ -290,7 +300,10 @@ export default function Shell () {
       if (s === 'active' && _initDone) {
         drainAndSync()
         emitEvent('app:active')
+        rediscoverNow()
+        keepRediscovering(true)
       }
+      if (s === 'background') keepRediscovering(false)
       if (Platform.OS !== 'android') return
       if (s === 'background' || s === 'inactive') {
         if (_backgroundedAt === 0) _backgroundedAt = Date.now()
