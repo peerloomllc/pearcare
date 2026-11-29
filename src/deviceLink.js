@@ -163,7 +163,7 @@ function getDeviceLink (ctx) {
       onEvent: (event, data) => {
         // A device just linked: put every personal row in again, after it.
         // See republishAfterLink.
-        if (event === 'paired') republishAfterLink(ctx, data)
+        if (event === 'paired' && _republishAfterLinkOn) republishAfterLink(ctx, data)
         try {
           if (event === 'personalUpdated') ctx.emit('care:changed', { personal: true })
           else ctx.emit(event, data)
@@ -172,6 +172,8 @@ function getDeviceLink (ctx) {
     })
     await dl.start()
     await republishMirror(ctx.localDb, dl)
+    // Fire and forget: it waits until this device is a writer.
+    if (dl.personalBase) republishRecordsOnce(ctx, dl).catch(() => {})
     return dl
   })()
   _dlPromise.catch(() => { _dlPromise = null })
@@ -179,6 +181,41 @@ function getDeviceLink (ctx) {
 }
 
 function isDeviceLinkStarted () { return !!_dlPromise }
+
+// Device-link 0.2.0 turned fast-forward off, so a device linked from now on
+// applies every personal row. A device linked before that may still lack rows
+// it skipped. Once per device and personal base, device-link appends every row
+// this device holds again, so the person's other devices get back what they
+// missed (DECISIONS 2026-11-29, device-link). Safe for every personal type: the
+// mirror keeps the newest row by updatedAt (mirrorPut), and each removal is a
+// newer signed row with removed or revoked set, never a delete, so an old row
+// put in again cannot undo a change or bring a removed row back.
+async function republishRecordsOnce (ctx, dl) {
+  try {
+    const out = await dl.republishRecordsOnce({ types: PERSONAL_TYPES, list: () => listMirrorRecords(ctx.localDb) })
+    if (out && out.ok === false && out.why !== 'stopped') { try { console.warn('[pearcare] personal rows not put in again: ' + out.why) } catch {} }
+    return out
+  } catch (e) {
+    try { console.warn('[pearcare] personal rows not put in again: ' + (e && e.message)) } catch {}
+    return { ok: false, why: 'error' }
+  }
+}
+
+// Every mirrored personal row as { type, key, value }.
+async function listMirrorRecords (localDb) {
+  const rows = []
+  for await (const { key, value } of localDb.createReadStream({ gt: MIRROR_PREFIX, lt: MIRROR_PREFIX + '~' })) {
+    const k = key.slice(MIRROR_PREFIX.length)
+    const type = k.split(':')[0]
+    if (PERSONAL_TYPES.includes(type) && value) rows.push({ type, key: k, value })
+  }
+  return rows
+}
+
+// Kept for one release beside republishRecordsOnce. Tests turn it off to show
+// that device-link alone gets a new device every row.
+let _republishAfterLinkOn = true
+function _setRepublishAfterLinkForTest (on) { _republishAfterLinkOn = !!on }
 
 // A newly linked device must get every personal row from the personal base.
 // It does not get the ones written before it linked: Autobase fast-forwards a
@@ -247,6 +284,7 @@ function scheduleRepublish (ctx) {
 function _resetForTest () {
   if (_retry && _retry.timer) clearTimeout(_retry.timer)
   _retry = null
+  _republishAfterLinkOn = true
   _dlPromise = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {}
 }
 
@@ -278,15 +316,10 @@ async function putPersonal (ctx, type, key, value) {
 // row already there changes nothing. Covers rows written while the base could
 // not start, and a phone whose keystore lost the phrase (new identity, new base).
 async function republishMirror (localDb, dl) {
-  const rows = []
-  for await (const { key, value } of localDb.createReadStream({ gt: MIRROR_PREFIX, lt: MIRROR_PREFIX + '~' })) {
-    const k = key.slice(MIRROR_PREFIX.length)
-    const type = k.split(':')[0]
-    if (PERSONAL_TYPES.includes(type) && value) rows.push([type, k, value])
-  }
+  const rows = await listMirrorRecords(localDb)
   if (!rows.length) return
   await dl.enable()
-  for (const [type, k, value] of rows) await dl.putRecord(type, k, value).catch(() => {})
+  for (const { type, key, value } of rows) await dl.putRecord(type, key, value).catch(() => {})
 }
 
 // Put a personal row another device handed over (the pairing handshake, see
@@ -309,4 +342,4 @@ async function listPersonal (localDb, prefix) {
   return out
 }
 
-module.exports = { adoptPersonalRow, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }
+module.exports = { adoptPersonalRow, republishRecordsOnce, listMirrorRecords, _setRepublishAfterLinkForTest, PERSONAL_TYPES, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }

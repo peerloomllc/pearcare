@@ -2,6 +2,31 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Device-link 0.2.0: no fast-forward, one republish of every personal row
+Tier: T2 (no wire change; adopts the device-link T3 fix)
+Context: the real fix for the entry below went into @peerloom/device-link 0.2.0
+(peerloom-device-link DECISIONS 2026-11-29, PR #19): personal bases open with
+Autobase `fastForward: false`, so a new device applies every entry, and
+`republishRecordsOnce` lets a device put its rows in again once, for phones
+that fast-forwarded before 0.2.0. `autobase` is pinned to exactly 7.28.1, as
+device-link requires.
+Choice: once device-link starts with a personal base, PearCare calls
+`republishRecordsOnce` with every personal type (profile, pref, view, follow,
+helper, helping, device) and a list read from its local mirror. Fire and
+forget, errors caught. Every type is safe to put in again: the mirror keeps the
+newest row by updatedAt (tie-break on sig) for all of them, every row is signed
+with updatedAt set when written, and each removal (a helper, a follow, a
+helping row, a device, a revoked view) is a newer signed row, never a delete.
+So an old copy put in again cannot undo a change or bring a removed row back.
+`republishAfterLink` stays for one release, for a device still on an older
+build. The test for a long personal base now asserts the new device did not
+fast-forward and passes with `republishAfterLink` off.
+Alternatives: republish only some types (none needs leaving out); drop
+`republishAfterLink` now (an older build on the other phone still fast-forwards).
+Consequences: each device appends one copy of each personal row once per
+personal base. PearCare's `republishMirror` on every start already does the
+same each time; whether to keep that is a separate question (TODO).
+
 ## 2026-11-29 - A linked device gets old personal rows from a republish after it indexes
 Tier: T2 (no wire change; when rows are appended to the personal base)
 Context: after two helper-removal moves on the TCL, the phone linked next had
