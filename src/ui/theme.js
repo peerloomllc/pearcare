@@ -59,6 +59,9 @@ const APP = `
 .app{display:flex;flex-direction:column;height:100vh;height:100dvh}
 /* Content scrolls under a transparent status bar; cover that strip with the page color. */
 .app::before{content:'';position:fixed;top:0;left:0;right:0;height:var(--pear-safe-top);background:var(--color-surface-base);z-index:50;pointer-events:none}
+/* At the largest text size, side-by-side choices stack so every word fits and
+   the buttons stay the same size (DESIGN.md rule 6). */
+[data-textsize="140"] .segmented{flex-direction:column}
 .app>.scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .screen{min-height:100%;padding:calc(var(--pear-safe-top) + 24px) calc(var(--pear-safe-right) + 20px) calc(var(--pear-safe-bottom) + 28px) calc(var(--pear-safe-left) + 20px);max-width:640px;margin:0 auto}
 .app .screen{min-height:0;padding-bottom:28px}

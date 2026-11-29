@@ -138,12 +138,12 @@ export function Toggle ({ on: isOn, onChange, label, disabled }) {
 const THEME_CHOICES = [['auto', 'Phone'], ['light', 'Light'], ['dark', 'Dark']]
 export function ThemePicker ({ value, onChange, choices = THEME_CHOICES, label = 'Theme' }) {
   return (
-    <div role='radiogroup' aria-label={label} style={{ display: 'flex', gap: 4, padding: 4, borderRadius: r.xl, background: c.surface.input, border: `1px solid ${c.border}` }}>
+    <div role='radiogroup' aria-label={label} className='segmented' style={{ display: 'flex', gap: 4, padding: 4, borderRadius: r.xl, background: c.surface.input, border: `1px solid ${c.border}` }}>
       {choices.map(([key, text]) => {
         const on = value === key
         return (
           <button key={key} role='radio' aria-checked={on} onClick={() => onChange(key)}
-            style={{ flex: 1, minHeight: 52, borderRadius: r.lg, border: 'none', background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.primary, fontSize: 19, fontWeight: on ? 700 : 500, cursor: 'pointer' }}>{text}</button>
+            style={{ flex: '1 1 0', minWidth: 0, padding: '6px 8px', minHeight: 52, borderRadius: r.lg, border: 'none', background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.primary, fontSize: 19, fontWeight: on ? 700 : 500, cursor: 'pointer' }}>{text}</button>
         )
       })}
     </div>

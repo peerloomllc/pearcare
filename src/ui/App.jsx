@@ -58,6 +58,7 @@ function useTheme () {
 }
 
 export default function App () {
+  useEffect(() => { call('shell:textSize:get', {}).then((r) => markTextSize(r?.size || 100)).catch(() => {}) }, [])
   // Global haptics, as in PearList: one listener buzzes on every tap of a
   // button or tappable, so no control needs its own call. `data-haptic` asks
   // for a stronger cue: 'success' for completing, 'warn' for destructive.
@@ -640,6 +641,9 @@ const BUILT_IN = {
   eat: { name: 'Protein check', times: ['12:30'] },
 }
 
+// The page knows the text size so CSS can adapt the layout (theme.js).
+function markTextSize (size) { try { document.documentElement.dataset.textsize = String(size) } catch {} }
+
 const TEXT_SIZE_CHOICES = [[100, 'Normal'], [120, 'Large'], [140, 'Larger']]
 
 function Settings ({ status, reload, themeMode, setThemeMode }) {
@@ -659,7 +663,7 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
 
   const [textSize, setTextSize] = useState(100)
   useEffect(() => { call('shell:textSize:get', {}).then((r) => setTextSize(r?.size || 100)).catch(() => {}) }, [])
-  const pickTextSize = async (size) => { setTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
+  const pickTextSize = async (size) => { setTextSize(size); markTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
   const pickVoice = async (v) => { setVoice(v); await call('pref:set', { voice: v }).catch(() => {}); reload() }
   const current = VOICES.find((v) => v.id === voice) || VOICES[0]
 
