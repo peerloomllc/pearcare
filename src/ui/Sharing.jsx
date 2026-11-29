@@ -4,7 +4,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
-import { call, on } from './ipc.js'
+import { call, on, haptic } from './ipc.js'
+import { Check } from '@phosphor-icons/react'
 import { BottomSheet, Toggle } from './components.jsx'
 import { radius as r } from './theme.js'
 
@@ -39,8 +40,41 @@ function sendInvite (link) {
   return call('shell:share', { text, title: 'PearCare invite' }).catch(() => {})
 }
 
+// While the invite is on screen, watch for the person joining: then say so and
+// close by itself (found on the TCL 2026-11-29: the QR stayed up after the
+// family member had joined).
 function Invite ({ share, onDone }) {
   const who = share.label || 'them'
+  const [joined, setJoined] = useState(false)
+  useEffect(() => {
+    let alive = true
+    let wasJoined = null
+    const check = async () => {
+      const list = await call('share:list', {}).catch(() => null)
+      const me = Array.isArray(list) ? list.find((x) => x.shareId === share.shareId) : null
+      if (!alive || !me) return
+      if (wasJoined === null) { wasJoined = !!me.viewer; return }
+      if (me.viewer && !wasJoined) {
+        setJoined(true)
+        haptic('success')
+        setTimeout(() => { if (alive) onDone() }, 4000)
+      }
+    }
+    check()
+    const off = on('group:updated', check)
+    const t = setInterval(check, 3000)
+    return () => { alive = false; off(); clearInterval(t) }
+  }, [share.shareId])
+  if (joined) {
+    return (
+      <div style={{ textAlign: 'center' }}>
+        <div className='disc' style={{ width: 76, height: 76, margin: '8px auto 12px' }}><Check size={40} weight='bold' /></div>
+        <p style={{ fontWeight: 700 }}>{who} has joined.</p>
+        <p>They can see your day now.</p>
+        <button className='btn' onClick={onDone}>Done</button>
+      </div>
+    )
+  }
   return (
     <>
       <p style={{ textAlign: 'center' }}>Ask {who} to scan this with their phone camera, or send them the link.</p>

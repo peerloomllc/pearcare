@@ -8,7 +8,7 @@
 // worklet.
 
 import { useEffect, useRef, useState } from 'react'
-import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking, Appearance, KeyboardAvoidingView } from 'react-native'
+import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking, Appearance, KeyboardAvoidingView, PermissionsAndroid } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -359,6 +359,18 @@ export default function Shell () {
         }
         // The phone's light or dark setting, for the UI's 'Phone' theme.
         // Changes arrive as the 'shell:colorScheme' event (see above).
+        // The QR scanner (src/ui/Scanner.jsx) uses the WebView's camera. Android
+        // needs the app's CAMERA permission first; on iOS the WebView asks itself
+        // (NSCameraUsageDescription), and mediaCapturePermissionGrantType below
+        // stops a second, web-style prompt.
+        case 'shell:camera:allow': {
+          if (Platform.OS !== 'android') return reply(id, { granted: true })
+          try {
+            const perm = PermissionsAndroid.PERMISSIONS.CAMERA
+            if (await PermissionsAndroid.check(perm)) return reply(id, { granted: true })
+            return reply(id, { granted: (await PermissionsAndroid.request(perm)) === PermissionsAndroid.RESULTS.GRANTED })
+          } catch { return reply(id, { granted: false }) }
+        }
         case 'shell:textSize:get':
           return reply(id, { size: await loadTextSize() })
         case 'shell:textSize:set': {
@@ -460,6 +472,9 @@ export default function Shell () {
         javaScriptEnabled
         domStorageEnabled
         textZoom={textSize}
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        mediaCapturePermissionGrantType='grant'
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior='never'
       />
