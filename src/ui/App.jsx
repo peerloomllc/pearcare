@@ -1,7 +1,7 @@
 // PearCare UI, slice 1: one person, one phone, "Looking after myself".
 // One action per screen, large text, plain words. Screens:
 //   welcome -> tour -> setup (who, name, voice, notifications, alarms) -> all
-//   set -> today -> pill editor, settings, about. Today, Settings and About are
+//   set -> today -> pill editor, settings (with Sharing), about. Today, Settings and About are
 //   tabs; first run, setup and the pill editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -9,6 +9,7 @@ import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warnin
 import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
+import Sharing from './Sharing.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
 import { setupSteps, stepProgress, startScreen } from '../onboarding.js'
 import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar } from './components.jsx'
@@ -57,6 +58,7 @@ function useTheme () {
 }
 
 export default function App () {
+  useEffect(() => { call('shell:textSize:get', {}).then((r) => markTextSize(r?.size || 100)).catch(() => {}) }, [])
   // Global haptics, as in PearList: one listener buzzes on every tap of a
   // button or tappable, so no control needs its own call. `data-haptic` asks
   // for a stronger cue: 'success' for completing, 'warn' for destructive.
@@ -376,6 +378,8 @@ function Today ({ status, open }) {
     setDay(d)
     try {
       const [occ, items] = await Promise.all([call('today:get', { date: d }), call('item:list', {})])
+      // Keep what family can see current (changes from other devices, a new day).
+      call('share:refresh', { date: d }).catch(() => {})
       setList(occ)
       setPills(items.filter((i) => i.type === 'pill'))
     } catch (e) { setList([]) }
@@ -637,6 +641,9 @@ const BUILT_IN = {
   eat: { name: 'Protein check', times: ['12:30'] },
 }
 
+// The page knows the text size so CSS can adapt the layout (theme.js).
+function markTextSize (size) { try { document.documentElement.dataset.textsize = String(size) } catch {} }
+
 const TEXT_SIZE_CHOICES = [[100, 'Normal'], [120, 'Large'], [140, 'Larger']]
 
 function Settings ({ status, reload, themeMode, setThemeMode }) {
@@ -656,7 +663,7 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
 
   const [textSize, setTextSize] = useState(100)
   useEffect(() => { call('shell:textSize:get', {}).then((r) => setTextSize(r?.size || 100)).catch(() => {}) }, [])
-  const pickTextSize = async (size) => { setTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
+  const pickTextSize = async (size) => { setTextSize(size); markTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
   const pickVoice = async (v) => { setVoice(v); await call('pref:set', { voice: v }).catch(() => {}); reload() }
   const current = VOICES.find((v) => v.id === voice) || VOICES[0]
 
@@ -693,6 +700,9 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
           </>
         )}
       </div>
+
+      <h2>Sharing</h2>
+      <Sharing />
 
       <h2>Your name</h2>
       <input type='text' aria-label='First name' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />

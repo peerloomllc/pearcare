@@ -138,8 +138,15 @@ https://peerloomllc.com/care/help?base={hex(careBaseKey)}&enc={hex(careEncKey)}&
 
 **c. Viewer invite** (Can see)
 ```
-https://peerloomllc.com/care/see?base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&owner={hex(pubkey)}&ts={issuedMs}
+https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&gid={groupId}&topic={hex(groupKey)}&owner={hex(pubkey)}&ts={issuedMs}
 ```
+- Amended 2026-11-29 (sharing slice step 1): the fields ride in the
+  `#fragment`, so a browser that opens the link never sends the keys to
+  peerloomllc.com, and the link also carries `gid` (the core group id) and
+  `topic` (the core group key the swarm topic comes from), which core needs to
+  open the base. `pear://pearcare/see#...` is the fallback. A link carrying a
+  helper or care base field (`inv`, `careBaseKey`, `careEncKey`) is refused.
+  Grammar in `src/shareLink.js`.
 - Carries the view base only. The absence of the care base key is the privacy
   boundary.
 - What the viewer sees is set by the scope the owner chose (§6), enforced by
@@ -161,7 +168,7 @@ https://peerloomllc.com/care/see?base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&o
 | --- | --- |
 | `profile:{profileId}` | `{ profileId, kind, careBaseKey, careEncKey, createdAt, archived?, v: 1, sig }` |
 | `pref:{profileId}` | `{ voice: 'caring'|'nagging'|'snarky'|'plain', textSize?, updatedAt, v: 1, sig }` |
-| `view:{profileId}:{viewerPubkey}` | `{ viewBaseKey, viewEncKey, scope, label?, createdAt, revoked?, v: 1, sig }` the owner's list of viewers |
+| `view:{profileId}:{shareId}` | `{ shareId, profileId, viewBaseKey, viewEncKey, groupId, groupKey, scope, names?, alerts?, label?, link, createdAt, revoked?, revokedAt?, v: 1, sig }` the owner's list of viewers. Amended 2026-11-29: keyed by `shareId` (the view base's group id) because the viewer's pubkey is not known when the invite is made |
 | `seeders` | `{ list: [...], updatedAt, v: 1, sig }` seeders this person chose (§9) |
 
 **Care base (owner devices and helpers):**
@@ -187,9 +194,25 @@ order.
 
 | Key | Value |
 | --- | --- |
-| `share:meta` | `{ ownerName, profileKind, scope, createdAt, v: 1 }` singleton |
-| `member:{pubkey}` | viewer's self-signed `{ pubkey, displayName?, updatedAt, sig }` |
-| `day:{yyyymmdd}` | `{ date, entries: [{ label, type, slot, status }], updatedAt, v: 1, sig }` |
+| `share:meta` | `{ ownerName, profileKind, scope, names?, owners: [pubkey], alerts?, createdAt, revoked?, revokedAt?, updatedAt, v: 1, signer, sig }` singleton |
+| `member:{pubkey}` | viewer's self-signed `{ pubkey, displayName?, updatedAt, v: 1, signer, sig }` |
+| `day:{yyyymmdd}` | `{ date, entries: [{ label, type: 'pill'|'move'|'eat', slot, status: 'done'|'skipped'|'open', at? }], updatedAt, v: 1, signer, sig }` |
+
+Added 2026-11-29 (sharing slice step 1), all additive and owner-written:
+- `owners`: the care base's current owner device pubkeys (the list section 5
+  checks against).
+- `names`: `daily` scope only, true when the owner chose to show pill and
+  check-in names. Absent means no names.
+- `alerts: { pills: true, graceMinutes: 120 }`: "tell them if a pill is not
+  marked". The viewer's phone schedules its own local notification at each
+  pill time plus `graceMinutes` (15 to 720) and cancels it when a `day:` entry
+  shows the pill done or skipped. Absent means off.
+- `revoked`, `revokedAt`: the share has ended (section 8). Written once, never
+  undone.
+- `day:` entries: `status: 'open'` is "not yet", never "missed". `at` is when
+  it was marked, present once marked. In `pills` scope one entry stands for
+  every pill due at that time (label "Morning pills"): `open` while any is
+  unmarked, `skipped` only if all were skipped, otherwise `done`.
 
 `day:` rows are built by owner devices from the care base and contain only
 what the scope allows. Raw `item:`, `log:` and `about` rows never appear in a
@@ -221,8 +244,14 @@ view base.
 - `share:meta` and `day:`: owner devices only (a pubkey listed as `owner` in the
   care base the view comes from, checked through the signed owner device list
   copied into `share:meta` at creation and kept current by owner devices).
+- The first `share:meta` must list its own signer in `owners`; after that
+  only a listed owner may write it. Once `revoked` it stays revoked and no
+  further `day:` rows are accepted.
 - `member:{pubkey}`: self-written by that pubkey only, `displayName` only.
 - Everything else from the viewer is rejected.
+- Writer admission: the viewer becomes an Autobase writer only through an
+  addWriter op signed by a pubkey in `share:meta.owners` (`src/admission.js`).
+  An ended share admits nobody.
 
 All rows are canonical-JSON signed and checked in apply before the view is
 updated (`@peerloom/core` `records`). `updatedAt` more than 5 minutes in the
@@ -262,6 +291,10 @@ scope makes a new view base and a new invite; narrowing or revoking is §8.
 
 **Viewer**: mark `revoked` in the personal base, stop announcing that view
 base and abandon it (PearPetal's rule). A new share makes a fresh base and key.
+First the owner device writes `revoked: true` into `share:meta` (added
+2026-11-29), so a viewer connected at that moment can show "No longer
+shared". A viewer offline then never gets it, because the base is abandoned
+straight after.
 
 **Helper**: an owner device sets `removed` on their member row, which drives
 `revokeWriter`. Their later writes are ignored.

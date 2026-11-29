@@ -35,7 +35,7 @@ Slice 1 (one person, one phone, no sharing UI):
   2026-11-28).
 - `src/careMethods.js` - IPC methods: `care:status`, `profile:create|update`,
   `pref:get|set`, `item:list|add|update|delete`, `log:mark` (optional `at`),
-  `today:get`, `plan:get`, `donation:status|dismiss`.
+  `today:get`, `plan:get`, `share:list|create|revoke|refresh`, `donation:status|dismiss`.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
 - `src/voices.js` - PLACEHOLDER voice lines (Tim writes the real ones).
 - `lib/reminders.ts` - rolling window of one-shot notifications (3 days, at most
@@ -54,10 +54,16 @@ Slice 1 (one person, one phone, no sharing UI):
   USE_EXACT_ALARM is blocked (DECISIONS 2026-11-28).
 - `src/admission.js` - only owner devices admit or remove care base writers
   (mintAddWriter / authorizeWriter / authorizeRevoke in `src/bare.js`).
+- Viewer shares, owner side ("Can see", sharing slice step 1): view base rules
+  in `src/viewWire.js` (`share:meta`, `member:`, `day:`; `applyCareOp` hands
+  view base rows to it), the scope projection in `src/shareProjection.js`, the
+  invite link grammar in `src/shareLink.js`, methods `share:list|create|revoke|refresh`
+  in `src/careMethods.js` (personal base rows `view:{profileId}:{shareId}`),
+  and Settings > Sharing in `src/ui/Sharing.jsx`.
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 
-Not built yet: sharing (helpers and viewers), device linking UI, seeder,
+Not built yet: the viewer's side of a share, helpers, device linking UI, seeder,
 showing the recovery phrase, backup file, other profiles.
 
 ## Canonical verify

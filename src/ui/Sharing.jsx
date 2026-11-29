@@ -1,0 +1,150 @@
+// Settings > Sharing, owner side of "Can see" (proposals/2026-11-29-sharing-slice.md
+// step 1). Make an invite for one person, show it as a QR and send it with the
+// phone's share sheet; list current shares with "Stop sharing".
+
+import { useCallback, useEffect, useState } from 'react'
+import QRCode from 'qrcode'
+import { call, on } from './ipc.js'
+import { BottomSheet, Toggle } from './components.jsx'
+import { radius as r } from './theme.js'
+
+const pad2 = (n) => String(n).padStart(2, '0')
+const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) }
+
+const SCOPES = [
+  { id: 'pills', label: 'Pills, without names', sample: '"Morning pills: taken at 8:05"' },
+  { id: 'pills-named', label: 'Pills, with names', sample: '"Heart pill: taken at 8:05"' },
+  { id: 'daily', label: 'My whole day', sample: '"Morning pills: taken. Movement: done."' },
+]
+const scopeWords = (s) => (SCOPES.find((x) => x.id === s.scope)?.label || '') + (s.scope === 'daily' && s.names ? ', with names' : '')
+
+// QR of the invite, on a white box so it scans in dark mode (PearList's QrImage).
+function QrImage ({ text, size = 220 }) {
+  const [url, setUrl] = useState(null)
+  useEffect(() => {
+    let alive = true
+    QRCode.toString(text || '', { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+      .then((svg) => { if (alive) setUrl('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)) }).catch(() => {})
+    return () => { alive = false }
+  }, [text])
+  return (
+    <div style={{ width: size, height: size, background: '#fff', borderRadius: r.md, padding: 10, boxSizing: 'content-box', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '8px auto' }}>
+      {url ? <img src={url} width={size} height={size} alt='Invite QR code' /> : null}
+    </div>
+  )
+}
+
+function sendInvite (link) {
+  const text = 'I would like you to see my day in PearCare. Open this link on your phone: ' + link
+  return call('shell:share', { text, title: 'PearCare invite' }).catch(() => {})
+}
+
+function Invite ({ share, onDone }) {
+  const who = share.label || 'them'
+  return (
+    <>
+      <p style={{ textAlign: 'center' }}>Ask {who} to scan this with their phone camera, or send them the link.</p>
+      <QrImage text={share.link} />
+      <button className='btn' onClick={() => sendInvite(share.link)}>Send the invite</button>
+      <button className='btn plain' data-haptic='success' onClick={onDone}>Done</button>
+    </>
+  )
+}
+
+function NewShare ({ onMade }) {
+  const [label, setLabel] = useState('')
+  const [scope, setScope] = useState('pills')
+  const [names, setNames] = useState(false)
+  const [alerts, setAlerts] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const make = async () => {
+    if (!label.trim()) return setMsg('Please type who this is for.')
+    setBusy(true)
+    try {
+      const r = await call('share:create', { scope, names: scope === 'daily' && names, alerts: alerts ? { graceMinutes: 120 } : null, label, date: todayYmd() })
+      onMade(r)
+    } catch (e) { setMsg(e.message) }
+    setBusy(false)
+  }
+
+  return (
+    <>
+      <label htmlFor='sharewho'>Who is this for?</label>
+      <input id='sharewho' type='text' value={label} autoComplete='off' placeholder='For example: Anna' onChange={(e) => setLabel(e.target.value)} />
+      <label>What can they see?</label>
+      {SCOPES.map((s) => (
+        <button key={s.id} className={'choice' + (scope === s.id ? ' on' : '')} role='radio' aria-checked={scope === s.id} onClick={() => setScope(s.id)}>
+          <span className='body'>{s.label}<span className='sub'>{s.sample}</span></span>
+        </button>
+      ))}
+      {scope === 'daily' && (
+        <div className='setting-row'>
+          <span>Show pill names</span>
+          <Toggle on={names} onChange={setNames} label='Show pill names' />
+        </div>
+      )}
+      <div className='setting-row'>
+        <span>Tell them if a pill is not marked</span>
+        <Toggle on={alerts} onChange={setAlerts} label='Tell them if a pill is not marked' />
+      </div>
+      {alerts && <p className='muted'>Their phone tells them if a pill is still not marked 2 hours after its time.</p>}
+      <p className='muted'>They never see your plan, notes or weight, and they cannot change anything.</p>
+      {msg && <p className='banner'>{msg}</p>}
+      <button className='btn' data-haptic='success' disabled={busy} onClick={make}>Make the invite</button>
+    </>
+  )
+}
+
+export default function Sharing () {
+  const [shares, setShares] = useState([])
+  const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', share }
+  const [stopping, setStopping] = useState(null)
+
+  const refresh = useCallback(async () => {
+    setShares(await call('share:list', {}).catch(() => []))
+  }, [])
+  useEffect(() => {
+    refresh()
+    const offs = ['group:updated', 'app:active'].map((ev) => on(ev, refresh))
+    return () => offs.forEach((f) => f())
+  }, [refresh])
+
+  const active = shares.filter((s) => !s.revoked)
+  const stop = async () => {
+    const s = stopping
+    setStopping(null)
+    await call('share:revoke', { shareId: s.shareId }).catch(() => {})
+    refresh()
+  }
+
+  return (
+    <>
+      <p className='muted'>Family can see if you took your pills. They cannot change anything.</p>
+      {active.map((s) => (
+        <div className='card' key={s.shareId}>
+          <div style={{ fontWeight: 700 }}>{s.label || 'Someone'}</div>
+          <div className='muted'>{scopeWords(s)}</div>
+          <div className='muted'>{s.viewer ? 'Has joined' : 'Has not joined yet'}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
+          <div className='pair' style={{ marginTop: 12 }}>
+            <button className='btn secondary' onClick={() => setSheet({ mode: 'invite', share: s })}>Invite again</button>
+            <button className='btn danger' onClick={() => setStopping(s)}>Stop sharing</button>
+          </div>
+        </div>
+      ))}
+      <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone see my day</button>
+
+      <BottomSheet open={!!sheet} onClose={() => { setSheet(null); refresh() }} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.share.label || 'them') : 'Let someone see my day'}>
+        {sheet?.mode === 'new' && <NewShare onMade={(made) => { refresh(); setSheet({ mode: 'invite', share: made }) }} />}
+        {sheet?.mode === 'invite' && <Invite share={sheet.share} onDone={() => { setSheet(null); refresh() }} />}
+      </BottomSheet>
+
+      <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop sharing with ' + (stopping?.label || 'them') + '?'}>
+        <p style={{ textAlign: 'center' }}>They will not get any more updates. They keep what they already saw.</p>
+        <button className='btn danger solid' data-haptic='warn' onClick={stop}>Yes, stop sharing</button>
+        <button className='btn secondary' onClick={() => setStopping(null)}>No, keep sharing</button>
+      </BottomSheet>
+    </>
+  )
+}

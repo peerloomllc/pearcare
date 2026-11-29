@@ -2,6 +2,36 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Viewer shares, owner side ("Can see")
+Tier: T3 (implements wire protocol sections 2, 3c, 4, 5, 6 and 8; small
+amendments recorded in the proposal)
+Context: step 1 of the sharing slice (`proposals/2026-11-29-sharing-slice.md`).
+The worklet runs one engine for every base, so the apply step and the
+admission hooks must tell a view base from a care base from replicated state
+alone.
+Choice: `src/viewWire.js` holds the view base rules. A base whose view holds
+`share:meta` (or an empty base whose first row is `share:meta`) is a view base;
+`applyCareOp` hands its rows to `applyViewOp`, and care rules reject
+`share:meta` outright. Owner devices are the pubkeys in the signed
+`share:meta.owners` list, copied from the care base's owner member rows and
+rewritten when they change. Admission on a view base needs an addWriter signed
+by one of them; care bases are unchanged. `src/shareProjection.js` builds the
+`day:` entries per scope and is the only place care data turns into viewer
+data. Owner devices refresh every active share after each item, log or name
+change made on this phone and whenever the Today screen loads, writing only
+rows that changed.
+Wire amendments (additive): `share:meta` gains `owners`, `names` (daily scope
+only), `alerts: { pills, graceMinutes }` (absent = off) and `revoked`. The
+personal base row is `view:{profileId}:{shareId}` (the viewer's pubkey is not
+known when the invite is made). The invite link carries its keys in the
+`#fragment` plus `gid` and `topic`, which core needs to open the base.
+Stopping a share writes `revoked` into `share:meta`, then closes the base and
+drops it from the groups core reopens at start.
+Rejected: a separate engine per base kind (two swarms and two corestores for
+one person); keeping the base alive after revoke as PearPetal now does (the
+approved wire says abandon it; an offline viewer therefore never sees "No
+longer shared", which step 3 may revisit).
+
 ## 2026-11-29 - Only owner devices admit or remove care base writers
 Tier: T3 (implements wire protocol sections 3b, 5 and 8, approved 2026-11-28)
 Context: any Autobase writer can append addWriter, so a helper could have let a

@@ -50,6 +50,7 @@
     "hyperswarm": "^4.17.0",
     "keet-identity-key": "^3.1.0",
     "protomux": "^3.10.3",
+    "qrcode": "^1.5.4",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",
