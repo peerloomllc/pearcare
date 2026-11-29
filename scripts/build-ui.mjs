@@ -31,9 +31,9 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#fffdf7">
+  <meta name="theme-color" content="#f4efe4">
   <title>PearCare preview</title>
-  <style>html,body,#root{height:100%;margin:0;background:#fffdf7}</style>
+  <style>html,body,#root{height:100%;margin:0;background:#f4efe4}</style>
 </head>
 <body>
   <div id="root"></div>

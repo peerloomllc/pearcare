@@ -6,7 +6,7 @@
     "newArchEnabled": true,
     "orientation": "portrait",
     "scheme": "pearcare",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "com.peerloom.pearcare",

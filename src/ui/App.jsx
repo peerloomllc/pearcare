@@ -1,12 +1,16 @@
 // PearCare UI, slice 1: one person, one phone, "Looking after myself".
 // One action per screen, large text, plain words. Screens:
 //   setup (who, name, voice, notifications, alarms) -> today -> pill editor,
-//   settings.
+//   settings, about. Today, Settings and About are tabs; setup and the pill
+//   editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, EAT_PROMPT, lineFor } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
+import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar } from './components.jsx'
+import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 
 const SETUP_KEY = 'pearcare:setupStep'
 const store = {
@@ -16,7 +20,8 @@ const store = {
 
 const pad2 = (n) => String(n).padStart(2, '0')
 const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) }
-const todayWords = () => new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+const todayDate = () => new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
+const todayWeekday = () => new Date().toLocaleDateString(undefined, { weekday: 'long' })
 
 // 08:00 -> "8:00 am" (or the phone's own style).
 function timeWords (hhmm) {
@@ -27,10 +32,43 @@ function timeWords (hhmm) {
 
 const isAndroid = () => window.__pearPlatform === 'android'
 
+// The phone's light or dark setting for the 'Phone' theme, and the status bar
+// and pre-JS background in the shell to match whatever is showing.
+function useTheme () {
+  const [mode, setMode] = useState(loadTheme)
+  const [system, setSystem] = useState(null)
+  useEffect(() => {
+    const take = (res) => { const s = res?.scheme === 'dark' ? 'dark' : res?.scheme === 'light' ? 'light' : null; if (s) { setSystemScheme(s); setSystem(s) } }
+    const off = on('shell:colorScheme', take)
+    call('shell:colorScheme:get', {}).then(take).catch(() => {})
+    return off
+  }, [])
+  useEffect(() => {
+    const t = currentTheme()
+    // `override` keeps the iOS keyboard on the app's theme. Phone sends null.
+    call('shell:statusBar:set', { theme: t, override: mode === 'auto' ? null : t }).catch(() => {})
+  }, [mode, system])
+  const pick = (m) => { setTheme(m); setMode(m) }
+  return [mode, pick]
+}
+
 export default function App () {
+  // Global haptics, as in PearList: one listener buzzes on every tap of a
+  // button or tappable, so no control needs its own call. `data-haptic` asks
+  // for a stronger cue: 'success' for completing, 'warn' for destructive.
+  useEffect(() => {
+    const onTap = (e) => {
+      const el = e.target?.closest?.('button, a, [role="button"], [role="radio"], label, input[type="checkbox"], input[type="radio"]')
+      if (!el || el.disabled) return
+      haptic(el.dataset?.haptic || 'light')
+    }
+    document.addEventListener('click', onTap, true)
+    return () => document.removeEventListener('click', onTap, true)
+  }, [])
   const [status, setStatus] = useState(null)
   const [error, setError] = useState(null)
   const [screen, setScreen] = useState({ name: 'loading' })
+  const [themeMode, setThemeMode] = useTheme()
 
   const loadStatus = useCallback(async () => {
     try {
@@ -73,9 +111,20 @@ export default function App () {
     )
   }
   if (screen.name === 'edit') return <EditPill item={screen.item} done={() => setScreen({ name: 'today' })} />
-  if (screen.name === 'settings') return <Settings status={status} reload={loadStatus} done={() => setScreen({ name: 'today' })} about={() => setScreen({ name: 'about' })} />
-  if (screen.name === 'about') return <About done={() => setScreen({ name: 'settings' })} />
-  return <><Today status={status} open={setScreen} /><DonationNudge /></>
+
+  // Top-level screens: scrolling content over the tab bar.
+  let body
+  if (screen.name === 'settings') body = <Settings status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} />
+  else if (screen.name === 'about') body = <About />
+  else body = <Today status={status} open={setScreen} />
+  const tab = screen.name === 'settings' || screen.name === 'about' ? screen.name : 'today'
+  return (
+    <div className='app'>
+      <div className='scroll' key={tab}>{body}</div>
+      <TabBar active={tab} onChange={(key) => setScreen({ name: key })} />
+      {tab === 'today' && <DonationNudge />}
+    </div>
+  )
 }
 
 // --- setup --------------------------------------------------------------------
@@ -86,6 +135,20 @@ const KINDS = [
   { kind: 'pet', label: 'Caring for a pet' },
   { kind: 'other', label: 'Caring for someone else' },
 ]
+
+// One voice as a choice: label, sample line, a tick when picked (so the choice
+// never shows by color alone).
+function VoiceChoice ({ v, on: isOn, onPick }) {
+  return (
+    <button className={'choice' + (isOn ? ' on' : '')} aria-pressed={isOn} onClick={onPick}>
+      <span className='body'>
+        {v.label}
+        <span className='sub'>"{v.sample}"</span>
+      </span>
+      {isOn && <Check size={28} weight='bold' color={c.primary} />}
+    </button>
+  )
+}
 
 function Setup ({ step, status, go, reload }) {
   const [busy, setBusy] = useState(false)
@@ -115,8 +178,11 @@ function Setup ({ step, status, go, reload }) {
               setBusy(false)
             }}
           >
-            {k.label}
-            {!k.ready && <span className='sub'>Coming later</span>}
+            <span className='body'>
+              {k.label}
+              {!k.ready && <span className='sub'>Coming later</span>}
+            </span>
+            {k.ready && <CaretRight size={24} color={c.text.secondary} />}
           </button>
         ))}
         {busy && <p className='muted'>Getting things ready...</p>}
@@ -145,12 +211,7 @@ function Setup ({ step, status, go, reload }) {
         <p className='step'>Step 3 of 5</p>
         <h1>Who should remind you?</h1>
         <p className='muted'>Pick the voice of your reminders. You can change it later.</p>
-        {VOICES.map((v) => (
-          <button key={v.id} className={'choice' + (voice === v.id ? ' on' : '')} onClick={() => setVoice(v.id)}>
-            {v.label}
-            <span className='sub'>"{v.sample}"</span>
-          </button>
-        ))}
+        {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => setVoice(v.id)} />)}
         <div className='foot'>
           <button className='btn' onClick={async () => { await call('pref:set', { voice }).catch(() => {}); go('notify') }}>Next</button>
           <button className='btn plain' onClick={() => go('notify')}>Skip</button>
@@ -186,7 +247,7 @@ function NotifyStep ({ next }) {
       <p className='step'>Step 4 of 5</p>
       <h1>Can PearCare remind you?</h1>
       <p>PearCare reminds you when it is time for a pill, a little movement or some protein. Your phone will ask if that is OK.</p>
-      <button className='btn' onClick={async () => { setAsked(true); await call('shell:notifications:request', {}).catch(() => {}); go() }}>Allow reminders</button>
+      <button className='btn' onClick={async () => { setAsked(true); await call('shell:notifications:request', {}).catch(() => {}); go() }}><Bell size={26} />Allow reminders</button>
       <button className='btn plain' onClick={go}>Not now</button>
     </div>
   )
@@ -220,12 +281,19 @@ function AlarmsStep ({ go }) {
 
 // --- today ----------------------------------------------------------------------
 
+const titleOf = (o) => (o.type === 'pill' ? o.name : o.type === 'move' ? 'Time to move' : o.type === 'eat' ? 'Protein check' : o.name)
+
+// The same line the notification uses (same seed), so the note and the
+// reminder say the same thing.
+const voiceLine = (o, status) => lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
+
 function Today ({ status, open }) {
   const [list, setList] = useState(null)
   const [pills, setPills] = useState([])
   const [notifOk, setNotifOk] = useState(true)
   const [alarmOk, setAlarmOk] = useState(true)
   const [day, setDay] = useState(todayYmd())
+  const [sheetFor, setSheetFor] = useState(null)
 
   const refresh = useCallback(async () => {
     const d = todayYmd()
@@ -250,20 +318,39 @@ function Today ({ status, open }) {
   }, [refresh, day])
 
   const mark = async (o, st) => {
-    haptic()
     setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
     await call('log:mark', { date: o.date, itemId: o.itemId, slot: o.slot, status: st }).catch(() => {})
     refresh()
   }
 
-  const who = status?.name ? ', ' + status.name : ''
+  // "Later" from the note: remember until when, on this phone, so the note
+  // moves on to the next thing meanwhile. The reminder itself comes back as a
+  // notification (shell:reminders:later).
+  const [snoozed, setSnoozed] = useState(loadSnoozed)
+  const later = async (o) => {
+    const r = await call('shell:reminders:later', { date: o.date, itemId: o.itemId, slot: o.slot }).catch(() => null)
+    const at = r && r.at ? r.at : Date.now() + 10 * 60 * 1000
+    const nextSnoozed = { ...pruneSnoozed(snoozed), [occKey(o)]: at }
+    setSnoozed(nextSnoozed)
+    saveSnoozed(nextSnoozed)
+  }
+  // Show the note again once the time has passed.
+  useEffect(() => {
+    const t = setInterval(() => setSnoozed((cur) => pruneSnoozed(cur)), 30_000)
+    return () => clearInterval(t)
+  }, [])
+
+  // The note shows the first thing still to do today that is not put off.
+  const next = list ? list.find((o) => !o.status && !(snoozed[occKey(o)] > Date.now())) : null
+  const waiting = list ? list.filter((o) => !o.status && snoozed[occKey(o)] > Date.now()) : []
+  const sheetO = sheetFor && list ? list.find((o) => o.itemId === sheetFor.itemId && o.slot === sheetFor.slot) : null
+
   return (
     <div className='screen'>
-      <div className='topbar'>
-        <h1>Today{who}</h1>
-        <button className='btn secondary small' onClick={() => open({ name: 'settings' })}>Settings</button>
-      </div>
-      <p className='muted'>{todayWords()}</p>
+      <header style={{ padding: '0 4px', marginBottom: 16 }}>
+        <span className='kicker'>{todayDate()}</span>
+        <h1 style={{ margin: 0 }}>{todayWeekday()}</h1>
+      </header>
 
       {!notifOk && (
         <div className='banner'>
@@ -279,49 +366,139 @@ function Today ({ status, open }) {
       )}
 
       {list === null && <p className='muted'>Loading...</p>}
-      {list && list.length === 0 && <p>Nothing due today yet. Add your first pill below.</p>}
-      {list && list.map((o) => <OccurrenceCard key={o.itemId + o.slot} o={o} mark={mark} status={status} />)}
+      {list && list.length === 0 && (
+        <section className='note'>
+          <p className='voice'>Nothing due today yet.</p>
+          <span className='due'>Add your first pill below.</span>
+        </section>
+      )}
+      {list && list.length > 0 && !next && waiting.length === 0 && (
+        <section className='note'>
+          <p className='voice'>All done for today.</p>
+        </section>
+      )}
+      {list && !next && waiting.length > 0 && (
+        <section className='note'>
+          <p className='voice'>I will remind you again at {clockWords(snoozed[occKey(waiting[0])])}.</p>
+          <span className='due'>{titleOf(waiting[0])} at {timeWords(waiting[0].time)}</span>
+        </section>
+      )}
+      {next && <NoteCard o={next} status={status} mark={mark} later={later} />}
 
-      <button className='btn' onClick={() => open({ name: 'edit', item: null })}>Add a pill</button>
+      {list && list.length > 0 && (
+        <>
+          <h2>Today's list</h2>
+          <div className='card flush'>
+            {list.map((o) => <OccurrenceRow key={o.itemId + o.slot} o={o} onOpen={() => setSheetFor({ itemId: o.itemId, slot: o.slot })} />)}
+          </div>
+        </>
+      )}
+
+      <button className='btn secondary' onClick={() => open({ name: 'edit', item: null })}><Plus size={24} weight='bold' />Add a pill</button>
 
       {pills.length > 0 && (
         <>
           <h2>My pills</h2>
-          {pills.map((p) => (
-            <button key={p.itemId} className='choice' onClick={() => open({ name: 'edit', item: p })}>
-              {p.name}
-              <span className='sub'>{p.schedule.times.map(timeWords).join(', ')}{p.detail ? ' - ' + p.detail : ''}</span>
-            </button>
-          ))}
+          <div className='card flush'>
+            {pills.map((p) => (
+              <button key={p.itemId} className='list-row' onClick={() => open({ name: 'edit', item: p })}>
+                <span className='label'>
+                  <span className='name'>{p.name}</span>
+                  {p.detail && <span className='sub'>{p.detail}</span>}
+                </span>
+                <span className='when'>{p.schedule.times.map(timeWords).join(', ')}</span>
+                <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
+              </button>
+            ))}
+          </div>
         </>
       )}
+
+      <OccurrenceSheet o={sheetO} status={status} mark={mark} onClose={() => setSheetFor(null)} />
     </div>
   )
 }
 
-function OccurrenceCard ({ o, mark, status }) {
+// Notes put off with "Later": { occKey: until (ms) }, kept in localStorage.
+const SNOOZE_KEY = 'pearcare:snoozed'
+const occKey = (o) => o.date + ':' + o.itemId + ':' + o.slot
+function pruneSnoozed (m) {
+  const now = Date.now()
+  const out = {}
+  for (const k of Object.keys(m || {})) if (m[k] > now) out[k] = m[k]
+  return out
+}
+function loadSnoozed () {
+  try { return pruneSnoozed(JSON.parse(localStorage.getItem(SNOOZE_KEY) || '{}')) } catch { return {} }
+}
+function saveSnoozed (m) {
+  try { localStorage.setItem(SNOOZE_KEY, JSON.stringify(m)) } catch {}
+}
+function clockWords (ms) {
+  const d = new Date(ms)
+  return timeWords(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'))
+}
+
+// The note on the fridge: the voice line and the two answers.
+function NoteCard ({ o, status, mark, later }) {
   const isPill = o.type === 'pill'
-  const title = isPill ? o.name : o.type === 'move' ? 'Time to move' : o.type === 'eat' ? 'Protein check' : o.name
-  // The same line the notification uses (same seed), so the card and the
-  // reminder say the same thing.
-  const line = lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
-  const sub = isPill ? [o.detail, line].filter(Boolean).join('. ') : line
-  const doneWord = isPill ? 'Taken' : 'Done'
+  const line = voiceLine(o, status)
+  const due = [titleOf(o) + ' at ' + timeWords(o.time), isPill ? o.detail : null].filter(Boolean).join(' \u00b7 ')
   return (
-    <div className={'card' + (o.status === 'done' ? ' done' : '')}>
-      <div className='time'>{timeWords(o.time)}</div>
-      <div className='name'>{title}</div>
-      {sub && <p className='muted'>{sub}</p>}
-      {o.status === 'done' && <p className='status'>{doneWord}</p>}
-      {o.status === 'skipped' && <p className='status' style={{ color: 'var(--muted)' }}>Skipped</p>}
-      {!o.status && (
+    <section className='note' aria-label='Next up'>
+      <p className='voice'>{line || titleOf(o)}</p>
+      <span className='due'>{due}</span>
+      <div className='acts'>
+        <button className='btn' data-haptic='success' onClick={() => mark(o, 'done')}>{isPill ? 'Took it' : 'Done'}</button>
+        <button className='btn secondary later' onClick={() => later(o)}>Later</button>
+      </div>
+    </section>
+  )
+}
+
+// One row of Today's list. Done is a ticked box and a line through the text,
+// skipped a dash and the word, so neither relies on color.
+function OccurrenceRow ({ o, onOpen }) {
+  const done = o.status === 'done'
+  const skipped = o.status === 'skipped'
+  const Icon = done ? CheckSquare : skipped ? MinusSquare : Square
+  const state = done ? (o.type === 'pill' ? 'Taken' : 'Done') : skipped ? 'Skipped' : 'To do'
+  return (
+    <button className={'list-row' + (done ? ' done' : skipped ? ' skipped' : '')} onClick={onOpen} aria-label={titleOf(o) + ', ' + timeWords(o.time) + ', ' + state}>
+      <Icon size={30} weight='regular' color={done ? c.primary : c.text.secondary} style={{ flexShrink: 0 }} />
+      <span className='label'>
+        <span className='name'>{titleOf(o)}</span>
+        {skipped && <span className='sub'>Skipped</span>}
+      </span>
+      <span className='when'>{timeWords(o.time)}</span>
+    </button>
+  )
+}
+
+// Tap a row: mark it, skip it or undo, the same choices the old cards had.
+function OccurrenceSheet ({ o, status, mark, onClose }) {
+  const last = useRef(o)
+  if (o) last.current = o
+  const x = o || last.current
+  if (!x) return null
+  const isPill = x.type === 'pill'
+  const line = voiceLine(x, status)
+  const act = (st) => { mark(x, st); onClose() }
+  return (
+    <BottomSheet open={!!o} onClose={onClose} title={titleOf(x)}>
+      <p className='muted' style={{ textAlign: 'center' }}>{timeWords(x.time)}</p>
+      {isPill && x.detail && <p className='muted' style={{ textAlign: 'center' }}>{x.detail}</p>}
+      {line && <p style={{ textAlign: 'center' }}>{line}</p>}
+      {x.status === 'done' && <p style={{ fontWeight: 700, color: c.success }}><CheckSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{isPill ? 'Taken' : 'Done'}</p>}
+      {x.status === 'skipped' && <p className='muted' style={{ fontWeight: 700 }}><MinusSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />Skipped</p>}
+      {!x.status && (
         <>
-          <button className='btn' onClick={() => mark(o, 'done')}>{isPill ? 'Took it' : 'Done'}</button>
-          <button className='btn plain' onClick={() => mark(o, 'skipped')}>Skip this one</button>
+          <button className='btn' data-haptic='success' onClick={() => act('done')}>{isPill ? 'Took it' : 'Done'}</button>
+          <button className='btn secondary' onClick={() => act('skipped')}>Skip this one</button>
         </>
       )}
-      {o.status && <button className='btn plain' onClick={() => mark(o, null)}>Undo</button>}
-    </div>
+      {x.status && <button className='btn secondary' onClick={() => act(null)}>Undo</button>}
+    </BottomSheet>
   )
 }
 
@@ -341,38 +518,39 @@ function EditPill ({ item, done }) {
     try {
       if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule: { times: t } })
       else await call('item:add', { type: 'pill', name, detail, schedule: { times: t } })
-      haptic()
-      done()
+        done()
     } catch (e) { setMsg(e.message) }
   }
 
   return (
-    <div className='screen'>
-      <h1>{item ? 'Change a pill' : 'Add a pill'}</h1>
-      <label htmlFor='pname'>Name of the pill</label>
-      <input id='pname' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
-      <label htmlFor='pnote'>Note (optional)</label>
-      <input id='pnote' type='text' value={detail} autoComplete='off' placeholder='For example: with food' onChange={(e) => setDetail(e.target.value)} />
-      <label>When to take it</label>
-      {times.map((t, i) => (
-        <div key={i} className='row' style={{ margin: '10px 0' }}>
-          <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => setTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
-          {times.length > 1 && <button className='btn secondary small' onClick={() => setTimes(times.filter((_, j) => j !== i))}>Remove</button>}
-        </div>
-      ))}
-      <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}>Add another time</button>
-      {msg && <p className='banner'>{msg}</p>}
-      <button className='btn' onClick={save}>Save</button>
-      <button className='btn plain' onClick={done}>Cancel</button>
-      {item && !confirmDelete && <button className='btn danger' onClick={() => setConfirmDelete(true)}>Delete this pill</button>}
-      {item && confirmDelete && (
-        <div className='banner'>
-          Delete {item.name}? Its reminders stop.
-          <button className='btn danger' onClick={async () => { await call('item:delete', { itemId: item.itemId }).catch(() => {}); done() }}>Yes, delete it</button>
-          <button className='btn plain' onClick={() => setConfirmDelete(false)}>No, keep it</button>
-        </div>
+    <>
+      <TopBar title={item ? 'Change a pill' : 'Add a pill'} onBack={done} />
+      <div className='screen' style={{ paddingTop: 8 }}>
+        <label htmlFor='pname'>Name of the pill</label>
+        <input id='pname' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
+        <label htmlFor='pnote'>Note (optional)</label>
+        <input id='pnote' type='text' value={detail} autoComplete='off' placeholder='For example: with food' onChange={(e) => setDetail(e.target.value)} />
+        <label>When to take it</label>
+        {times.map((t, i) => (
+          <div key={i} className='row' style={{ margin: '10px 0' }}>
+            <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => setTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
+            {times.length > 1 && <button className='btn secondary inline' onClick={() => setTimes(times.filter((_, j) => j !== i))}>Remove</button>}
+          </div>
+        ))}
+        <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>
+        {msg && <p className='banner'>{msg}</p>}
+        <button className='btn' data-haptic='success' onClick={save}>Save</button>
+        <button className='btn plain' onClick={done}>Cancel</button>
+        {item && <button className='btn danger' data-haptic='warn' onClick={() => setConfirmDelete(true)}>Delete this pill</button>}
+      </div>
+      {item && (
+        <BottomSheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title={'Delete ' + item.name + '?'}>
+          <p style={{ textAlign: 'center' }}>Its reminders stop.</p>
+          <button className='btn danger solid' data-haptic='warn' onClick={async () => { await call('item:delete', { itemId: item.itemId }).catch(() => {}); done() }}>Yes, delete it</button>
+          <button className='btn secondary' onClick={() => setConfirmDelete(false)}>No, keep it</button>
+        </BottomSheet>
       )}
-    </div>
+    </>
   )
 }
 
@@ -383,12 +561,13 @@ const BUILT_IN = {
   eat: { name: 'Protein check', times: ['12:30'] },
 }
 
-function Settings ({ status, reload, done, about }) {
+function Settings ({ status, reload, themeMode, setThemeMode }) {
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
   const [items, setItems] = useState([])
   const [notifOk, setNotifOk] = useState(null)
   const [alarm, setAlarm] = useState(null)
   const [name, setName] = useState(status?.name || '')
+  const [voiceSheet, setVoiceSheet] = useState(false)
 
   const refresh = useCallback(async () => {
     setItems(await call('item:list', {}).catch(() => []))
@@ -398,21 +577,20 @@ function Settings ({ status, reload, done, about }) {
   useEffect(() => { refresh(); return on('app:active', refresh) }, [refresh])
 
   const pickVoice = async (v) => { setVoice(v); await call('pref:set', { voice: v }).catch(() => {}); reload() }
+  const current = VOICES.find((v) => v.id === voice) || VOICES[0]
 
   return (
     <div className='screen'>
-      <div className='topbar'>
-        <h1>Settings</h1>
-        <button className='btn secondary small' onClick={done}>Back</button>
-      </div>
+      <h1>Settings</h1>
 
       <h2>Voice</h2>
-      {VOICES.map((v) => (
-        <button key={v.id} className={'choice' + (voice === v.id ? ' on' : '')} onClick={() => pickVoice(v.id)}>
-          {v.label}
-          <span className='sub'>"{v.sample}"</span>
-        </button>
-      ))}
+      <button className='choice' onClick={() => setVoiceSheet(true)} aria-label={'Voice: ' + current.label + '. Change'}>
+        <span className='body'>
+          {current.label}
+          <span className='sub'>"{current.sample}"</span>
+        </span>
+        <CaretRight size={24} color={c.text.secondary} />
+      </button>
 
       <h2>Movement</h2>
       <p className='muted'>Short, easy prompts, such as "{MOVES[0]}".</p>
@@ -423,22 +601,29 @@ function Settings ({ status, reload, done, about }) {
       <BuiltInReminder type='eat' items={items} refresh={refresh} />
 
       <h2>Reminders</h2>
-      <p>Reminders: <b>{notifOk === null ? '...' : notifOk ? 'On' : 'Off'}</b></p>
-      {notifOk === false && <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>Turn reminders on</button>}
-      {alarm && alarm.applies && (
-        <>
-          <p>Ring on time (Alarms and reminders): <b>{alarm.allowed ? 'On' : 'Off'}</b></p>
-          {!alarm.allowed && <p className='muted'>Without it, Android can hold reminders back to save battery.</p>}
-          <button className='btn secondary' onClick={() => call('shell:alarms:open', {}).catch(() => {})}>{alarm.allowed ? 'Open the alarms setting' : 'Turn it on'}</button>
-        </>
-      )}
+      <div className='card'>
+        <div className='setting-row'><span>Reminders</span><b>{notifOk === null ? '...' : notifOk ? 'On' : 'Off'}</b></div>
+        {notifOk === false && <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>Turn reminders on</button>}
+        {alarm && alarm.applies && (
+          <>
+            <div className='setting-row' style={{ borderTop: `1px solid ${c.divider}`, paddingTop: 8 }}><span>Ring on time (Alarms and reminders)</span><b>{alarm.allowed ? 'On' : 'Off'}</b></div>
+            {!alarm.allowed && <p className='muted' style={{ display: 'flex', gap: 8 }}><Warning size={24} style={{ flexShrink: 0, marginTop: 2 }} />Without it, Android can hold reminders back to save battery.</p>}
+            <button className='btn secondary' onClick={() => call('shell:alarms:open', {}).catch(() => {})}>{alarm.allowed ? 'Open the alarms setting' : 'Turn it on'}</button>
+          </>
+        )}
+      </div>
 
       <h2>Your name</h2>
       <input type='text' aria-label='First name' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
       <button className='btn secondary' onClick={async () => { await call('profile:update', { name }).catch(() => {}); reload() }}>Save name</button>
 
-      <h2>About PearCare</h2>
-      <button className='btn secondary' onClick={about}>About</button>
+      <h2>Light or dark</h2>
+      <p className='muted'>Phone follows your phone's own setting.</p>
+      <ThemePicker value={themeMode} onChange={setThemeMode} />
+
+      <BottomSheet open={voiceSheet} onClose={() => setVoiceSheet(false)} title='Who should remind you?'>
+        {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => { pickVoice(v.id); setVoiceSheet(false) }} />)}
+      </BottomSheet>
     </div>
   )
 }
@@ -461,19 +646,19 @@ function BuiltInReminder ({ type, items, refresh }) {
 
   return (
     <div className='card'>
-      <div className='toggle'>
-        <span>{on ? 'On' : 'Off'}</span>
-        <button className={'btn small ' + (on ? 'secondary' : '')} onClick={toggle}>{on ? 'Turn off' : 'Turn on'}</button>
+      <div className='toggle-row'>
+        <span>{BUILT_IN[type].name} reminders: <b>{on ? 'On' : 'Off'}</b></span>
+        <Toggle on={on} onChange={toggle} label={BUILT_IN[type].name + ' reminders'} />
       </div>
       {on && (
         <>
           {times.map((t, i) => (
             <div key={i} className='row' style={{ margin: '10px 0' }}>
               <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => saveTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
-              {times.length > 1 && <button className='btn secondary small' onClick={() => saveTimes(times.filter((_, j) => j !== i))}>Remove</button>}
+              {times.length > 1 && <button className='btn secondary inline' onClick={() => saveTimes(times.filter((_, j) => j !== i))}>Remove</button>}
             </div>
           ))}
-          {type === 'move' && <button className='btn secondary' onClick={() => saveTimes([...times, '17:00'])}>Add another time</button>}
+          {type === 'move' && <button className='btn secondary' onClick={() => saveTimes([...times, '17:00'])}><Plus size={24} weight='bold' />Add another time</button>}
         </>
       )}
     </div>
