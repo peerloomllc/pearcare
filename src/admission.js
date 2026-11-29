@@ -85,4 +85,16 @@ function mintRevokeWriter (writerKey, { groupId, identity }) {
   return signValue({ type: 'revokeWriter', pubkey: writerKey, by: me, groupId }, identity.secretKey)
 }
 
-module.exports = { mintAddWriter, authorizeWriter, authorizeRevoke, mintRevokeWriter }
+// APPLY side: on a view base every admitted writer is the viewer (wire section
+// 2: admitted only so their identity is bound) and must NOT sign the view.
+// As an indexer, each viewer device that ever joined became a co-signer, and
+// with most of them offline the owner's day: rows could not be confirmed
+// (seen in trace lines 2026-11-29: three emulator viewers as indexers on one
+// share). The owner's creating device stays the only indexer. Care bases keep
+// core's default until helpers land. Deterministic: decided from share:meta.
+async function admitWriter (_op, { view }) {
+  const meta = await shareMeta(view)
+  return meta ? { indexer: false } : { indexer: true }
+}
+
+module.exports = { mintAddWriter, authorizeWriter, authorizeRevoke, mintRevokeWriter, admitWriter }
