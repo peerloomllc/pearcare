@@ -156,7 +156,8 @@ https://peerloomllc.com/care/help?base={hex(careBaseKey)}&enc={hex(careEncKey)}&
   answers. Nothing is written to the care base before approval.
 - Approval: an owner device writes the helper's `member:` row (role
   `helper`, with `writerKey` and `inv`), then appends an owner-signed
-  `addWriter` op carrying `role: 'helper'`. On a care base core's pair hello
+  `addWriter` op carrying `role: 'helper'`. After a move (section 8) a helper
+  who stays rejoins with a `helpRejoin` message instead, no invite. On a care base core's pair hello
   path admits only a writer key named on a current member row, so anyone else
   with the link is declined there too.
 
@@ -190,12 +191,12 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 
 | Key | Value |
 | --- | --- |
-| `profile:{profileId}` | `{ profileId, kind, careBaseKey, careEncKey, createdAt, archived?, v: 1, sig }` |
+| `profile:{profileId}` | `{ profileId, kind, careBaseKey, careEncKey, groupId, groupKey, createdAt, archived?, movedFrom?, v: 1, sig }`. `groupId` and `groupKey` are what core needs to reopen the base. After a move (section 8) the keys are the new base's and `movedFrom` names the old one |
 | `pref:{profileId}` | `{ voice: 'caring'|'nagging'|'snarky'|'plain', textSize?, updatedAt, v: 1, sig }` |
 | `view:{profileId}:{shareId}` | `{ shareId, profileId, viewBaseKey, viewEncKey, groupId, groupKey, scope, names?, alerts?, label?, link, createdAt, revoked?, revokedAt?, v: 1, sig }` the owner's list of viewers. Amended 2026-11-29: keyed by `shareId` (the view base's group id) because the viewer's pubkey is not known when the invite is made |
 | `follow:{shareId}` | `{ shareId, groupId, groupKey, viewBaseKey, viewEncKey, owner, displayName, ownerName, joinedAt, removed?, removedAt?, v: 1, sig }` the shares this person follows (viewer side). Added 2026-11-29 (sharing slice step 2). `ownerName` is a copy from `share:meta` so the card keeps a name if the base never opens again. Removing writes `{ shareId, removed: true, removedAt }` so another device cannot bring it back by LWW |
 | `helper:{profileId}:{inv}` | `{ inv, profileId, groupId, label, createdAt, expiresAt, link, state: 'open'|'waiting'|'approved'|'declined'|'removed', request?: { pubkey, writerKey, displayName, requestedAt }, approvedAt?, endedAt?, v: 1, sig }` the owner's helper invites (§3b). Added 2026-11-29 (sharing slice step 4) |
-| `helping:{groupId}` | `{ groupId, groupKey, careBaseKey, careEncKey, owner, inv, ts, displayName, joinedAt, answer?, answeredAt?, removed?, removedAt?, v: 1, sig }` the people this person helps or asked to help. Added 2026-11-29. Leaving writes `{ groupId, removed: true, removedAt }` |
+| `helping:{groupId}` | `{ groupId, groupKey, careBaseKey, careEncKey, owner, inv, ts, displayName, joinedAt, answer?, answeredAt?, removed?, removedAt?, movedFrom?, alsoFrom?, movedTo?, v: 1, sig }` the people this person helps or asked to help. Added 2026-11-29. Leaving writes `{ groupId, removed: true, removedAt }`. Amended 2026-11-29 (step 5): after following a move the row for the new base carries `movedFrom` (the old group id; `alsoFrom` lists older ones if a second move came first) until this phone can write there; the old row then becomes `{ groupId, removed: true, removedAt, movedTo }` |
 | `seeders` | `{ list: [...], updatedAt, v: 1, sig }` seeders this person chose (§9) |
 
 **Care base (owner devices and helpers):**
@@ -207,6 +208,7 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 | `item:{itemId}` | `{ itemId, type: 'pill'|'move'|'eat'|'check', name, detail?, schedule, active, moves?, updatedAt, deleted?, by, v: 1, sig }` a thing in the care plan. `moves` (added 2026-11-29, `move` items only): up to 20 prompt lines that take turns; absent means the built-in ones |
 | `log:{yyyymmdd}:{itemId}:{slot}` | `{ status: 'done'|'skipped', at, by, updatedAt, deleted?, v: 1, sig }` one row per reminder occurrence |
 | `about` | `{ weightKg?, heightCm?, updatedAt, v: 1, sig }` singleton, optional |
+| `moved` | `{ from, movedAt, keys: { [pubkey]: sealedHex }, updatedAt, v: 1, signer, sig }` singleton, owner only. Added 2026-11-29 (section 8): the profile moved to a fresh care base. `keys` has one libsodium sealed box per member who stays, sealed to that member's identity key (X25519 from Ed25519), opening to `{ from, to, groupKey, careBaseKey, careEncKey, for }`. Nothing about the new base is in the clear |
 
 `schedule` is `{ times: ['08:00', '20:00'], days?: [1..7], everyHours?: n, start?, end? }`
 in the profile's local time. `slot` is the scheduled time (`0800`) or `x` for
@@ -216,6 +218,16 @@ by last-writer-wins, with no duplicate.
 
 `itemId` is random (`ids` module). Dates are fixed-width so scans come back in
 order.
+
+`item:` and `log:` rows may carry `origBy` (added 2026-11-29): when a move
+copies a row whose writer does not come along (the removed helper), an owner
+device signs it again with `by` set to itself and `origBy` keeping who first
+wrote it.
+
+Local only, added 2026-11-29: `local:move:{oldGroupId}` on the owner device
+that runs a move, `{ from, profileId, removed, state: 'copying'|'waiting', to,
+stay, pending, startedAt, movedAt }`, so a move cut short finishes on the next
+start.
 
 **View base (owner devices write):**
 
@@ -270,6 +282,9 @@ view base.
   true` is a tombstone; a newer non-deleted write un-deletes, the suite rule.
   `by` must equal the signing pubkey.
 - `about`: owner and helper roles (a helper sees it anyway).
+- `moved` (added 2026-11-29): owner role only, shape checked
+  (`src/moveWire.js`), LWW.
+- `origBy` (added 2026-11-29), when present on `item:` or `log:`, must be 64 hex.
 - Any row from a pubkey with no current member row, or a removed one, is
   ignored.
 
@@ -344,6 +359,63 @@ key, copy the current plan and log into it, re-admit the remaining owner
 devices and helpers, update `profile:{profileId}` in the personal base, then
 abandon the old one. View bases are rebuilt from the new care base. The removed
 helper keeps whatever they had copied before removal, and the UI says so.
+
+Amended 2026-11-29 (sharing slice step 5, `src/careMove.js`, rules in
+`src/moveWire.js`). The owner device that taps Stop helping:
+
+1. writes a local marker `local:move:{oldGroupId}`, then marks the helper's
+   member row removed and appends the revokeWriter (as before);
+2. creates the new care base (new key, new encryption key) and keeps its keys
+   in the marker;
+3. writes member rows there: itself as the bootstrap owner, then every other
+   owner device and every helper who stays, with their `displayName` and
+   `inv` and no `writerKey` (their writer key on the new base is new);
+4. copies `profile`, every `item:`, every `log:` (the whole history) and
+   `about`. A row whose signer stays is copied as it is; any other row is
+   signed again by this device with the same fields and `updatedAt`, `by` set
+   to itself and `origBy` keeping the first writer;
+5. points `profile:{profileId}` at the new base, copies again whatever was
+   written to the old base meanwhile, moves approved invite rows to the new
+   group id and ends open or waiting invites (their links hold the old keys);
+6. writes the `moved` row on the old base, sealed to each member who stays,
+   and sends it over `pearcare/help/1` (id = old group id) to every peer on
+   that channel and again to each one that opens it later;
+7. stops announcing the old base: it is joined client only (and
+   `groups:joined` says `announce: false`), so a helper who was offline, and
+   still announces it, is found and gets the pointer;
+8. refreshes every view base from the new care base (same view bases, same
+   viewers, no new invites);
+9. drops the old base (closes it, removes it from `groups:joined`) once every
+   member who stayed has a `writerKey` on the new base, is no longer a
+   member or 30 days have passed.
+
+Each step skips what is already done, so the marker lets a killed app finish
+the move on the next start. Until step 5 the old base is the one in use and
+still works; from step 5 on, the new one.
+
+A member who stays sees `moved` (replicated on the old base, or over the
+channel), checks that an owner of the old base signed it, opens its box,
+mounts the new base and sends, on `pearcare/help/1` with id = the new group
+id:
+
+```
+{ type: 'helpRejoin', groupId, writerKey, pubkey, ts, v: 1, sig }   signed by pubkey
+```
+
+An owner device on the base in use admits it only if that base carries a
+current member row for `pubkey` with no `writerKey` (or the same one): it
+writes the `writerKey` into the row (owner-signed) and appends the
+owner-signed addWriter, `role: 'helper'` for a helper. It answers with the
+usual `helpAnswer` (`approved`, `used` for a different writer key, `gone` for
+no row). No invite and no owner tap. Once the phone can write there it copies
+its own rows the old base has and the new one lacks (marked while offline),
+moves its active profile and `remind:local` entry to the new id, writes the
+old `helping:` row as moved and drops the old base.
+
+The removed helper can read the `moved` row but holds no box in it, is not a
+member of the new base and is never sent the new keys any other way, so it
+cannot mount the new base. Its rows on the old base after removal were already
+ignored; it receives nothing written after the move.
 
 ### 9. Swarm topics and seeders
 

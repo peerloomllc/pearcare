@@ -42,7 +42,13 @@ export function useMyHelp (onChange) {
     const next = await call('help:mine', {}).catch(() => null)
     if (!next) return
     setList((cur) => {
-      if (cur && onChange && JSON.stringify(cur.map((x) => x.state)) !== JSON.stringify(next.map((x) => x.state))) setTimeout(onChange, 0)
+      // A state change, or a care log that moved (a new id): the profile list
+      // and the reminders change with it.
+      const sig = (l) => JSON.stringify(l.map((x) => [x.groupId, x.state]))
+      if (cur && sig(cur) !== sig(next)) {
+        if (onChange) setTimeout(onChange, 0)
+        call('shell:reminders:sync', {}).catch(() => {})
+      }
       return next
     })
   }, [onChange])
@@ -176,11 +182,16 @@ export function HelperList ({ myName, onNamed }) {
   const [list, refresh] = useHelpers()
   const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', invite }
   const [stopping, setStopping] = useState(null)
+  const [moving, setMoving] = useState(false)
   const close = () => { setSheet(null); refresh() }
+  // Stop helping also moves the care log to a fresh private copy, which can
+  // take a little while with a long history.
   const stop = async () => {
     const h = stopping
-    setStopping(null)
+    setMoving(true)
     await call('help:remove', { inv: h.inv }).catch(() => {})
+    setMoving(false)
+    setStopping(null)
     refresh()
   }
   return (
@@ -227,11 +238,11 @@ export function HelperList ({ myName, onNamed }) {
         {sheet?.mode === 'invite' && <HelpInvite invite={sheet.invite} onDone={close} />}
       </BottomSheet>
 
-      <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop ' + (stopping ? nameOf(stopping) : 'them') + ' helping?'}>
-        <p style={{ textAlign: 'center' }}>They can no longer change anything. They keep what they already saw.</p>
-        <p className='muted' style={{ textAlign: 'center' }}>For now their phone can still receive new entries. A later PearCare update will stop that too.</p>
-        <button className='btn danger solid' data-haptic='warn' onClick={stop}>Yes, stop</button>
-        <button className='btn secondary' onClick={() => setStopping(null)}>No, keep them</button>
+      <BottomSheet open={!!stopping} onClose={() => { if (!moving) setStopping(null) }} title={'Stop ' + (stopping ? nameOf(stopping) : 'them') + ' helping?'}>
+        <p style={{ textAlign: 'center' }}>They can no longer change anything or see anything new. They keep what they already saw.</p>
+        <p className='muted' style={{ textAlign: 'center' }}>PearCare moves your care log to a fresh private copy. Anyone else who helps you moves with it.</p>
+        <button className='btn danger solid' data-haptic='warn' disabled={moving} onClick={stop}>{moving ? 'Making a fresh copy...' : 'Yes, stop'}</button>
+        <button className='btn secondary' disabled={moving} onClick={() => setStopping(null)}>No, keep them</button>
       </BottomSheet>
     </>
   )
@@ -245,9 +256,15 @@ const ENDED = {
   gone: () => 'This invite was cancelled. Ask them for a new one.',
   removed: (n) => n + ' stopped your help. You can no longer change anything.',
 }
-export function MyHelpCards ({ onChange }) {
+// 'moving' is not shown: the old care log stays on screen until the new one
+// is ready.
+//   activeId  the profile Today shows. If it has ended here, Today's status is
+//             out of date (it still says "Helping Rose"), so reload it.
+export function MyHelpCards ({ onChange, activeId }) {
   const [list, refresh] = useMyHelp(onChange)
-  const shown = (list || []).filter((h) => h.state !== 'helping')
+  const shown = (list || []).filter((h) => h.state !== 'helping' && h.state !== 'moving')
+  const stale = !!activeId && shown.some((h) => h.groupId === activeId)
+  useEffect(() => { if (stale && onChange) onChange() }, [stale])
   if (!shown.length) return null
   const remove = async (h) => {
     await call('help:leave', { groupId: h.groupId }).catch(() => {})
@@ -259,7 +276,7 @@ export function MyHelpCards ({ onChange }) {
       {shown.map((h) => {
         const n = h.name || 'They'
         return (
-          <section className='note' key={h.groupId} aria-label={'Helping ' + (h.name || 'someone')}>
+          <section className='note' key={h.groupId} aria-label={h.state === 'waiting' ? 'Asking to help ' + (h.name || 'someone') : (h.name || 'Someone')}>
             {h.state === 'waiting' && (
               <>
                 <p className='voice' style={{ margin: 0 }}>Waiting for {h.name || 'them'} to say yes.</p>

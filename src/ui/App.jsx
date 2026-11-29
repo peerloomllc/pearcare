@@ -526,7 +526,7 @@ function Today ({ status, open, reload, onSetUp }) {
       {header}
       <ProfileSwitch status={status} reload={reload} />
       {!helped && <HelpRequests />}
-      <MyHelpCards onChange={reload} />
+      <MyHelpCards onChange={reload} activeId={helped ? active.id : null} />
 
       {ringsHere && !notifOk && (
         <div className='banner'>

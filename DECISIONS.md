@@ -2,6 +2,58 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Removing a helper moves the profile to a fresh care base
+Tier: T3 (implements wire section 8; amendments in the proposal: `moved` row,
+`origBy`, `helpRejoin`, helping row fields)
+Context: sharing slice step 5. A removed helper still holds the care base key,
+so revoking their writer stops their writes but not their reads. Writer keys
+are per base, so helpers who stay need new ones on the new base. The move must
+survive the app being killed and must never leave the person without a
+working care log.
+Choice:
+- `src/careMove.js` runs the move from a local marker
+  `local:move:{oldGroupId}`; every step skips what is done and the marker is
+  written before the revoke, so a killed app finishes on the next start
+  (care:status). The old base stays the one in use until the profile row is
+  switched; after that the new one.
+- The whole history is copied, not a window. Rows whose signer stays keep
+  their signature; the removed helper's rows are signed again by the owner
+  device with the same `updatedAt`, `by` = owner and `origBy` = first writer.
+  Signing is deterministic, so a resumed copy writes identical rows.
+- Helpers who stay learn the new keys from a `moved` row left on the old
+  base, with the keys in a libsodium sealed box per member (X25519 from their
+  Ed25519 identity). The same row is pushed over `pearcare/help/1`. We sealed
+  the keys rather than sending them only over the channel after a membership
+  check, because the swarm key is not the identity key (core keeps them apart),
+  so the owner cannot tell from a connection who is on the other end. Sealing
+  also lets any peer holding the old base pass the pointer on, even the removed
+  helper, who cannot open it.
+- A helper who stays rejoins with a signed `helpRejoin` on the new base's
+  channel. An owner device admits it only through the member row the move
+  carried over: it writes the `writerKey` into that row, then appends the
+  owner-signed addWriter. No invite and no tap.
+- The owner stops announcing the old base at once but keeps it, joined client
+  only, until everyone who stayed has rejoined (or 30 days), so a helper who
+  was offline still reaches it. Then it closes it and removes it from
+  `groups:joined`.
+- A helper's phone keeps showing the old base until it can write on the new
+  one, then copies its own rows the old base has and the new one lacks, moves
+  its active choice and `remind:local` and drops the old base.
+- Open or waiting helper invites end on a move (their links hold the old keys).
+- View bases are refreshed from the new care base: same bases, same viewers.
+Alternatives: keys over the channel only after a membership check (rejected,
+see above: no identity on the connection); a window of recent log rows
+(rejected, the person's history matters and a few thousand rows copy in
+seconds); dropping the old base straight away (rejected, a helper whose phone
+was off would be cut off and need a new invite); a fresh invite for every
+helper who stays (rejected, the plan says no owner tap).
+Consequences: until the old base is dropped, the owner device still connects
+to the removed helper as a client of that topic; it sends them nothing new.
+Owner devices other than the creator would rejoin the same way, but nothing
+mounts a care base from the personal base yet (device linking, step 6), so
+only the creating device is tested. A crash between creating the new base and
+saving its keys in the marker leaves one unused empty base in groups:joined.
+
 ## 2026-11-29 - Helpers: invite, owner approval, writers that never index
 Tier: T3 (implements wire sections 3b, 4, 5 and 7; amendments recorded in the
 proposal)

@@ -9,8 +9,8 @@
 //                 with their writer key), then the owner-signed addWriter
 //                 with role helper, so they write but never index
 //   help:decline  say no to a waiting person, or cancel an unused invite
-//   help:remove   "Stop helping": member row removed plus revokeWriter. The
-//                 move to a fresh care base is step 5, a later PR.
+//   help:remove   "Stop helping": member row removed plus revokeWriter, then
+//                 the move to a fresh care base (src/careMove.js, step 5)
 // Helper side
 //   help:join     open a helper link: mount the care base and ask
 //   help:mine     the people this phone helps or asked to help
@@ -31,6 +31,8 @@ const hw = require('./helpWire')
 const { encodeHelpLink, parseHelpLink, helpLinkExpired, toInviteKey } = require('./shareLink')
 const { putPersonal, getPersonal, listPersonal } = require('./deviceLink')
 const profiles = require('./careProfiles')
+const move = require('./careMove')
+const mw = require('./moveWire')
 
 const RESEND_MS = 10_000
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
@@ -64,7 +66,7 @@ function stateFor (ctx) {
   if (!swarm) return null
   let st = states.get(swarm)
   if (st) return st
-  st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new Set(), refresh: null }
+  st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new Set(), helped: new Set(), refresh: null }
   states.set(swarm, st)
   const onConn = (conn) => attachConn(st, conn)
   if (typeof swarm.on === 'function') swarm.on('connection', onConn)
@@ -97,6 +99,8 @@ function openChannel (st, conn, groupId) {
       if (!st.channels.has(groupId)) st.channels.set(groupId, new Set())
       st.channels.get(groupId).add(entry)
       sendRequest(st, groupId, entry).catch(() => {})
+      // Owner: this base was moved; a member who stayed may be on the other end.
+      move.pointerFor(ctx, groupId).then((row) => { if (row) entry.send({ t: 'moved', row }) }).catch(() => {})
       timer = setInterval(() => { sendRequest(st, groupId, entry).catch(() => {}) }, RESEND_MS)
       if (timer && typeof timer.unref === 'function') timer.unref()
     },
@@ -121,6 +125,12 @@ async function sendRequest (st, groupId, entry) {
   if (!row) return false
   const base = ctx.bases.get(groupId)
   if (!base || !base.local) return false
+  // Followed a move: ask to write on the new base, bound to the member row
+  // the owner carried over (no invite).
+  if (row.movedFrom) {
+    if (base.writable) { move.finishFollow(ctx, row).catch(() => {}); return false }
+    return entry.send({ t: 'rejoin', req: mw.signRejoin({ groupId, writerKey: b4a.toString(base.local.key, 'hex') }, ctx.identity) })
+  }
   const info = await profiles.helpingInfo(ctx, row)
   if (info.state !== 'waiting') return false // helping, refused or removed: nothing to ask
   const req = hw.signRequest({ groupId, inv: row.inv, writerKey: b4a.toString(base.local.key, 'hex'), displayName: row.displayName }, ctx.identity, pubkeyHex(ctx))
@@ -135,6 +145,56 @@ async function onMessage (st, groupId, entry, m) {
     return st.queue
   }
   if (m.t === 'ans') return handleAnswer(st, groupId, m.ans)
+  if (m.t === 'rejoin') {
+    st.queue = st.queue.then(async () => {
+      const r = await move.handleRejoin(st.ctx, groupId, m.req)
+      if (r && r.inv) entry.send({ t: 'ans', ans: hw.signAnswer({ groupId, inv: r.inv, state: r.answer }, st.ctx.identity, pubkeyHex(st.ctx)) })
+    }).catch(() => {})
+    return st.queue
+  }
+  if (m.t === 'moved') return move.followMove(st.ctx, deps(st), groupId, m.row)
+}
+
+// What src/careMove.js needs from this file.
+function deps (st) {
+  return {
+    refreshShares: _refreshShares,
+    push: (groupId, msg) => { for (const e of st.channels.get(groupId) || []) e.send(msg) },
+    openChannels: (groupId) => {
+      for (const conn of st.ctx.swarm?.connections || []) openChannel(st, conn, groupId)
+      for (const e of st.channels.get(groupId) || []) sendRequest(st, groupId, e).catch(() => {})
+      watchHelpedBase(st, groupId)
+    },
+  }
+}
+
+// Helper: watch a care base this phone helps on for a `moved` pointer (the
+// owner removed someone) and, after following one, for becoming a writer on
+// the new base.
+function watchHelpedBase (st, groupId) {
+  if (st.helped.has(groupId)) return
+  const base = st.ctx.bases.get(groupId)
+  if (!base || typeof base.on !== 'function') return
+  st.helped.add(groupId)
+  let t = null
+  const check = () => { checkHelped(st, groupId).catch(() => {}) }
+  base.on('update', () => {
+    if (t) return
+    t = setTimeout(() => { t = null; check() }, 300)
+    if (typeof t.unref === 'function') t.unref()
+  })
+  check()
+}
+
+async function checkHelped (st, groupId) {
+  const { ctx } = st
+  const row = await profiles.helpingRow(ctx, groupId)
+  if (!row) return
+  const base = ctx.bases.get(groupId)
+  if (!base) return
+  if (row.movedFrom && base.writable) await move.finishFollow(ctx, row)
+  const pointer = await profiles.viewGet(base, mw.MOVED_KEY)
+  if (pointer) await move.followMove(ctx, deps(st), groupId, pointer)
 }
 
 // The invite row for this care base and inv, on an owner device.
@@ -184,6 +244,7 @@ async function handleAnswer (st, groupId, ans) {
   const base = ctx.bases.get(groupId)
   const signerRole = base ? wire.roleOf(await profiles.viewGet(base, wire.memberKey(ans.pubkey))) : null
   if (signerRole !== 'owner' && ans.pubkey !== row.owner) return
+  if (row.movedFrom) { checkHelped(st, groupId).catch(() => {}); return } // a rejoin answer: being a writer is what counts
   if (row.answer === ans.state) return
   await putPersonal(ctx, 'helping', helpingKey(groupId), signPersonal(ctx, { ...strip(row), answer: ans.state, answeredAt: Date.now() }))
   ctx.emit('help:changed', { groupId })
@@ -213,6 +274,12 @@ function ensure (ctx, refreshShares) {
   const st = stateFor(ctx)
   if (!st) return null
   profiles.ownProfileRow(ctx).then((own) => watchOwnBase(st, own, _refreshShares)).catch(() => {})
+  profiles.helpingRows(ctx).then((rows) => { for (const r of rows) watchHelpedBase(st, r.groupId) }).catch(() => {})
+  if (!st.resumed) {
+    // Once per start: finish a move the app was killed in the middle of.
+    st.resumed = true
+    move.resumeMoves(ctx, deps(st)).then(() => profiles.ownProfileRow(ctx)).then((own) => watchOwnBase(st, own, _refreshShares)).catch(() => {})
+  }
   return st
 }
 
@@ -329,23 +396,19 @@ const methods = {
 
   // "Stop helping": they can no longer write. Their member row is marked
   // removed (so every row they sign from now on is ignored) and their writer
-  // is revoked. Step 5 adds the move to a fresh care base, so they stop
-  // receiving new entries too.
+  // is revoked. Then the profile moves to a fresh care base (src/careMove.js),
+  // so they stop receiving new entries too. Returns once the new base is in
+  // use; the old one is dropped when everyone who stayed has moved over.
   'help:remove': async ({ inv } = {}, ctx) => {
-    ensure(ctx)
+    const st = ensure(ctx)
     const own = await requireOwn(ctx)
     const row = await inviteRow(ctx, own, inv)
     if (row.state !== 'approved' || !row.request) throw new Error('they are not helping')
-    const base = ctx.bases.get(own.groupId)
-    const cur = await profiles.viewGet(base, wire.memberKey(row.request.pubkey))
-    if (cur && wire.roleOf(cur) === 'helper') {
-      const { sig, signer, updatedAt, v, ...keep } = cur
-      await putCare(ctx, own.groupId, wire.memberKey(cur.pubkey), { ...keep, removed: true })
-      const { mintRevokeWriter } = require('./admission')
-      if (cur.writerKey) await ctx.append(own.groupId, mintRevokeWriter(cur.writerKey, { groupId: own.groupId, identity: ctx.identity }))
-    }
-    await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(row), state: 'removed', endedAt: Date.now() }))
-    return { ok: true }
+    // The marker goes down first, then the revoke and the move: a move cut
+    // short anywhere finishes on the next start (src/careMove.js).
+    const m = await move.startMove(ctx, st ? deps(st) : { refreshShares: _refreshShares }, { from: own.groupId, removed: [row.request.pubkey] })
+    if (st) watchOwnBase(st, await profiles.ownProfileRow(ctx), _refreshShares)
+    return { ok: true, movedTo: m.to?.groupId || null }
   },
 
   // Open a helper link and ask to help.

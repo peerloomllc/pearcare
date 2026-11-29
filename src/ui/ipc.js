@@ -31,7 +31,7 @@ function scheduleResync () {
 }
 
 const CALL_TIMEOUT_MS = 30_000
-const SLOW = new Set(['profile:create', 'care:status'])
+const SLOW = new Set(['profile:create', 'care:status', 'help:remove'])
 // These wait on a system dialog or settings screen.
 const UNBOUNDED = new Set(['shell:notifications:request', 'shell:alarms:open'])
 

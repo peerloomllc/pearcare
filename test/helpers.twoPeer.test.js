@@ -211,18 +211,27 @@ test('a helper asks with a link, waits, is approved by the owner and helps; reus
     assert.equal(m.writerKey, member.writerKey)
   }
 
-  // Stop helping: he is no longer a writer and the app stops showing Rose.
-  await O.call('help:remove', { inv: waiting.inv })
+  // Stop helping: he is no longer a writer and the app stops showing Rose. The
+  // profile moves to a fresh care base (nobody else helps, so the old one is
+  // dropped at once); the unused invite carried the old keys, so it ends.
+  const res = await O.call('help:remove', { inv: waiting.inv })
+  assert.ok(res.movedTo && res.movedTo !== groupId)
   await waitFor('the helper sees he was removed', async () => (await H.call('help:mine', {}))[0]?.state === 'removed')
-  assert.deepEqual((await O.call('help:list', {})).map((x) => x.state), ['expired'])
+  assert.deepEqual((await O.call('help:list', {})).map((x) => x.state), [])
   await waitFor('his writer is revoked', () => hb.writable === false)
   assert.deepEqual((await H.call('care:status', {})).profiles, [])
-  // A row he signs now (appended by hand, as an old copy of the app could) is ignored.
+  assert.equal(O.engine.bases.get(groupId), undefined, 'the owner dropped the old base')
+  // A row he signs now (appended by hand, as an old copy of the app could)
+  // reaches nothing: he is not a writer on the old base and never saw the new one.
   const key = 'log:' + DATE + ':' + itemId + ':2000'
   await H.call('raw:put', { groupId, key, value: { status: 'done', at: 2, by: hk } })
   await O.call('log:mark', { date: DATE, itemId, slot: 'x', status: 'done' })
-  await waitFor('a later owner row arrives', async () => (await H.call('raw:get', { groupId, key: 'log:' + DATE + ':' + itemId + ':x' })) !== null)
-  assert.equal(await O.call('raw:get', { groupId, key }), null)
+  assert.equal(await O.call('raw:get', { groupId: res.movedTo, key }), null)
+  assert.equal(H.engine.bases.get(res.movedTo), undefined)
+  // Rose's log came along.
+  const t2 = await O.call('today:get', { date: DATE })
+  assert.equal(t2[0].name, 'Heart pill (small)')
+  assert.equal(t2[0].status, 'skipped')
 })
 
 function strip (row) { const { sig, signer, updatedAt, v, ...keep } = row; return keep }

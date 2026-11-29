@@ -1,0 +1,436 @@
+// Removing a helper moves the profile to a fresh care base (sharing slice step
+// 5; wire section 8, amended 2026-11-29). Pure rules in src/moveWire.js; the
+// help channel that carries the pointer and the rejoin requests is in
+// src/helpers.js.
+//
+// Owner device (startMove, resumeMoves, checkMovesDone)
+//   1. a local marker local:move:{oldGroupId} { state: 'copying', ... }
+//   2. the removed helper's member row marked removed, their writer revoked
+//   3. create the new base (its keys go into the marker at once)
+//   4. member rows on the new base: this device as bootstrap owner, then every
+//      other owner device and every helper who stays (no writer key yet)
+//   5. copy profile, item:, log: and about rows, all of them (moveWire.copiedRow)
+//   6. point profile:{profileId} in the personal base at the new base (from here
+//      on every method uses it), then copy once more for anything written to
+//      the old base meanwhile and move the invite rows
+//   7. marker state 'waiting' with the pubkeys that stayed
+//   8. the signed `moved` pointer on the old base, new keys sealed to each one
+//      who stayed, also pushed over the help channel
+//   9. stop announcing the old base (client only, so a helper who was offline
+//      can still be reached) and refresh every view base from the new one
+//  10. once everyone who stayed has rejoined (or after 30 days) drop the old
+//      base: close it and remove it from groups:joined
+// Every step checks what is already done, so a move cut short by the app being
+// killed finishes on the next start (resumeMoves, from care:status). Until
+// step 6 the person keeps using the old base, which still works; after it, the
+// new one. There is always one working care base.
+//
+// Helper device (followMove, finishFollow)
+//   a. sees the pointer (replicated on the old base, or pushed on the channel),
+//      opens its sealed box: no box means it was the one removed, nothing to do
+//   b. mounts the new base and writes helping:{newGroupId} with movedFrom; keeps
+//      showing the old base meanwhile
+//   c. asks to write (rejoin, helpers.js) until it is a writer
+//   d. then copies its own rows the old base has and the new one lacks (marked
+//      while offline), moves the active profile and remind:local, marks
+//      helping:{oldGroupId} moved, drops the old base and clears movedFrom
+
+const b4a = require('b4a')
+const { signValue, verifyValueWithSigner } = require('@peerloom/core/records')
+const { topicForKey } = require('@peerloom/core/swarm')
+const wire = require('./careWire')
+const mw = require('./moveWire')
+const { signAddWriter, mintRevokeWriter } = require('./admission')
+const { toInviteKey } = require('./shareLink')
+const { putPersonal, getPersonal, listPersonal } = require('./deviceLink')
+const profiles = require('./careProfiles')
+
+const MARKER = 'local:move:'
+const BATCH = 100
+const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
+const markerKey = (from) => MARKER + from
+
+// Test hook: a test sets afterStep to throw at a named step, as if the app had
+// been killed there.
+const _hooks = { afterStep: null }
+function step (name) { if (_hooks.afterStep) _hooks.afterStep(name) }
+
+function signPersonal (ctx, value) {
+  return signValue({ ...value, v: 1, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
+}
+function stripPersonal (row) { const { sig, pubkey, updatedAt, v, ...keep } = row; return keep }
+function stripCare (row) { const { sig, signer, updatedAt, v, ...keep } = row; return keep }
+async function putCare (ctx, groupId, key, value) {
+  const row = signValue({ ...value, v: wire.WIRE_VERSION, signer: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
+  await ctx.append(groupId, { type: 'put', key, value: row })
+  return row
+}
+const viewGet = profiles.viewGet
+
+// One move at a time per phone.
+const queues = new WeakMap() // localDb -> promise
+function serial (ctx, fn) {
+  const prev = queues.get(ctx.localDb) || Promise.resolve()
+  const next = prev.catch(() => {}).then(fn)
+  queues.set(ctx.localDb, next.catch(() => {}))
+  return next
+}
+
+async function getMarker (ctx, from) { return (await ctx.localDb.get(markerKey(from)).catch(() => null))?.value ?? null }
+async function putMarker (ctx, m) { await ctx.localDb.put(markerKey(m.from), { ...m, updatedAt: Date.now() }) }
+async function listMarkers (ctx) {
+  const out = []
+  for await (const { value } of ctx.localDb.createReadStream({ gt: MARKER, lt: MARKER + '~' })) if (value) out.push(value)
+  return out
+}
+
+async function readRange (base, range) {
+  const out = []
+  for await (const { key, value } of base.view.createReadStream(range)) out.push({ key, value })
+  return out
+}
+
+// --- owner: the move ------------------------------------------------------------
+
+// The removed helpers on the old base: member row removed (every row they sign
+// from now on is ignored) and their writer revoked. Skips what is done.
+async function revokeRemoved (ctx, m) {
+  const base = ctx.bases.get(m.from)
+  for (const pk of m.removed || []) {
+    const cur = await viewGet(base, wire.memberKey(pk))
+    if (!cur || wire.roleOf(cur) !== 'helper') continue
+    await putCare(ctx, m.from, wire.memberKey(pk), { ...stripCare(cur), removed: true })
+    if (cur.writerKey) await ctx.append(m.from, mintRevokeWriter(cur.writerKey, { groupId: m.from, identity: ctx.identity }))
+  }
+}
+
+// Member rows on the new base for everyone who stays. Returns their pubkeys
+// with roles, this device first.
+async function writeMembers (ctx, oldBase, newGroupId, m) {
+  const me = pubkeyHex(ctx)
+  const nb = ctx.bases.get(newGroupId)
+  if (!(await viewGet(nb, wire.memberKey(me)))) {
+    await putCare(ctx, newGroupId, wire.memberKey(me), { pubkey: me, role: 'owner', addedBy: me, addedAt: Date.now() })
+  }
+  const stay = [{ pubkey: me, role: 'owner' }]
+  for (const { value } of await readRange(oldBase, wire.MEMBER_RANGE)) {
+    const role = wire.roleOf(value)
+    if (!role || value.pubkey === me || (m.removed || []).includes(value.pubkey)) continue
+    stay.push({ pubkey: value.pubkey, role })
+    if (await viewGet(nb, wire.memberKey(value.pubkey))) continue
+    const row = { pubkey: value.pubkey, role, addedBy: me, addedAt: typeof value.addedAt === 'number' ? value.addedAt : Date.now() }
+    if (value.displayName) row.displayName = value.displayName
+    if (value.inv) row.inv = value.inv
+    await putCare(ctx, newGroupId, wire.memberKey(value.pubkey), row)
+  }
+  return stay
+}
+
+// Copy every profile, item:, log: and about row that the new base lacks or has
+// older. Safe to run again.
+async function copyRows (ctx, oldBase, newGroupId, carried) {
+  const nb = ctx.bases.get(newGroupId)
+  const ranges = [{ gte: 'about', lte: 'about' }, { gte: 'profile', lte: 'profile' }, wire.ITEM_RANGE, { gt: 'log:', lt: 'log:~' }]
+  let ops = []
+  let n = 0
+  const flush = async () => { if (ops.length) { await nb.append(ops); n += ops.length; ops = [] } }
+  for (const range of ranges) {
+    for (const { key, value } of await readRange(oldBase, range)) {
+      const row = mw.copiedRow(key, value, { carried, identity: ctx.identity, existing: await viewGet(nb, key) })
+      if (!row) continue
+      ops.push({ type: 'put', key, value: row })
+      if (ops.length >= BATCH) await flush()
+    }
+  }
+  await flush()
+  return n
+}
+
+// Start moving the own profile away from care base `from`, leaving out the
+// pubkeys in `removed`. Returns when the new base is in use.
+function startMove (ctx, deps, { from, removed = [] }) {
+  return serial(ctx, async () => {
+    const own = await profiles.ownProfileRow(ctx)
+    if (!own) throw new Error('no profile yet')
+    let m = await getMarker(ctx, from)
+    if (!m) {
+      if (own.groupId !== from) throw new Error('this is not the current care log')
+      m = { from, profileId: own.profileId, removed: [...new Set(removed)], state: 'copying', startedAt: Date.now(), to: null }
+      await putMarker(ctx, m)
+    } else if (removed.some((r) => !m.removed.includes(r))) {
+      m = { ...m, removed: [...new Set([...m.removed, ...removed])] }
+      await putMarker(ctx, m)
+    }
+    return runMove(ctx, deps, m)
+  })
+}
+
+async function runMove (ctx, deps, m) {
+  if (m.state === 'copying') m = await copyPhase(ctx, deps, m)
+  if (m.state === 'waiting') await pointerPhase(ctx, deps, m)
+  return m
+}
+
+async function copyPhase (ctx, deps, m) {
+  const own = await getPersonal(ctx.localDb, 'profile:' + m.profileId)
+  if (!own) throw new Error('no profile yet')
+  const switched = !!(m.to && own.groupId === m.to.groupId)
+  const oldBase = ctx.bases.get(m.from)
+  if (!oldBase && !switched) throw new Error('the old care log is not open yet')
+  if (oldBase && !switched) await revokeRemoved(ctx, m)
+  step('revoked')
+  if (!m.to) {
+    const g = await ctx.createGroup({ name: 'care' })
+    m = { ...m, to: { groupId: g.groupId, groupKey: g.groupKey, bootstrap: g.bootstrap, encryptionKey: g.encryptionKey } }
+    await putMarker(ctx, m)
+  }
+  step('created')
+  const to = m.to.groupId
+  if (!ctx.bases.get(to)) throw new Error('the new care log is not open yet')
+  let stay = m.stay
+  if (oldBase) {
+    stay = await writeMembers(ctx, oldBase, to, m)
+    m = { ...m, stay }
+    await putMarker(ctx, m)
+    step('members')
+    await copyRows(ctx, oldBase, to, new Set(stay.map((s) => s.pubkey)))
+    step('copied')
+  }
+  if (!switched) {
+    await putPersonal(ctx, 'profile', 'profile:' + m.profileId, signPersonal(ctx, {
+      ...stripPersonal(own), careBaseKey: m.to.bootstrap, careEncKey: m.to.encryptionKey, groupId: to, groupKey: m.to.groupKey, movedFrom: m.from,
+    }))
+  }
+  step('switched')
+  // Anything this phone wrote to the old base while the copy ran.
+  if (oldBase) await copyRows(ctx, oldBase, to, new Set(stay.map((s) => s.pubkey)))
+  await moveInvites(ctx, m)
+  const me = pubkeyHex(ctx)
+  m = { ...m, stay, pending: (stay || []).filter((s) => s.pubkey !== me).map((s) => s.pubkey), state: 'waiting', movedAt: Date.now() }
+  await putMarker(ctx, m)
+  ctx.emit('care:changed', { moved: true })
+  return m
+}
+
+// The owner's invite rows: helpers who stay now help on the new base; open or
+// waiting invites carry the old base's keys in their link, so they end.
+async function moveInvites (ctx, m) {
+  for (const row of await listPersonal(ctx.localDb, 'helper:' + m.profileId + ':')) {
+    if (row.groupId !== m.from) continue
+    let next = null
+    if (row.request && (m.removed || []).includes(row.request.pubkey)) {
+      if (row.state !== 'removed') next = { ...stripPersonal(row), state: 'removed', endedAt: Date.now() }
+    } else if (row.state === 'approved') next = { ...stripPersonal(row), groupId: m.to.groupId }
+    else if (row.state === 'open' || row.state === 'waiting') next = { ...stripPersonal(row), groupId: m.to.groupId, state: 'declined', endedAt: Date.now() }
+    if (next) await putPersonal(ctx, 'helper', 'helper:' + m.profileId + ':' + row.inv, signPersonal(ctx, next))
+  }
+}
+
+async function pointerPhase (ctx, deps, m) {
+  const oldBase = ctx.bases.get(m.from)
+  if (oldBase && m.pending && m.pending.length) {
+    let row = await viewGet(oldBase, mw.MOVED_KEY)
+    if (!row || row.movedAt !== m.movedAt) {
+      const value = mw.buildMoved({ from: m.from, to: m.to, recipients: m.pending, movedAt: m.movedAt })
+      row = await putCare(ctx, m.from, mw.MOVED_KEY, value)
+    }
+    step('pointer')
+    try { deps.push && deps.push(m.from, { t: 'moved', row }) } catch {}
+    await quietOldBase(ctx, m.from)
+  }
+  if (deps.refreshShares) await deps.refreshShares(ctx).catch(() => 0)
+  step('shares')
+  await checkDone(ctx, m)
+}
+
+// Stop announcing the old base but keep looking for it as a client, so a
+// helper who was offline (and still announces it) is found and gets the
+// pointer. Also on the next start (groups:joined announce: false).
+async function quietOldBase (ctx, groupId) {
+  const rec = (await ctx.localDb.get('groups:joined:' + groupId).catch(() => null))?.value
+  if (!rec || !rec.groupKey) return
+  if (rec.announce !== false) await ctx.localDb.put('groups:joined:' + groupId, { ...rec, announce: false })
+  const swarm = ctx.swarm
+  if (!swarm || typeof swarm.leave !== 'function') return
+  const topic = topicForKey(rec.groupKey)
+  const d = typeof swarm.status === 'function' ? swarm.status(topic) : null
+  if (d && d.isServer === false) return
+  try { await swarm.leave(topic) } catch {}
+  try { swarm.join(topic, { server: false, client: true }) } catch {}
+}
+
+// Drop the old base once nobody is waited on.
+async function checkDone (ctx, m) {
+  const own = await getPersonal(ctx.localDb, 'profile:' + m.profileId)
+  const cur = own ? ctx.bases.get(own.groupId) : null
+  if (!cur) return false
+  const members = {}
+  for (const pk of m.pending || []) members[pk] = await viewGet(cur, wire.memberKey(pk))
+  const left = mw.stillPending(m.pending, members, m.movedAt)
+  if (left.length) {
+    if (left.length !== (m.pending || []).length) await putMarker(ctx, { ...m, pending: left })
+    return false
+  }
+  await ctx.localDb.del('groups:joined:' + m.from).catch(() => {})
+  await ctx.destroyGroup(m.from).catch(() => {})
+  await ctx.localDb.del(markerKey(m.from)).catch(() => {})
+  ctx.emit('care:changed', { moved: true })
+  return true
+}
+
+// Finish any move a killed app left half done, and drop old bases nobody is
+// waited on any more. Called at every start.
+function resumeMoves (ctx, deps) {
+  return serial(ctx, async () => {
+    for (const m of await listMarkers(ctx)) {
+      try { await runMove(ctx, deps, m) } catch (e) {
+        try { console.warn('[pearcare] move not finished yet: ' + e.message) } catch {}
+      }
+    }
+  })
+}
+
+function checkMovesDone (ctx) {
+  return serial(ctx, async () => {
+    for (const m of await listMarkers(ctx)) if (m.state === 'waiting') await checkDone(ctx, m).catch(() => {})
+  })
+}
+
+// Is a move of the own profile still copying (for care:status)?
+async function moving (ctx) {
+  return (await listMarkers(ctx)).some((m) => m.state === 'copying')
+}
+
+// The pointer to send on a help channel for this old base, if this phone made one.
+async function pointerFor (ctx, groupId) {
+  const m = await getMarker(ctx, groupId)
+  if (!m || m.state !== 'waiting') return null
+  const base = ctx.bases.get(groupId)
+  return base ? viewGet(base, mw.MOVED_KEY) : null
+}
+
+// --- owner: a member who stayed asks to write on the new base ----------------------
+
+// Returns { answer, inv } to send back, or null to say nothing.
+async function handleRejoin (ctx, groupId, req) {
+  if (!mw.validRejoin(req, groupId)) return null
+  const own = await profiles.ownProfileRow(ctx)
+  if (!own || own.groupId !== groupId) return null // only the base in use admits anyone
+  const base = ctx.bases.get(groupId)
+  const me = pubkeyHex(ctx)
+  if (!base || wire.roleOf(await viewGet(base, wire.memberKey(me))) !== 'owner') return null
+  if (req.pubkey === me) return null
+  const member = await viewGet(base, wire.memberKey(req.pubkey))
+  const d = mw.decideRejoin(member, req)
+  if (d.write) {
+    await putCare(ctx, groupId, wire.memberKey(req.pubkey), { ...stripCare(member), writerKey: req.writerKey })
+    await ctx.append(groupId, signAddWriter(req.writerKey, { groupId, identity: ctx.identity, role: member.role === 'helper' ? 'helper' : undefined }))
+    ctx.emit('help:changed', { groupId })
+    checkMovesDone(ctx).catch(() => {})
+  }
+  return { answer: d.answer, inv: member?.inv || null }
+}
+
+// --- helper: following a move -------------------------------------------------------
+
+// A pointer row arrived for care base `from` (replicated or over the channel).
+// Returns the new group id when this phone follows it, else null.
+const following = new WeakMap() // localDb -> Set(from)
+async function followMove (ctx, deps, from, row) {
+  const busy = following.get(ctx.localDb) || new Set()
+  following.set(ctx.localDb, busy)
+  if (busy.has(from)) return null
+  busy.add(from)
+  try { return await _followMove(ctx, deps, from, row) } finally { busy.delete(from) }
+}
+
+async function _followMove (ctx, deps, from, row) {
+  const helping = await profiles.helpingRow(ctx, from)
+  if (!helping) return null
+  const base = ctx.bases.get(from)
+  if (!base || !row || !verifyValueWithSigner(row, 'signer')) return null
+  // Only an owner of the old base may move it.
+  const signerRole = wire.roleOf(await viewGet(base, wire.memberKey(row.signer)))
+  if (signerRole !== 'owner') return null
+  const keys = mw.readMoved(row, from, ctx.identity)
+  if (!keys) return null // not for this phone: it was the one removed
+  const to = keys.groupId
+  if (!ctx.bases.get(to)) {
+    await ctx.joinGroup({ inviteKey: toInviteKey({ groupId: to, groupKey: keys.groupKey, encryptionKey: keys.careEncKey, bootstrap: keys.careBaseKey }), announce: true })
+  }
+  const cur = await getPersonal(ctx.localDb, 'helping:' + to)
+  if (!cur || cur.removed) {
+    const { answer, answeredAt, movedFrom, alsoFrom, ...keep } = stripPersonal(helping)
+    const next = { ...keep, groupId: to, groupKey: keys.groupKey, careBaseKey: keys.careBaseKey, careEncKey: keys.careEncKey, movedFrom: from }
+    // A second move before this phone finished the first: drop both old bases
+    // once it is a writer on the newest.
+    const older = [...(movedFrom ? [movedFrom] : []), ...(Array.isArray(alsoFrom) ? alsoFrom : [])].filter((g) => g !== from && g !== to)
+    if (older.length) next.alsoFrom = older
+    await putPersonal(ctx, 'helping', 'helping:' + to, signPersonal(ctx, next))
+  }
+  try { deps.openChannels && deps.openChannels(to) } catch {}
+  ctx.emit('help:changed', { groupId: to })
+  return to
+}
+
+// This phone followed a move into `row.groupId` and may now be a writer there.
+const finishing = new WeakMap() // localDb -> Set(groupId)
+async function finishFollow (ctx, row) {
+  if (!row || !row.movedFrom) return false
+  const busy = finishing.get(ctx.localDb) || new Set()
+  finishing.set(ctx.localDb, busy)
+  if (busy.has(row.groupId)) return false
+  busy.add(row.groupId)
+  try { return await _finishFollow(ctx, row) } finally { busy.delete(row.groupId) }
+}
+
+async function _finishFollow (ctx, row) {
+  const to = row.groupId
+  const from = row.movedFrom
+  const nb = ctx.bases.get(to)
+  if (!nb || !nb.writable) return false
+  const me = pubkeyHex(ctx)
+  const ob = ctx.bases.get(from)
+  if (ob) {
+    // Rows this phone wrote to the old base that the owner did not copy
+    // (marked while the move ran or while offline). Its own rows keep its
+    // signature: it is a member on the new base.
+    const ops = []
+    for (const range of [wire.ITEM_RANGE, { gt: 'log:', lt: 'log:~' }, { gte: 'about', lte: 'about' }]) {
+      for (const { key, value } of await readRange(ob, range)) {
+        if (!value || value.signer !== me) continue
+        const out = mw.copiedRow(key, value, { carried: new Set([me]), identity: ctx.identity, existing: await viewGet(nb, key) })
+        if (out) ops.push({ type: 'put', key, value: out })
+      }
+    }
+    for (let i = 0; i < ops.length; i += BATCH) await nb.append(ops.slice(i, i + BATCH))
+  }
+  for (const g of [from, ...(Array.isArray(row.alsoFrom) ? row.alsoFrom : [])]) {
+    // Device-local choices follow the person.
+    if ((await ctx.localDb.get('local:active').catch(() => null))?.value?.id === g) await profiles.setActive(ctx, to)
+    const map = await profiles.remindMap(ctx)
+    if (map[g] && !map[to]) await profiles.setRemind(ctx, to, !!map[g].on)
+    const old = await getPersonal(ctx.localDb, 'helping:' + g)
+    if (old && !old.removed) await putPersonal(ctx, 'helping', 'helping:' + g, signPersonal(ctx, { groupId: g, removed: true, removedAt: Date.now(), movedTo: to }))
+    await ctx.localDb.del('groups:joined:' + g).catch(() => {})
+    await ctx.destroyGroup(g).catch(() => {})
+  }
+  const { movedFrom, alsoFrom, ...keep } = stripPersonal(row)
+  await putPersonal(ctx, 'helping', 'helping:' + to, signPersonal(ctx, keep))
+  ctx.emit('help:changed', { groupId: to })
+  ctx.emit('care:changed', { moved: true })
+  return true
+}
+
+module.exports = {
+  startMove,
+  resumeMoves,
+  checkMovesDone,
+  moving,
+  pointerFor,
+  handleRejoin,
+  followMove,
+  finishFollow,
+  _hooks,
+  MARKER,
+}
