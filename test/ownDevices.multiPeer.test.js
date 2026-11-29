@@ -222,3 +222,76 @@ test('a second own phone links, sees everything, writes, indexes, keeps a viewer
   await waitFor('the viewer no longer lists B as an owner', async () => { await vbV.update(); return !(await vbV.view.get('share:meta')).value.owners.includes(pk(B)) })
   await assert.rejects(A.call('device:remove', { pubkey: pk(A) }), /phone you are holding/)
 })
+
+// Device check of PR #29: the owner had moved the profile twice (two helpers
+// removed) before linking, and the new phone opened the first, abandoned care
+// base. It must open the current one and be admitted there.
+test('a phone linked after two moves opens the current care base and is admitted there', async (t) => {
+  const phones = { A: freshPhone(), B: freshPhone(), H: freshPhone(), J: freshPhone() }
+  const testnet = await createTestnet(3)
+  const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
+  const P = {}
+  for (const k of Object.keys(phones)) P[k] = makeEngine(tmpDir(), mkSwarm, phones[k].methods)
+  const { A, B, H, J } = P
+  t.after(async () => {
+    for (const k of Object.keys(phones)) {
+      try { const d = await phones[k].deviceLink.getDeviceLink(P[k].engine); await d.stop() } catch {}
+      phones[k].deviceLink._resetForTest()
+    }
+    for (const k of Object.keys(P)) { try { await P[k].engine.close() } catch {} }
+    try { await testnet.destroy() } catch {}
+    for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }) } catch {} }
+  })
+  for (const p of [A, B, H, J]) {
+    await p.call('init', {})
+    await p.call('device:provisionMnemonic', { mnemonic: null })
+  }
+  const pk = (p) => hex(p.engine.identity.publicKey)
+
+  await A.call('profile:create', { kind: 'self', name: 'Rose' })
+  const { itemId } = await A.call('item:add', { type: 'pill', name: 'Heart pill', schedule: { times: ['08:00', '15:00'] } })
+  await A.call('care:status', {})
+  const { profileId } = await A.call('care:status', {})
+  const groupOf = async () => (await A.engine.localDb.get('personal:profile:' + profileId)).value.groupId
+  const first = await groupOf()
+  const groups = [first]
+  // As on the TCL: the profile rows the moves wrote never reach the personal
+  // base (they are only in this phone's local copy, even when pairing puts the
+  // local rows there again), so the personal base still names the first care
+  // base. The pair handshake's own copy of the current row has to carry it.
+  const dlA = await phones.A.deviceLink.getDeviceLink(A.engine)
+  const putRecord = dlA.putRecord
+  dlA.putRecord = async (type, ...rest) => (type === 'profile' ? false : putRecord(type, ...rest))
+  // Two helpers, each approved and then removed: two moves.
+  for (const [helper, name] of [[H, 'Ben'], [J, 'Jo']]) {
+    const inv = await A.call('help:create', { label: name })
+    await helper.call('help:join', { link: inv.link, displayName: name })
+    await waitFor('the owner sees ' + name + ' waiting', async () => (await A.call('help:list', {})).some((x) => x.state === 'waiting'))
+    const w = (await A.call('help:list', {})).find((x) => x.state === 'waiting')
+    await A.call('help:approve', { inv: w.inv })
+    await waitFor(name + ' is helping', async () => (await helper.call('help:mine', {})).some((x) => x.state === 'helping'))
+    const res = await A.call('help:remove', { inv: w.inv })
+    groups.push(res.movedTo)
+  }
+  const current = await groupOf()
+  assert.equal(current, groups[2])
+  // A row written only on the current base.
+  await A.call('log:mark', { date: DATE, itemId, slot: '1500', status: 'done' })
+
+  const pairing = await A.call('device:startPairing', {})
+  await B.call('device:consumePairLink', { url: pairing.url })
+  await waitFor('B can write the current care base', () => B.engine.bases.get(current)?.writable === true)
+  await waitFor('B sees the row written after the moves', async () => (await B.call('today:get', { date: DATE })).find((o) => o.slot === '1500')?.status === 'done')
+  for (const g of groups.slice(0, 2)) assert.equal(B.engine.bases.get(g), undefined, 'B never opens a care base the profile moved away from')
+  // From here the personal base may carry rows again.
+  dlA.putRecord = putRecord
+  const cbA = A.engine.bases.get(current)
+  const cbB = B.engine.bases.get(current)
+  for (const b of [cbA, cbB]) {
+    await waitFor('two indexers on the current base', async () => { await b.update(); return b.system.indexers.length === 2 })
+    assert.deepEqual(b.system.indexers.map((i) => hex(i.key)).sort(), [hex(cbA.local.key), hex(cbB.local.key)].sort())
+  }
+  assert.equal((await A.call('raw:get', { groupId: current, key: 'member:' + pk(B) })).role, 'owner')
+  await B.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'done' })
+  await waitFor('A sees what B marked', async () => (await A.call('today:get', { date: DATE })).find((o) => o.slot === '0800')?.status === 'done')
+})

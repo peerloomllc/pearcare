@@ -213,6 +213,15 @@ async function republishMirror (localDb, dl) {
   for (const [type, k, value] of rows) await dl.putRecord(type, k, value).catch(() => {})
 }
 
+// Put a personal row another device handed over (the pairing handshake, see
+// src/ownDevices.js) into the local mirror only. Signed and LWW, like a row
+// that arrives through the personal base.
+async function adoptPersonalRow (localDb, key, value) {
+  const type = String(key || '').split(':')[0]
+  if (!PERSONAL_TYPES.includes(type) || !validPersonalRow(value)) return false
+  return mirrorPut(localDb, key, value)
+}
+
 async function getPersonal (localDb, key) {
   return (await localDb.get(MIRROR_PREFIX + key).catch(() => null))?.value ?? null
 }
@@ -224,4 +233,4 @@ async function listPersonal (localDb, prefix) {
   return out
 }
 
-module.exports = { setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }
+module.exports = { adoptPersonalRow, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }

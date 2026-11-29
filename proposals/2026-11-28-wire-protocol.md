@@ -131,8 +131,11 @@ pear://pearcare/pair?...   (device-link's pair link grammar)
   library's own session is 15 minutes); the library ends it after one device
   links. A phone that already has its own profile refuses the link.
 - Admission (amended 2026-11-29, `src/ownDevices.js`): during the handshake
-  `collectGroups` hands the new device the keys of the own care base and every
-  view base still shared, and `seedGroups` mounts them. The new device then
+  `collectGroups` hands the new device the keys of the own care base (the one
+  `profile:{profileId}` names now) and every view base still shared, each with
+  its signed personal row, which the new device keeps (LWW, so an older row
+  arriving later through the personal base does not win), and `seedGroups`
+  mounts them. The new device then
   writes a self-signed personal row `device:{pubkey}` naming its writer key on
   each (section 4) and device-link's `deviceGroupWriter` op. An owner device
   that sees the row writes, on the care base, the device's `member:` row

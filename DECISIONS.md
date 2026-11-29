@@ -21,7 +21,14 @@ Choice:
 - groupPlugin: `collectGroups` sends the own care base and every view base still
   shared, `seedGroups` mounts them, `grantGroupWriter` only asks for a sweep on
   a later turn (appending from inside the personal base's apply asserts, as
-  PearList found).
+  PearList found). Each entry also carries its signed personal row
+  (`profile:{profileId}` or `view:...`), which the new phone puts in its local
+  copy, and the showing phone puts all its personal rows into the personal base
+  again when it shows the code. Found in the device check: on a TCL that had
+  moved the profile twice, the personal base still held the first profile row
+  (the later ones were only in the local copy), so the new phone opened the
+  first, abandoned care base and was never admitted on the current one. A care
+  base the new phone mounted that the profile no longer names is dropped.
 - Identity comes from a personal row `device:{pubkey}`, self-signed by the
   device's core key, naming its writer key per base. Only own devices write the
   personal base, so that row is enough. An owner device that sees it writes the

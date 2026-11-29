@@ -41,7 +41,7 @@ const { signAddWriter, mintRevokeWriter } = require('./admission')
 const { toInviteKey } = require('./shareLink')
 const { encodePairLink, parsePairLink, pairLinkExpired, PAIR_TTL_MS } = require('./pairLink')
 const deviceLink = require('./deviceLink')
-const { getDeviceLink, putPersonal, getPersonal, listPersonal, republishMirror } = deviceLink
+const { getDeviceLink, putPersonal, getPersonal, listPersonal, republishMirror, adoptPersonalRow } = deviceLink
 const profiles = require('./careProfiles')
 const move = require('./careMove')
 
@@ -49,6 +49,9 @@ const TICK_MS = 15_000
 const CONSUME_TIMEOUT_MS = 90_000
 const BATCH = 100
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
+// A care base this phone mounted for the own profile (seedGroups or mount), so
+// one the profile has since moved away from can be dropped.
+const OWN_MOUNT = 'local:ownbase:'
 const viewGet = profiles.viewGet
 
 function signPersonal (ctx, value) {
@@ -143,9 +146,11 @@ async function mount (ctx) {
   if (!own) return 0
   let n = 0
   if (own.groupId && !ctx.bases.get(own.groupId) && own.groupKey && own.careBaseKey && own.careEncKey) {
+    await ctx.localDb.put(OWN_MOUNT + own.groupId, { at: Date.now() })
     await ctx.joinGroup({ inviteKey: inviteFor({ groupId: own.groupId, groupKey: own.groupKey, encryptionKey: own.careEncKey, bootstrap: own.careBaseKey }), announce: true })
     n++
   }
+  await dropStale(ctx, own)
   for (const s of await listPersonal(ctx.localDb, 'view:' + own.profileId + ':')) {
     if (!s || !s.shareId) continue
     if (s.revoked) {
@@ -162,6 +167,23 @@ async function mount (ctx) {
     } catch {}
   }
   return n
+}
+
+// A care base this phone mounted for the own profile that the profile no
+// longer names (an older row arrived first, or the profile moved again): drop
+// it. The base the profile moved from is left to finishOwnMove, and a base this
+// phone is moving away from itself to careMove.
+async function dropStale (ctx, own) {
+  for await (const { key } of ctx.localDb.createReadStream({ gt: OWN_MOUNT, lt: OWN_MOUNT + '~' })) {
+    const g = key.slice(OWN_MOUNT.length)
+    if (g === own.groupId || g === own.movedFrom) continue
+    if ((await ctx.localDb.get(move.MARKER + g).catch(() => null))?.value) continue
+    await ctx.localDb.del(key).catch(() => {})
+    if (!ctx.bases.get(g)) continue
+    await ctx.localDb.del('groups:joined:' + g).catch(() => {})
+    await ctx.destroyGroup(g).catch(() => {})
+    ctx.emit('care:changed', { moved: true })
+  }
 }
 
 // Another own device moved the profile to a fresh care base (helper removal).
@@ -186,6 +208,7 @@ async function finishOwnMove (ctx) {
   }
   for (let i = 0; i < ops.length; i += BATCH) await nb.append(ops.slice(i, i + BATCH))
   await ctx.localDb.del('groups:joined:' + own.movedFrom).catch(() => {})
+  await ctx.localDb.del(OWN_MOUNT + own.movedFrom).catch(() => {})
   await ctx.destroyGroup(own.movedFrom).catch(() => {})
   ctx.emit('care:changed', { moved: true })
   return true
@@ -272,12 +295,16 @@ function makeGroupPlugin (ctx) {
     async collectGroups () {
       const own = await profiles.ownProfileRow(ctx)
       if (!own) return []
-      const ids = [own.groupId, ...(await activeShares(ctx, own)).map((s) => s.shareId)]
+      // Only the care base the profile row names now and the shares still on,
+      // each with its signed personal row, so the new phone knows which base
+      // is current even if the personal base reaches it with an older row.
+      const list = [{ id: own.groupId, care: true, rowKey: 'profile:' + own.profileId, row: own }]
+      for (const sh of await activeShares(ctx, own)) list.push({ id: sh.shareId, care: false, rowKey: 'view:' + own.profileId + ':' + sh.shareId, row: sh })
       const out = []
-      for (const g of ids) {
-        const rec = (await ctx.localDb.get('groups:joined:' + g).catch(() => null))?.value
+      for (const { id, care, rowKey, row } of list) {
+        const rec = (await ctx.localDb.get('groups:joined:' + id).catch(() => null))?.value
         if (rec && rec.groupId && rec.groupKey && rec.encryptionKey && rec.bootstrap) {
-          out.push({ groupId: rec.groupId, groupKey: rec.groupKey, encryptionKey: rec.encryptionKey, bootstrap: rec.bootstrap, name: rec.name || '' })
+          out.push({ groupId: rec.groupId, groupKey: rec.groupKey, encryptionKey: rec.encryptionKey, bootstrap: rec.bootstrap, name: rec.name || '', care, rowKey, row })
         }
       }
       return out
@@ -286,8 +313,13 @@ function makeGroupPlugin (ctx) {
     // arrive. Skips a base already mounted.
     async seedGroups (groups) {
       for (const g of groups || []) {
-        if (!g || !g.groupId || !g.groupKey || !g.encryptionKey || !g.bootstrap || ctx.bases.get(g.groupId)) continue
-        try { await ctx.joinGroup({ inviteKey: defaultEncodeInvite(g), announce: true }) } catch {}
+        if (!g || !g.groupId || !g.groupKey || !g.encryptionKey || !g.bootstrap) continue
+        // The signed row must name this very base; anything else is ignored.
+        const names = g.row && (g.care ? g.row.groupId === g.groupId && g.rowKey === 'profile:' + g.row.profileId : g.row.shareId === g.groupId)
+        if (names) await adoptPersonalRow(ctx.localDb, g.rowKey, g.row).catch(() => false)
+        if (ctx.bases.get(g.groupId)) continue
+        if (g.care) await ctx.localDb.put(OWN_MOUNT + g.groupId, { at: Date.now() }).catch(() => {})
+        try { await ctx.joinGroup({ inviteKey: defaultEncodeInvite({ groupId: g.groupId, groupKey: g.groupKey, encryptionKey: g.encryptionKey, bootstrap: g.bootstrap, name: g.name }), announce: true }) } catch {}
       }
       kick(ctx, 500)
     },
@@ -364,6 +396,11 @@ const methods = {
     await requireOwnOwner(ctx)
     const dl = await getDeviceLink(ctx)
     if (!dl.isEnabled) await dl.enable()
+    // Put every personal row this phone holds into the personal base, so the
+    // new phone gets the current ones even if a write never reached it (seen
+    // on the TCL: the rows two moves wrote were only in the local copy, and
+    // the new phone opened the first care base).
+    await republishMirror(ctx.localDb, dl).catch(() => {})
     const now = Date.now()
     if (st.pairing && st.pairing.expiresMs <= now) { try { dl.cancelPairing() } catch {} st.pairing = null }
     const inv = await dl.startPairing()
