@@ -15,6 +15,14 @@
 //   log:{yyyymmdd}:{itemId}:{slot} -> { status: 'done'|'skipped', at, by,
 //                           updatedAt, deleted? }
 //   about              -> singleton { weightKg?, heightCm?, updatedAt }
+//   moved              -> singleton { from, movedAt, keys } (added 2026-11-29,
+//                           step 5): the profile moved to a fresh care base;
+//                           the new keys sealed to each member who stays
+//                           (src/moveWire.js). Owner only.
+//
+// item: and log: rows may carry `origBy` (added 2026-11-29): who first wrote a
+// row that an owner device signed again when it copied the row to a fresh care
+// base, because its first writer was not carried over.
 //
 // Every row carries `v: 1`, `signer` (the hex pubkey of the device that signed
 // it) and `sig`, and is checked with verifyValueWithSigner(row, 'signer'). The
@@ -31,6 +39,7 @@
 
 const { verifyValueWithSigner } = require('@peerloom/core/records')
 const { applyViewOp, META_KEY } = require('./viewWire')
+const { MOVED_KEY, validMovedShape } = require('./moveWire')
 
 const FUTURE_TS_TOLERANCE_MS = 5 * 60 * 1000
 const WIRE_VERSION = 1
@@ -136,6 +145,14 @@ function careDecision (key, incoming, existing, ctx = {}) {
     if (typeof incoming.name !== 'string' || incoming.name.length > 80) return 'reject'
     return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
   }
+
+  if (key === MOVED_KEY) {
+    if (role !== 'owner') return 'reject'
+    if (!validMovedShape(incoming)) return 'reject'
+    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+  }
+
+  if ((key.startsWith('item:') || key.startsWith('log:')) && incoming.origBy !== undefined && !isHex64(incoming.origBy)) return 'reject'
 
   if (key.startsWith('item:')) {
     if (!role) return 'reject'

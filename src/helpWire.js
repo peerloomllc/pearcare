@@ -114,8 +114,13 @@ function inviteView (invite, now = Date.now()) {
 //   row       the helping:{groupId} personal row
 //   member    the joiner's member row in the care base (or null)
 //   writable  whether this phone is a writer on the care base yet
-// Returns 'helping' | 'waiting' | 'declined' | 'expired' | 'used' | 'gone' | 'removed'.
+// Returns 'helping' | 'waiting' | 'declined' | 'expired' | 'used' | 'gone' |
+// 'removed' | 'moving'.
+// 'moving' (step 5): the profile moved to a fresh care base and this phone
+// followed (row.movedFrom), but is not a writer there yet. The old base stays
+// the one shown until then.
 function joinerState ({ row, member, writable }) {
+  if (row && row.movedFrom && !writable && !(member && member.removed === true)) return 'moving'
   if (member && member.role === 'helper') {
     if (member.removed === true) return 'removed'
     if (writable) return 'helping'

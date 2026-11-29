@@ -80,12 +80,17 @@ Slice 1 (one person, one phone, no sharing UI):
   the profiles a phone can open in `src/careProfiles.js` (own plus helped,
   device-local active choice and `remind:local`), UI in `src/ui/Helping.jsx`.
   Helpers are admitted as non-indexers (`role: 'helper'` on the owner-signed
-  addWriter, `src/admission.js`). Removing a helper only revokes for now; the
-  fresh care base is step 5.
+  addWriter, `src/admission.js`).
+- Removing a helper (sharing slice step 5): `src/careMove.js` revokes them and
+  moves the profile to a fresh care base (whole history copied, members who
+  stay carried over, view bases refreshed), resumable from the local marker
+  `local:move:{oldGroupId}`. Helpers who stay follow a `moved` row on the old
+  base whose new keys are sealed to each of them, then rejoin over
+  `pearcare/help/1` (`helpRejoin`). Pure rules in `src/moveWire.js`.
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 
-Not built yet: iOS tap-to-open for invite links, the fresh care base when a helper is removed, device linking UI, seeder,
+Not built yet: iOS tap-to-open for invite links, device linking UI, seeder,
 showing the recovery phrase, backup file, other profiles.
 
 ## Canonical verify

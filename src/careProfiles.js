@@ -73,11 +73,15 @@ async function careEntries (ctx) {
     const profile = base ? await viewGet(base, 'profile') : null
     out.push({ id: own.profileId, own: true, groupId: own.groupId, kind: own.kind, name: profile?.name || '', base, row: own })
   }
+  const helped = []
   for (const row of await helpingRows(ctx)) {
     const info = await helpingInfo(ctx, row)
-    if (info.state === 'helping') out.push(info)
+    if (info.state === 'helping') helped.push(info)
   }
-  return out
+  // A care base this phone followed a move away from (step 5) stops showing as
+  // soon as the new one can be written, even before the old one is dropped.
+  const left = new Set(helped.map((e) => e.row.movedFrom).filter(Boolean))
+  return out.concat(helped.filter((e) => !left.has(e.groupId)))
 }
 
 async function activeId (ctx) {
