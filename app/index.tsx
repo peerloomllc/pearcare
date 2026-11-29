@@ -188,11 +188,12 @@ async function loadUiHtml (bg: string, textSize = 100) {
 
 const call = (method: string, args?: any) => callRaw(method, args)
 
-// "Can see" invite links (src/shareLink.js grammar). The shell keeps the last
-// one that opened the app until the UI takes it ('shell:link:take'), so a link
-// from a cold start waits for the UI to load, and one that arrives while the
-// app runs is also announced with a 'link:see' event.
-const SEE_LINK_RE = /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/see(?![a-z])/i
+// Invite links, "Can see" and "Can help" (src/shareLink.js grammar). The shell
+// keeps the last one that opened the app until the UI takes it
+// ('shell:link:take'), so a link from a cold start waits for the UI to load,
+// and one that arrives while the app runs is also announced with a
+// 'link:invite' event.
+const INVITE_LINK_RE = /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/(see|help)(?![a-z])/i
 let _pendingLink: string | null = null
 // Read once per process: after a remount getInitialURL returns the same link,
 // which must not reopen the join screen once the UI took it.
@@ -200,7 +201,7 @@ let _initialLink: Promise<void> | null = null
 function readInitialLink () {
   if (!_initialLink) {
     _initialLink = Linking.getInitialURL()
-      .then((url) => { if (url && SEE_LINK_RE.test(url)) _pendingLink = url })
+      .then((url) => { if (url && INVITE_LINK_RE.test(url)) _pendingLink = url })
       .catch(() => {})
   }
   return _initialLink
@@ -271,9 +272,9 @@ export default function Shell () {
   useEffect(() => {
     readInitialLink()
     const sub = Linking.addEventListener('url', ({ url }) => {
-      if (!url || !SEE_LINK_RE.test(url)) return
+      if (!url || !INVITE_LINK_RE.test(url)) return
       _pendingLink = url
-      if (webViewLoaded.current) emitEvent('link:see', { url })
+      if (webViewLoaded.current) emitEvent('link:invite', { url })
     })
     return () => sub.remove()
   }, [])

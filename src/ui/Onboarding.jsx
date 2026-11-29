@@ -37,7 +37,7 @@ export function Welcome ({ onStart, onFollow }) {
       </div>
       <div className='bottom'>
         <button className='btn' onClick={onStart}>Get started</button>
-        <button className='btn plain' onClick={onFollow}>Someone shared their day with me</button>
+        <button className='btn plain' onClick={onFollow}>Someone sent me a PearCare link</button>
         {/* "I already use PearCare on another phone" goes here, as a plain
             button, once device linking is built. */}
       </div>

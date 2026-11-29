@@ -71,6 +71,8 @@ function occurrencesOnDate (items, ymd) {
       seen.add(time)
       const o = { itemId: item.itemId, type: item.type, name: item.name, detail: item.detail || '', date: ymd, time, slot: slotOf(time) }
       if (Array.isArray(item.moves) && item.moves.length) o.moves = item.moves
+      // Which profile it belongs to, when the plan holds several (plan:get).
+      if (typeof item.care === 'string' && item.care) o.care = item.care
       out.push(o)
     }
   }

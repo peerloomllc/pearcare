@@ -54,3 +54,11 @@ test('someone who only follows opens on Shared with me and never sees setup', ()
   // With a profile, following changes nothing.
   assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'done', following: 1 }), { name: 'today' })
 })
+
+test('a helper with no profile of their own opens on Today', () => {
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: null, helping: 1 }), { name: 'today' })
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'help', helping: 0 }), { name: 'today' })
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'follow', following: 1, helping: 1 }), { name: 'today' })
+  // Part way through setting up their own reminders: back to setup.
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'who', helping: 1 }), { name: 'setup', step: 'who' })
+})

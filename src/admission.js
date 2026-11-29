@@ -14,9 +14,12 @@
 // unauthorized op at the same point in the log. Writer membership is consensus
 // state; peers that disagreed would fork.
 //
-// The owner's approval of a waiting helper (section 3b) is a UI step in the
-// sharing slice: an owner device decides there, then calls mintAddWriter. Until
-// sharing exists nothing hands out a care base key, so nobody can ask to join.
+// Helpers (section 3b, sharing slice step 4): an owner approves a waiting helper
+// in the app (src/helpers.js). Approving writes the helper's member row, which
+// carries their Autobase writer key, then appends the owner-signed addWriter
+// with `role: 'helper'`. On a care base mintAddWriter answers a pair hello only
+// for a writer key named on a current member row, so the hello path can repeat
+// an approval but never makes one: anyone else holding the link is declined.
 //
 // View bases (section 2) have no care member rows. There the owner devices are
 // the pubkeys in the signed share:meta.owners list (src/viewWire.js), and an
@@ -27,7 +30,7 @@
 
 const b4a = require('b4a')
 const { signValue, verifyValueWithSigner } = require('@peerloom/core/records')
-const { memberKey, roleOf } = require('./careWire')
+const { memberKey, roleOf, MEMBER_RANGE } = require('./careWire')
 const { META_KEY, isOwnerIn } = require('./viewWire')
 
 const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
@@ -58,12 +61,39 @@ async function ownerSigned (op, view, groupId, type) {
   return isOwner(view, op.by)
 }
 
+// The current member row naming this writer key, or null.
+async function memberForWriter (view, writerKey) {
+  try {
+    for await (const { value } of view.createReadStream(MEMBER_RANGE)) {
+      if (value && value.writerKey === writerKey && roleOf(value)) return value
+    }
+  } catch {}
+  return null
+}
+
+// The signed admission an owner device appends. `role: 'helper'` makes the
+// writer a non-indexer (admitWriter below); every peer reads it from the op.
+function signAddWriter (writerKey, { groupId, identity, role }) {
+  const me = b4a.toString(identity.publicKey, 'hex')
+  const op = { type: 'addWriter', pubkey: writerKey, by: me, groupId }
+  if (role === 'helper') op.role = 'helper'
+  return signValue(op, identity.secretKey)
+}
+
 // APPEND side: build the addWriter op for a paired joiner, or null to decline.
 // Runs on whichever writer received the joiner's pair hello.
+//   view base: an owner device admits the viewer (the link is the consent).
+//   care base: only a writer key already approved, i.e. named on a current
+//              member row; everyone else waits for the owner (src/helpers.js).
 async function mintAddWriter (writerKey, { base, groupId, identity }) {
   const me = b4a.toString(identity.publicKey, 'hex')
   if (!(await isOwner(base.view, me))) return null // a helper never admits anyone
-  return signValue({ type: 'addWriter', pubkey: writerKey, by: me, groupId }, identity.secretKey)
+  if (!(await shareMeta(base.view))) {
+    const member = await memberForWriter(base.view, writerKey)
+    if (!member) return null
+    return signAddWriter(writerKey, { groupId, identity, role: member.role })
+  }
+  return signAddWriter(writerKey, { groupId, identity })
 }
 
 // APPLY side: honour an addWriter only when a current owner signed it.
@@ -85,16 +115,24 @@ function mintRevokeWriter (writerKey, { groupId, identity }) {
   return signValue({ type: 'revokeWriter', pubkey: writerKey, by: me, groupId }, identity.secretKey)
 }
 
-// APPLY side: on a view base every admitted writer is the viewer (wire section
-// 2: admitted only so their identity is bound) and must NOT sign the view.
+// APPLY side: who signs (indexes) the base.
+//   view base: every admitted writer is the viewer (wire section 2: admitted
+//   only so their identity is bound) and must NOT sign the view.
 // As an indexer, each viewer device that ever joined became a co-signer, and
 // with most of them offline the owner's day: rows could not be confirmed
 // (seen in trace lines 2026-11-29: three emulator viewers as indexers on one
-// share). The owner's creating device stays the only indexer. Care bases keep
-// core's default until helpers land. Deterministic: decided from share:meta.
-async function admitWriter (_op, { view }) {
+// share). The owner's creating device stays the only indexer.
+//   care base: a helper writes but never signs, for the same reason (their
+//   phone being off must not hold up the owner's own log). The op says so with
+//   `role: 'helper'`, inside the owner's signature, which authorizeWriter has
+//   already checked. Any other admission (none exist yet; own devices later)
+//   keeps core's default, so care bases made before this are unchanged.
+// Deterministic: decided from share:meta and the signed op.
+async function admitWriter (op, { view }) {
   const meta = await shareMeta(view)
-  return meta ? { indexer: false } : { indexer: true }
+  if (meta) return { indexer: false }
+  if (op && op.role === 'helper') return { indexer: false }
+  return { indexer: true }
 }
 
-module.exports = { mintAddWriter, authorizeWriter, authorizeRevoke, mintRevokeWriter, admitWriter }
+module.exports = { mintAddWriter, authorizeWriter, authorizeRevoke, mintRevokeWriter, admitWriter, signAddWriter, memberForWriter }

@@ -27,9 +27,9 @@ const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare
 // careMethods and deviceLink keep module state (the personal base, the
 // recovery phrase), so the viewer's phone gets its own fresh copy of them.
 function freshMethods () {
-  for (const m of ['careMethods', 'follow', 'deviceLink']) delete require.cache[require.resolve('../src/' + m)]
+  for (const m of ['careMethods', 'follow', 'deviceLink', 'helpers', 'careProfiles']) delete require.cache[require.resolve('../src/' + m)]
   const out = { methods: require('../src/careMethods'), deviceLink: require('../src/deviceLink') }
-  for (const m of ['careMethods', 'follow', 'deviceLink']) delete require.cache[require.resolve('../src/' + m)]
+  for (const m of ['careMethods', 'follow', 'deviceLink', 'helpers', 'careProfiles']) delete require.cache[require.resolve('../src/' + m)]
   return out
 }
 const viewerPhone = freshMethods()

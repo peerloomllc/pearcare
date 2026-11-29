@@ -17,8 +17,10 @@ const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad
 const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 const dateWords = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 // Shown before any text is pasted, so the person knows what to look for.
-const LINK_HINT = 'https://peerloomllc.com/care/see#...'
-const looksLikeLink = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/see/i.test(String(s || '').trim())
+const LINK_HINT = 'https://peerloomllc.com/care/...'
+// A "Can see" or a "Can help" link (src/shareLink.js).
+const looksLikeLink = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/(see|help)/i.test(String(s || '').trim())
+const isHelpText = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/help/i.test(String(s || '').trim())
 
 // --- the people this phone follows ------------------------------------------
 
@@ -164,7 +166,8 @@ export function SharedWithMe ({ onAdd, onSetUp }) {
 // --- joining ------------------------------------------------------------------
 
 // Paste the link (skipped when it came from opening a link), then their own
-// name. Then straight to the cards.
+// name. A "Can see" link goes on to the cards; a "Can help" link (sharing
+// slice step 4) asks the owner and goes to Today, where the request waits.
 export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined }) {
   const [step, setStep] = useState(given ? 'name' : 'link')
   const [link, setLink] = useState(given || '')
@@ -174,7 +177,7 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
   const [scanning, setScanning] = useState(false)
 
   const toName = () => {
-    if (!looksLikeLink(link)) return setMsg('This is not a PearCare sharing link. It starts with peerloomllc.com/care/see. Check you copied all of it.')
+    if (!looksLikeLink(link)) return setMsg('This is not a PearCare invite link. It starts with peerloomllc.com/care. Check you copied all of it.')
     setMsg('')
     setStep('name')
   }
@@ -182,8 +185,9 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
     setBusy(true)
     setMsg('')
     try {
-      const r = await call('follow:join', { link: link.trim(), displayName: name })
-      onJoined(r)
+      const help = isHelpText(link)
+      const r = await call(help ? 'help:join' : 'follow:join', { link: link.trim(), displayName: name })
+      onJoined({ ...r, help })
     } catch (e) {
       setMsg(e.message)
       if (!given) setStep('link')
@@ -195,7 +199,7 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
     <div className='screen setup'>
       {step === 'link' && (
         <>
-          <h1>Someone shared their day with you</h1>
+          <h1>Open an invite</h1>
           <p>Scan the QR code on their phone, or paste the link they sent you.</p>
           <button className='btn' onClick={() => setScanning(true)}><QrCode size={26} />Scan their QR code</button>
           <Scanner open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => {
@@ -207,12 +211,20 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
           <textarea id='seelink' rows={4} value={link} autoComplete='off' autoCapitalize='off' spellCheck={false} placeholder={LINK_HINT} onChange={(e) => setLink(e.target.value)} style={{ boxSizing: 'border-box', fontSize: 18, wordBreak: 'break-all', resize: 'none' }} />
         </>
       )}
-      {step === 'name' && (
+      {step === 'name' && !isHelpText(link) && (
         <>
           <h1>What should they call you?</h1>
           <p>They see this name in their list of people who can see their day.</p>
           <input type='text' aria-label='Your name' value={name} autoComplete='off' placeholder='For example: Anna' onChange={(e) => setName(e.target.value)} />
           <p className='muted' style={{ marginTop: 16 }}>You can only see their day. You cannot change anything, and they can stop sharing at any time.</p>
+        </>
+      )}
+      {step === 'name' && isHelpText(link) && (
+        <>
+          <h1>They asked you to help</h1>
+          <p>What should they call you? They see this name when they decide.</p>
+          <input type='text' aria-label='Your name' value={name} autoComplete='off' placeholder='For example: Ben' onChange={(e) => setName(e.target.value)} />
+          <p className='muted' style={{ marginTop: 16 }}>Once they say yes, you see everything in their care log and can change it, such as marking pills taken. They can stop your help at any time.</p>
         </>
       )}
       {msg && <p className='banner'>{msg}</p>}
@@ -221,7 +233,7 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
           <button className='btn secondary' onClick={() => (step === 'name' && !given ? setStep('link') : onBack())}>Back</button>
           {step === 'link'
             ? <button className='btn' disabled={!link.trim()} onClick={toName}>Next</button>
-            : <button className='btn' data-haptic='success' disabled={busy || !name.trim()} onClick={join}>{busy ? 'Opening...' : 'See their day'}</button>}
+            : <button className='btn' data-haptic='success' disabled={busy || !name.trim()} onClick={join}>{busy ? 'Opening...' : isHelpText(link) ? 'Ask to help' : 'See their day'}</button>}
         </div>
         <div className='btn plain' aria-hidden='true' style={{ visibility: 'hidden' }} />
       </div>

@@ -79,7 +79,9 @@ const MIRROR_PREFIX = 'personal:'
 // Personal row families: profile:{profileId}, pref:{profileId},
 // view:{profileId}:{shareId} (the owner's list of viewers, wire section 4) and
 // follow:{shareId} (the shares this person follows, src/follow.js).
-const PERSONAL_TYPES = ['profile', 'pref', 'view', 'follow']
+// helper:{profileId}:{inv} (the owner's helper invites) and helping:{groupId}
+// (whom this person helps) were added 2026-11-29 (src/helpers.js).
+const PERSONAL_TYPES = ['profile', 'pref', 'view', 'follow', 'helper', 'helping']
 
 // A personal row is signed by one of the person's devices and carries v: 1.
 function validPersonalRow (v) {
@@ -92,6 +94,8 @@ function makeRecords () {
     pref: { validate: validPersonalRow },
     view: { validate: validPersonalRow },
     follow: { validate: validPersonalRow },
+    helper: { validate: validPersonalRow },
+    helping: { validate: validPersonalRow },
   }
 }
 

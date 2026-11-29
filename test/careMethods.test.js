@@ -65,7 +65,7 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
 
   await call('init', {})
   await call('device:provisionMnemonic', { mnemonic: null })
-  assert.deepEqual(await call('care:status', {}), { hasProfile: false, following: 0 })
+  assert.deepEqual(await call('care:status', {}), { hasProfile: false, following: 0, helping: 0, profiles: [], active: null })
   await assert.rejects(call('profile:create', { kind: 'pet' }), /only/)
 
   const { profileId, created } = await call('profile:create', { kind: 'self' })
@@ -263,8 +263,11 @@ test('on a real care base, an owner admission is honoured and a stranger one is 
   const wA = crypto.keyPair().publicKey
   const wB = crypto.keyPair().publicKey
   await base.append(signValue({ type: 'addWriter', pubkey: b4a.toString(wA, 'hex'), by: b4a.toString(stranger.publicKey, 'hex'), groupId }, stranger.secretKey))
-  await base.append(await admission.mintAddWriter(b4a.toString(wB, 'hex'), { base, groupId, identity: engine.identity }))
+  // The pair hello path declines a writer key nobody approved.
+  assert.equal(await admission.mintAddWriter(b4a.toString(wB, 'hex'), { base, groupId, identity: engine.identity }), null)
+  await base.append(admission.signAddWriter(b4a.toString(wB, 'hex'), { groupId, identity: engine.identity, role: 'helper' }))
   await base.update()
   assert.equal(await base.system.has(wA), false, 'stranger cannot admit')
   assert.equal(await base.system.has(wB), true, 'owner can admit')
+  assert.equal(base.system.indexers.length, 1, 'a helper writer does not index')
 })

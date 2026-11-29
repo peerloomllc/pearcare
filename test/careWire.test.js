@@ -148,3 +148,30 @@ test('applyCareOp: bootstrap, helper add, then helper removal stops its writes',
   await put('item:' + ITEM_ID, pill(helper, { name: 'Changed' }, Date.now() + 1))
   assert.equal(view.m.get('item:' + ITEM_ID).name, 'Blood pressure')
 })
+
+// Helpers (sharing slice step 4): the member row names their writer key.
+test('an owner sets a helper writer key; the helper cannot change it or its invite', () => {
+  const withKey = row(owner, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: 'e'.repeat(64), inv: 'ab'.repeat(16) })
+  assert.equal(wire.careDecision('member:' + HELPER, withKey, undefined, ctxFor(ownerMember)), 'accept')
+  const bad = row(owner, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: 'nope' })
+  assert.equal(wire.careDecision('member:' + HELPER, bad, undefined, ctxFor(ownerMember)), 'reject')
+  const badInv = row(owner, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, inv: 'xyz' })
+  assert.equal(wire.careDecision('member:' + HELPER, badInv, undefined, ctxFor(ownerMember)), 'reject')
+  const swap = row(helper, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: 'f'.repeat(64), inv: 'ab'.repeat(16) })
+  assert.equal(wire.careDecision('member:' + HELPER, swap, withKey, ctxFor(withKey)), 'reject')
+  const dropInv = row(helper, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: 'e'.repeat(64) })
+  assert.equal(wire.careDecision('member:' + HELPER, dropInv, withKey, ctxFor(withKey)), 'reject')
+  const rename = row(helper, { pubkey: HELPER, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: 'e'.repeat(64), inv: 'ab'.repeat(16), displayName: 'Ben' })
+  assert.equal(wire.careDecision('member:' + HELPER, rename, withKey, ctxFor(withKey)), 'accept')
+})
+
+test('a helper writes item and log rows; a removed helper writes nothing', () => {
+  assert.equal(wire.careDecision('item:' + ITEM_ID, pill(helper), undefined, ctxFor(helperMember)), 'accept')
+  const log = row(helper, { status: 'done', at: 1, by: HELPER })
+  assert.equal(wire.careDecision('log:20261129:' + ITEM_ID + ':0800', log, undefined, ctxFor(helperMember)), 'accept')
+  const gone = { ...helperMember, removed: true }
+  assert.equal(wire.careDecision('item:' + ITEM_ID, pill(helper), undefined, ctxFor(gone)), 'reject')
+  assert.equal(wire.careDecision('log:20261129:' + ITEM_ID + ':0800', log, undefined, ctxFor(gone)), 'reject')
+  // A waiting joiner has no member row at all.
+  assert.equal(wire.careDecision('log:20261129:' + ITEM_ID + ':0800', row(stranger, { status: 'done', at: 1, by: hex(stranger) }), undefined, ctxFor(undefined)), 'reject')
+})

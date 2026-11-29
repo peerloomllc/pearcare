@@ -20,7 +20,7 @@ const SCOPES = [
 const scopeWords = (s) => (SCOPES.find((x) => x.id === s.scope)?.label || '') + (s.scope === 'daily' && s.names ? ', with names' : '')
 
 // QR of the invite, on a white box so it scans in dark mode (PearList's QrImage).
-function QrImage ({ text, size = 220 }) {
+export function QrImage ({ text, size = 220 }) {
   const [url, setUrl] = useState(null)
   useEffect(() => {
     let alive = true

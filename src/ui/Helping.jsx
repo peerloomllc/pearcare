@@ -1,0 +1,325 @@
+// "Can help" (proposals/2026-11-29-sharing-slice.md step 4).
+//   Owner side: the requests waiting for an answer (on Today and in Settings >
+//   Sharing), the helper list with its invites and the invite panel.
+//   Helper side: where each request stands, and the people they help in Settings
+//   with "Remind me too".
+
+import { useCallback, useEffect, useState } from 'react'
+import { Check } from '@phosphor-icons/react'
+import { call, on, haptic } from './ipc.js'
+import { BottomSheet, Toggle } from './components.jsx'
+import { QrImage } from './Sharing.jsx'
+
+const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+const untilWords = (ms) => {
+  const d = new Date(ms)
+  const today = new Date()
+  const sameDay = d.toDateString() === today.toDateString()
+  return (sameDay ? 'today' : 'tomorrow') + ' at ' + timeWords(ms)
+}
+const nameOf = (h) => h.name || h.label || 'Someone'
+
+// help:list (owner), kept current while shown.
+export function useHelpers () {
+  const [list, setList] = useState(null)
+  const refresh = useCallback(async () => {
+    setList(await call('help:list', {}).catch(() => []))
+  }, [])
+  useEffect(() => {
+    refresh()
+    const offs = ['help:changed', 'group:updated', 'app:active'].map((ev) => on(ev, refresh))
+    const t = setInterval(refresh, 15_000)
+    return () => { offs.forEach((f) => f()); clearInterval(t) }
+  }, [refresh])
+  return [list, refresh]
+}
+
+// help:mine (helper), kept current while shown. When one turns into
+// "helping" or ends, onChange lets the app reload its profiles.
+export function useMyHelp (onChange) {
+  const [list, setList] = useState(null)
+  const refresh = useCallback(async () => {
+    const next = await call('help:mine', {}).catch(() => null)
+    if (!next) return
+    setList((cur) => {
+      if (cur && onChange && JSON.stringify(cur.map((x) => x.state)) !== JSON.stringify(next.map((x) => x.state))) setTimeout(onChange, 0)
+      return next
+    })
+  }, [onChange])
+  useEffect(() => {
+    refresh()
+    const offs = ['help:changed', 'group:updated', 'app:active', 'care:changed'].map((ev) => on(ev, refresh))
+    const t = setInterval(refresh, 5_000)
+    return () => { offs.forEach((f) => f()); clearInterval(t) }
+  }, [refresh])
+  return [list, refresh]
+}
+
+// Approve and Decline, side by side and the same size (DESIGN.md rule 6).
+function Answer ({ h, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const act = async (method) => {
+    setBusy(true)
+    await call(method, { inv: h.inv }).catch(() => {})
+    setBusy(false)
+    onDone && onDone(method)
+  }
+  return (
+    <div className='pair' style={{ marginTop: 12 }}>
+      <button className='btn' data-haptic='success' disabled={busy} onClick={() => act('help:approve')}>Approve</button>
+      <button className='btn secondary' disabled={busy} onClick={() => act('help:decline')}>Decline</button>
+    </div>
+  )
+}
+
+function WaitingCard ({ h, onDone }) {
+  return (
+    <section className='note' aria-label={nameOf(h) + ' wants to help'}>
+      <p className='voice' style={{ margin: 0 }}>{nameOf(h)} wants to help.</p>
+      {h.label && h.name && h.label !== h.name && <span className='due'>Invite made for {h.label}</span>}
+      <span className='due'>If you approve, they see everything in your care log and can change it.</span>
+      <Answer h={h} onDone={onDone} />
+    </section>
+  )
+}
+
+// Owner, on Today: the people waiting for an answer.
+export function HelpRequests () {
+  const [list, refresh] = useHelpers()
+  const waiting = (list || []).filter((h) => h.state === 'waiting')
+  if (!waiting.length) return null
+  return <>{waiting.map((h) => <WaitingCard key={h.inv} h={h} onDone={refresh} />)}</>
+}
+
+function sendHelpInvite (link) {
+  const text = 'I would like you to help me with PearCare. Open this link on your phone within a day: ' + link
+  return call('shell:share', { text, title: 'PearCare invite' }).catch(() => {})
+}
+
+// The invite on screen. When the person opens it, ask for the answer right
+// here; after Approve say so and close by itself.
+function HelpInvite ({ invite, onDone }) {
+  const who = invite.label || 'them'
+  const [list, refresh] = useHelpers()
+  const [approved, setApproved] = useState(false)
+  const me = (list || []).find((x) => x.inv === invite.inv)
+  useEffect(() => {
+    if (!approved) return undefined
+    haptic('success')
+    const t = setTimeout(onDone, 4000)
+    return () => clearTimeout(t)
+  }, [approved])
+  if (approved) {
+    return (
+      <div style={{ textAlign: 'center' }}>
+        <div className='disc' style={{ width: 76, height: 76, margin: '8px auto 12px' }}><Check size={40} weight='bold' /></div>
+        <p style={{ fontWeight: 700 }}>{me ? nameOf(me) : who} can help now.</p>
+        <button className='btn' onClick={onDone}>Done</button>
+      </div>
+    )
+  }
+  if (me && me.state === 'waiting') {
+    return (
+      <>
+        <p style={{ textAlign: 'center', fontWeight: 700 }}>{nameOf(me)} wants to help.</p>
+        <p style={{ textAlign: 'center' }}>If you approve, they see everything in your care log and can change it.</p>
+        <Answer h={me} onDone={(m) => { refresh(); if (m === 'help:approve') setApproved(true); else onDone() }} />
+      </>
+    )
+  }
+  return (
+    <>
+      <p style={{ textAlign: 'center' }}>Ask {who} to scan this with their phone camera, or send them the link. It works for one person, until {untilWords(invite.expiresAt)}.</p>
+      <QrImage text={invite.link} />
+      <button className='btn' onClick={() => sendHelpInvite(invite.link)}>Send the invite</button>
+      <button className='btn plain' data-haptic='success' onClick={onDone}>Done</button>
+    </>
+  )
+}
+
+function NewHelper ({ myName, onNamed, onMade }) {
+  const [label, setLabel] = useState('')
+  const askName = !String(myName || '').trim()
+  const [me, setMe] = useState('')
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const make = async () => {
+    if (askName && !me.trim()) return setMsg('Please type your first name, so they know who asked.')
+    if (!label.trim()) return setMsg('Please type who this is for.')
+    setBusy(true)
+    try {
+      if (askName) { await call('profile:update', { name: me.trim() }); onNamed && onNamed() }
+      onMade(await call('help:create', { label }))
+    } catch (e) { setMsg(e.message) }
+    setBusy(false)
+  }
+  return (
+    <>
+      <p className='banner' style={{ textAlign: 'center' }}>They will see everything in this profile and can change it.</p>
+      <p className='muted'>For example, they can mark your pills taken and change your plan. You approve them before they can.</p>
+      {askName && (
+        <>
+          <label htmlFor='helpme'>Your first name</label>
+          <input id='helpme' type='text' value={me} autoComplete='off' placeholder='For example: Rose' onChange={(e) => setMe(e.target.value)} />
+        </>
+      )}
+      <label htmlFor='helpwho'>Who is this for?</label>
+      <input id='helpwho' type='text' value={label} autoComplete='off' placeholder='For example: Ben' onChange={(e) => setLabel(e.target.value)} />
+      {msg && <p className='banner'>{msg}</p>}
+      <button className='btn' data-haptic='success' disabled={busy} onClick={make}>Make the invite</button>
+    </>
+  )
+}
+
+// Owner, in Settings > Sharing: helpers and invites.
+export function HelperList ({ myName, onNamed }) {
+  const [list, refresh] = useHelpers()
+  const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', invite }
+  const [stopping, setStopping] = useState(null)
+  const close = () => { setSheet(null); refresh() }
+  const stop = async () => {
+    const h = stopping
+    setStopping(null)
+    await call('help:remove', { inv: h.inv }).catch(() => {})
+    refresh()
+  }
+  return (
+    <>
+      <p className='muted'>Helpers see everything and can change it, such as marking your pills taken.</p>
+      {(list || []).map((h) => (
+        <div className='card' key={h.inv}>
+          {h.state === 'waiting' && (
+            <>
+              <div style={{ fontWeight: 700 }}>{nameOf(h)} wants to help</div>
+              <Answer h={h} onDone={refresh} />
+            </>
+          )}
+          {h.state === 'helping' && (
+            <>
+              <div style={{ fontWeight: 700 }}>{nameOf(h)}</div>
+              <div className='muted'>Helping</div>
+              <button className='btn danger' style={{ marginBottom: 0 }} onClick={() => setStopping(h)}>Stop helping</button>
+            </>
+          )}
+          {h.state === 'open' && (
+            <>
+              <div style={{ fontWeight: 700 }}>{h.label || 'Someone'}</div>
+              <div className='muted'>Has not opened the invite yet. It works until {untilWords(h.expiresAt)}.</div>
+              <div className='pair' style={{ marginTop: 12 }}>
+                <button className='btn secondary' onClick={() => setSheet({ mode: 'invite', invite: h })}>Show invite</button>
+                <button className='btn danger' onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }}>Cancel it</button>
+              </div>
+            </>
+          )}
+          {h.state === 'expired' && (
+            <>
+              <div style={{ fontWeight: 700 }}>{h.label || 'Someone'}</div>
+              <div className='muted'>The invite ran out before they opened it.</div>
+              <button className='btn secondary' style={{ marginBottom: 0 }} onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }}>Remove</button>
+            </>
+          )}
+        </div>
+      ))}
+      <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone help</button>
+
+      <BottomSheet open={!!sheet} onClose={close} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.invite.label || 'them') : 'Let someone help'}>
+        {sheet?.mode === 'new' && <NewHelper myName={myName} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: 'invite', invite: made }) }} />}
+        {sheet?.mode === 'invite' && <HelpInvite invite={sheet.invite} onDone={close} />}
+      </BottomSheet>
+
+      <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop ' + (stopping ? nameOf(stopping) : 'them') + ' helping?'}>
+        <p style={{ textAlign: 'center' }}>They can no longer change anything. They keep what they already saw.</p>
+        <p className='muted' style={{ textAlign: 'center' }}>For now their phone can still receive new entries. A later PearCare update will stop that too.</p>
+        <button className='btn danger solid' data-haptic='warn' onClick={stop}>Yes, stop</button>
+        <button className='btn secondary' onClick={() => setStopping(null)}>No, keep them</button>
+      </BottomSheet>
+    </>
+  )
+}
+
+// Helper, on Today: requests that are not "helping" yet, or have ended.
+const ENDED = {
+  declined: (n) => n + ' said no.',
+  expired: () => 'This invite ran out before it reached their phone. Ask them for a new one.',
+  used: () => 'Someone else already used this invite. Ask them for a new one.',
+  gone: () => 'This invite was cancelled. Ask them for a new one.',
+  removed: (n) => n + ' stopped your help. You can no longer change anything.',
+}
+export function MyHelpCards ({ onChange }) {
+  const [list, refresh] = useMyHelp(onChange)
+  const shown = (list || []).filter((h) => h.state !== 'helping')
+  if (!shown.length) return null
+  const remove = async (h) => {
+    await call('help:leave', { groupId: h.groupId }).catch(() => {})
+    await refresh()
+    onChange && onChange()
+  }
+  return (
+    <>
+      {shown.map((h) => {
+        const n = h.name || 'They'
+        return (
+          <section className='note' key={h.groupId} aria-label={'Helping ' + (h.name || 'someone')}>
+            {h.state === 'waiting' && (
+              <>
+                <p className='voice' style={{ margin: 0 }}>Waiting for {h.name || 'them'} to say yes.</p>
+                <span className='due'>Both phones need to be online. This can take a minute.</span>
+                <button className='btn plain' style={{ margin: 0 }} onClick={() => remove(h)}>Cancel my request</button>
+              </>
+            )}
+            {h.state !== 'waiting' && (
+              <>
+                <p style={{ margin: 0 }}>{(ENDED[h.state] || ENDED.gone)(n)}</p>
+                <button className='btn danger' data-haptic='warn' style={{ margin: 0 }} onClick={() => remove(h)}>Remove</button>
+              </>
+            )}
+          </section>
+        )
+      })}
+    </>
+  )
+}
+
+// Helper, in Settings: the people they help, with "Remind me too".
+export function PeopleIHelp ({ onChange }) {
+  const [list, refresh] = useMyHelp(onChange)
+  const [leaving, setLeaving] = useState(null)
+  const helping = (list || []).filter((h) => h.state === 'helping')
+  if (!helping.length) return null
+  const setRemind = async (h, v) => {
+    if (v) await call('shell:notifications:request', {}).catch(() => {})
+    await call('remind:set', { id: h.id, on: v }).catch(() => {})
+    await refresh()
+    call('shell:reminders:sync', {}).catch(() => {})
+    onChange && onChange()
+  }
+  const leave = async () => {
+    const h = leaving
+    setLeaving(null)
+    await call('help:leave', { groupId: h.groupId }).catch(() => {})
+    await refresh()
+    call('shell:reminders:sync', {}).catch(() => {})
+    onChange && onChange()
+  }
+  return (
+    <>
+      <h2>People I help</h2>
+      {helping.map((h) => (
+        <div className='card' key={h.groupId}>
+          <div style={{ fontWeight: 700 }}>{h.name || 'Someone'}</div>
+          <div className='setting-row'>
+            <span>Remind me too</span>
+            <Toggle on={h.remind} onChange={(v) => setRemind(h, v)} label={'Remind me too, for ' + (h.name || 'them')} />
+          </div>
+          <p className='muted' style={{ marginTop: 0 }}>{h.remind ? 'This phone rings for their reminders too.' : 'Only their phone rings. Turn this on to get their reminders here too.'}</p>
+          <button className='btn plain' style={{ marginBottom: 0 }} onClick={() => setLeaving(h)}>Stop helping {h.name || 'them'}</button>
+        </div>
+      ))}
+      <BottomSheet open={!!leaving} onClose={() => setLeaving(null)} title={'Stop helping ' + (leaving?.name || 'them') + '?'}>
+        <p style={{ textAlign: 'center' }}>Their care log goes from this phone. To help again you need a new invite from them.</p>
+        <button className='btn danger solid' data-haptic='warn' onClick={leave}>Yes, stop</button>
+        <button className='btn secondary' onClick={() => setLeaving(null)}>No, keep helping</button>
+      </BottomSheet>
+    </>
+  )
+}

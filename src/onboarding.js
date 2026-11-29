@@ -29,10 +29,14 @@ function stepProgress (step, steps) {
 // setup (or set up before this flow existed, so nothing is stored) goes
 // straight to Today and never sees the welcome again. Someone with no profile
 // who follows a person (or chose to) opens on "Shared with me", unless they
-// were part way through setting up their own reminders.
-function startScreen ({ hasProfile, stored, following = 0 }) {
+// were part way through setting up their own reminders. Someone with no
+// profile who helps a person opens on Today, which shows that person.
+function startScreen ({ hasProfile, stored, following = 0, helping = 0 }) {
   if (!hasProfile) {
     if (SETUP_STEPS.includes(stored)) return { name: 'setup', step: 'who' }
+    // Someone who helps (or asked to help) another person, with no profile of
+    // their own: Today shows that person.
+    if (helping > 0 || stored === 'help') return { name: 'today' }
     if (following > 0 || stored === 'follow') return { name: 'shared' }
     if (stored === 'tour') return { name: 'welcome', tour: true }
     return { name: 'welcome' }

@@ -2,6 +2,53 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Helpers: invite, owner approval, writers that never index
+Tier: T3 (implements wire sections 3b, 4, 5 and 7; amendments recorded in the
+proposal)
+Context: sharing slice step 4. A helper needs the care base key (they edit the
+real plan), but must write nothing until the owner says yes, and one link must
+admit one person. Core's pair hello carries only a writer key, so the owner
+cannot tell from it who is asking or which invite they used.
+Choice:
+- Link `/care/help#...` (fragment, like the see link) with `inv`, usable for
+  24 hours. The joiner mounts the care base, then asks over an app Protomux
+  channel `pearcare/help/1` on the existing swarm connection with a request
+  signed by its identity, naming its writer key, the invite and its name.
+  No core change.
+- The owner's device keeps each invite as a personal row
+  `helper:{profileId}:{inv}`. The first valid request binds it; other people
+  get "used", late ones "expired" (src/helpWire.js, pure).
+- Approve writes the helper's member row (role helper, `writerKey`, `inv`),
+  then appends the owner-signed addWriter with `role: 'helper'`. The hello
+  path on a care base now mints only for a writer key named on a current
+  member row, so it can repeat an approval and never makes one. Before this
+  the owner device minted for any hello on a care base; nothing handed out
+  care keys then, so nothing relied on it.
+- `admitWriter` makes `role: 'helper'` admissions non-indexers (deterministic:
+  the role is inside the owner's signature). Admissions without a role keep
+  core's default, so existing care bases are unchanged.
+- The helper sees the person as a second profile (`helping:{groupId}` row,
+  device-local active choice, a switcher only with two or more). Item and log
+  methods take an optional `care` id; a notification tap carries only the
+  item, so log:mark finds the profile by item. Helper reminders are off until
+  "Remind me too" (device-local `remind:local`), worded for the helper.
+- "Stop helping" marks the member row removed and appends revokeWriter. The
+  fresh care base (wire section 8) is step 5; the confirm sheet says the
+  person's phone can still receive new entries until then.
+- The owner device refreshes its view bases a moment after any care base
+  update, so a pill a helper marks reaches viewers without the owner opening
+  the app.
+Alternatives: change core so the pair hello carries a signed payload (rejected:
+core is shared by the suite and this works without it); put requests in the
+care base (impossible, the joiner is not a writer); a pending list in
+mintAddWriter keyed by writer key only (rejected: no name and no way to bind
+the invite, so single use could not be enforced).
+Consequences: only the owner device that receives a request knows about it
+until its personal base row reaches the person's other devices (none yet). A
+helper who leaves on their own phone stays a member on the owner's list until
+the owner taps Stop helping. No notification tells the owner a request is
+waiting; it shows on Today and in Settings when the app is open.
+
 ## 2026-11-29 - Viewers are writers but never indexers
 Tier: T3 (consensus rule on view bases)
 Context: the viewer is admitted to a view base only so their identity is bound
