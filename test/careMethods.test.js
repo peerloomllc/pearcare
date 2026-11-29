@@ -45,7 +45,9 @@ function driver (dir) {
     }
     throw new Error('timed out: ' + method)
   }
-  return { engine, call }
+  // Events the worklet sends out, e.g. the minted recovery phrase.
+  const events = (name) => responses.filter((x) => x.event === name).map((x) => x.data)
+  return { engine, call, events }
 }
 
 test('one person, one phone: profile, pills, log and today', async (t) => {
@@ -60,6 +62,7 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
   })
 
   await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
   assert.deepEqual(await call('care:status', {}), { hasProfile: false })
   await assert.rejects(call('profile:create', { kind: 'pet' }), /only/)
 
@@ -127,16 +130,96 @@ test('the profile and plan survive a restart', async (t) => {
   deviceLink._resetForTest()
   let d = driver(dir)
   await d.call('init', {})
+  await d.call('device:provisionMnemonic', { mnemonic: null })
   await d.call('profile:create', { kind: 'self', name: 'Rose' })
   await d.call('pref:set', { voice: 'caring' })
   await d.call('item:add', { name: 'Heart pill', schedule: { times: ['08:00'] } })
+  const minted = d.events('deviceLink:mnemonic').map((e) => e.mnemonic)
+  assert.equal(minted.length, 1)
   await stop(d.engine)
 
   d = driver(dir)
   t.after(() => stop(d.engine))
   await d.call('init', {})
+  await d.call('device:provisionMnemonic', { mnemonic: minted[0] })
   const st = await d.call('care:status', {})
   assert.equal(st.name, 'Rose')
   assert.equal(st.pref.voice, 'caring')
   assert.equal((await d.call('item:list', {})).length, 1)
+})
+
+// Open the engine's localDb after the run and look for anything phrase-shaped.
+async function localDbRows (engine) {
+  const out = []
+  for await (const { key, value } of engine.localDb.createReadStream()) out.push([key, JSON.stringify(value)])
+  return out
+}
+
+test('the recovery phrase goes to the shell, never into localDb', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-phrase-'))
+  deviceLink._resetForTest()
+  const { engine, call, events } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('profile:create', { kind: 'self' })
+  const [{ mnemonic }] = events('deviceLink:mnemonic')
+  assert.equal(mnemonic.split(' ').length >= 12, true)
+  for (const [k, v] of await localDbRows(engine)) assert.ok(!v.includes(mnemonic), 'phrase found in localDb row ' + k)
+})
+
+test('a phrase left in localDb by an older build moves to the shell and is deleted', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-legacy-'))
+  deviceLink._resetForTest()
+  const { engine, call, events } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  const legacy = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+  await engine.localDb.put('deviceLink:mnemonic', { mnemonic: legacy, createdAt: 1 })
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('care:status', {})
+  assert.deepEqual(events('deviceLink:mnemonic').map((e) => e.mnemonic), [legacy])
+  assert.equal(await engine.localDb.get('deviceLink:mnemonic'), null)
+})
+
+test('unreadable secure storage: setup still works and no new phrase is made', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-unreadable-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const stop = async (engine) => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+  }
+  deviceLink._resetForTest()
+  let d = driver(dir)
+  await d.call('init', {})
+  await d.call('device:provisionMnemonic', { mnemonic: null, storeReadable: false })
+  await d.call('profile:create', { kind: 'self', name: 'Rose' })
+  await d.call('pref:set', { voice: 'nagging' })
+  assert.equal((await d.call('care:status', {})).name, 'Rose')
+  assert.equal(d.events('deviceLink:mnemonic').length, 0)
+  await stop(d.engine)
+
+  // Next boot the keystore works: the rows kept on the phone go into the base.
+  d = driver(dir)
+  t.after(() => stop(d.engine))
+  await d.call('init', {})
+  await d.call('device:provisionMnemonic', { mnemonic: null })
+  const st = await d.call('care:status', {})
+  assert.equal(st.pref.voice, 'nagging')
+  assert.equal(d.events('deviceLink:mnemonic').length, 1)
+  // republishMirror is what put the rows kept on the phone into the new base.
+  const put = []
+  await deviceLink.republishMirror(d.engine.localDb, { enable: async () => {}, putRecord: async (type, key) => { put.push(type + ' ' + key.split(':')[0]) } })
+  assert.deepEqual(put.sort(), ['pref pref', 'profile profile'])
 })

@@ -11,7 +11,7 @@ const { newEntityId } = require('@peerloom/core/ids')
 const wire = require('./careWire')
 const { occurrencesOnDate, addDays } = require('./schedule')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
-const { putPersonal, getPersonal, listPersonal, getDeviceLink } = require('./deviceLink')
+const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic } = require('./deviceLink')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 
@@ -88,6 +88,12 @@ async function prefFor (ctx, profileId) {
 // --- methods --------------------------------------------------------------
 
 const methods = {
+  // Boot: the shell hands in what secure storage holds (see deviceLink.js).
+  'device:provisionMnemonic': async ({ mnemonic = null, storeReadable = true } = {}) => {
+    const had = provisionMnemonic(mnemonic, storeReadable)
+    return { had, storeReadable: storeReadable !== false }
+  },
+
   // Is there a profile yet, and what does the UI need to show it.
   'care:status': async (_args, ctx) => {
     await getDeviceLink(ctx).catch(() => null)

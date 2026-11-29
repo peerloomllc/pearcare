@@ -17,6 +17,7 @@ import { Asset } from 'expo-asset'
 import * as FileSystem from 'expo-file-system/legacy'
 import * as Haptics from 'expo-haptics'
 import * as Notifications from 'expo-notifications'
+import * as SecureStore from 'expo-secure-store'
 import { excludeFromBackup } from '../modules/backup-exclusion'
 import {
   setupNotifications, notificationsGranted, requestNotifications, exactAlarmStatus,
@@ -67,6 +68,31 @@ Notifications.setNotificationHandler({
   }),
 })
 
+// --- the recovery phrase lives in the OS keystore ---------------------------
+// The worklet cannot reach secure storage, so the shell owns it (as PearList):
+// at boot it hands the stored phrase in ('device:provisionMnemonic'), and when
+// the worklet mints a new one it sends it out as a 'deviceLink:mnemonic' event,
+// which is written here. A read that fails is reported as unreadable, which is
+// not "no phrase": the worklet then refuses to mint a replacement identity.
+const MNEMONIC_STORE_KEY = 'pearcare.deviceLink.mnemonic'
+async function loadStoredMnemonic (): Promise<{ readable: boolean, mnemonic: string | null }> {
+  try {
+    return { readable: true, mnemonic: await SecureStore.getItemAsync(MNEMONIC_STORE_KEY) }
+  } catch (e: any) {
+    console.warn('[pearcare] recovery phrase not readable: ' + (e?.message ?? String(e)))
+    return { readable: false, mnemonic: null }
+  }
+}
+async function storeMnemonic (mnemonic: string) {
+  try {
+    // Readable after the first unlock (so a background start works), never in
+    // an iCloud or Android backup.
+    await SecureStore.setItemAsync(MNEMONIC_STORE_KEY, mnemonic, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY })
+  } catch (e: any) {
+    console.warn('[pearcare] recovery phrase not stored: ' + (e?.message ?? String(e)))
+  }
+}
+
 async function startWorklet (): Promise<string | null> {
   if (_workletStarted) return _initError
   _workletStarted = true
@@ -90,6 +116,10 @@ async function startWorklet (): Promise<string | null> {
       try {
         const msg = JSON.parse(line)
         if (msg.id != null && _pending.has(msg.id)) { _pending.get(msg.id)!(msg); _pending.delete(msg.id) }
+        else if (msg.event === 'deviceLink:mnemonic') {
+          // Never forwarded to the WebView.
+          if (typeof msg.data?.mnemonic === 'string') storeMnemonic(msg.data.mnemonic)
+        }
         else if (msg.event) emitEvent(msg.event, msg.data)
       } catch {}
     }
@@ -102,6 +132,13 @@ async function startWorklet (): Promise<string | null> {
   try { await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory! + APP_STORE_DIR, { intermediates: true }) } catch {}
   await excludeFromBackup(`${dataDir}/${APP_STORE_DIR}`)
   const initRes = await callRaw('init', { dataDir })
+  // Before anything can start the personal base (care:status, the tap drain).
+  try {
+    const stored = await loadStoredMnemonic()
+    await callRaw('device:provisionMnemonic', { mnemonic: stored.mnemonic, storeReadable: stored.readable })
+  } catch (e: any) {
+    console.warn('[pearcare] recovery phrase not provisioned: ' + (e?.message ?? String(e)))
+  }
   _initDone = !initRes?.error
   if (initRes?.error) _initError = `dataDir=${dataDir}\n${String(initRes.error)}`
   return _initError
