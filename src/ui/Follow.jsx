@@ -5,11 +5,12 @@
 // sees the same cards at the bottom of Today.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, Plus } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, Plus, QrCode } from '@phosphor-icons/react'
 import { call, on } from './ipc.js'
 import { BottomSheet } from './components.jsx'
 import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
+import Scanner from './Scanner.jsx'
 
 const pad2 = (n) => String(n).padStart(2, '0')
 const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) }
@@ -170,6 +171,7 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
   const [name, setName] = useState(defaultName)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [scanning, setScanning] = useState(false)
 
   const toName = () => {
     if (!looksLikeLink(link)) return setMsg('This is not a PearCare sharing link. It starts with peerloomllc.com/care/see. Check you copied all of it.')
@@ -194,7 +196,13 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
       {step === 'link' && (
         <>
           <h1>Someone shared their day with you</h1>
-          <p>They sent you a link. Copy it, then press and hold in the box below and choose Paste.</p>
+          <p>Scan the QR code on their phone, or paste the link they sent you.</p>
+          <button className='btn' onClick={() => setScanning(true)}><QrCode size={26} />Scan their QR code</button>
+          <Scanner open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => {
+            setScanning(false)
+            setLink(txt)
+            if (looksLikeLink(txt)) { setMsg(''); setStep('name') } else setMsg('That QR code is not a PearCare invite.')
+          }} />
           <label htmlFor='seelink'>Their link</label>
           <textarea id='seelink' rows={4} value={link} autoComplete='off' autoCapitalize='off' spellCheck={false} placeholder={LINK_HINT} onChange={(e) => setLink(e.target.value)} style={{ boxSizing: 'border-box', fontSize: 18, wordBreak: 'break-all', resize: 'none' }} />
         </>
