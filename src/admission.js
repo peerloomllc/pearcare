@@ -1,0 +1,76 @@
+// Care base writer admission and removal (wire protocol sections 3b, 5 and 8).
+// Plugged into the @peerloom/core engine as mintAddWriter (append side) and
+// authorizeWriter / authorizeRevoke (apply side). Same shape as PearPetal's
+// src/admission.js (proposals there: 2026-07-09-addwriter-gating.md).
+//
+// The problem: every writer of an Autobase can append addWriter, so without a
+// gate a helper could admit a third person to someone's care base. The rule: only
+// an OWNER device may admit or remove a writer, proven by that device's
+// signature over the exact writer key and this group. A helper mints nothing and
+// cannot forge an owner's signature.
+//
+// The apply-side checks are DETERMINISTIC: they read only replicated view state
+// (the signed member rows, already checked by careWire), so every peer drops an
+// unauthorized op at the same point in the log. Writer membership is consensus
+// state; peers that disagreed would fork.
+//
+// The owner's approval of a waiting helper (section 3b) is a UI step in the
+// sharing slice: an owner device decides there, then calls mintAddWriter. Until
+// sharing exists nothing hands out a care base key, so nobody can ask to join.
+//
+// Only care bases exist so far. A base with no owner member row (a future view
+// base, section 2) admits nobody through these hooks; the view base slice must
+// add its own rule here.
+
+const b4a = require('b4a')
+const { signValue, verifyValueWithSigner } = require('@peerloom/core/records')
+const { memberKey, roleOf } = require('./careWire')
+
+const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
+
+async function isOwner (view, pubkey) {
+  if (!isHex64(pubkey)) return false
+  let row = null
+  try { row = (await view.get(memberKey(pubkey)))?.value ?? null } catch {}
+  return roleOf(row) === 'owner'
+}
+
+// A signed op naming a writer key, bound to this group, signed by a current owner.
+async function ownerSigned (op, view, groupId, type) {
+  if (!(op &&
+    op.type === type &&
+    isHex64(op.pubkey) &&               // the target's WRITER CORE key
+    isHex64(op.by) &&                   // the signing owner's identity key
+    op.groupId === groupId &&           // no replay into another base
+    verifyValueWithSigner(op, 'by'))) return false
+  return isOwner(view, op.by)
+}
+
+// APPEND side: build the addWriter op for a paired joiner, or null to decline.
+// Runs on whichever writer received the joiner's pair hello.
+async function mintAddWriter (writerKey, { base, groupId, identity }) {
+  const me = b4a.toString(identity.publicKey, 'hex')
+  if (!(await isOwner(base.view, me))) return null // a helper never admits anyone
+  return signValue({ type: 'addWriter', pubkey: writerKey, by: me, groupId }, identity.secretKey)
+}
+
+// APPLY side: honour an addWriter only when a current owner signed it.
+async function authorizeWriter (op, { view, groupId }) {
+  return ownerSigned(op, view, groupId, 'addWriter')
+}
+
+// APPLY side: honour a revokeWriter only when a current owner signed it. Core
+// ignores revokeWriter entirely without this hook.
+async function authorizeRevoke (op, { view, groupId }) {
+  return ownerSigned(op, view, groupId, 'revokeWriter')
+}
+
+// The op an owner device appends to remove a writer (helper removal, section 8).
+// Removing a helper also starts a fresh care base (section 8); that move is the
+// sharing slice's job, this only cuts off writing.
+function mintRevokeWriter (writerKey, { groupId, identity }) {
+  const me = b4a.toString(identity.publicKey, 'hex')
+  return signValue({ type: 'revokeWriter', pubkey: writerKey, by: me, groupId }, identity.secretKey)
+}
+
+module.exports = { mintAddWriter, authorizeWriter, authorizeRevoke, mintRevokeWriter }

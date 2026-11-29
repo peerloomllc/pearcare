@@ -2,6 +2,21 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Only owner devices admit or remove care base writers
+Tier: T3 (implements wire protocol sections 3b, 5 and 8, approved 2026-11-28)
+Context: any Autobase writer can append addWriter, so a helper could have let a
+third person into someone's care base. Core ignores revokeWriter unless the app
+opts in.
+Choice: `src/admission.js`, PearPetal's pattern keyed on PearCare's roles. An
+addWriter or revokeWriter op counts only when it names a writer key, is bound
+to this group and is signed by a current owner (a member row with role owner,
+not removed). Helpers mint nothing. Wired into the engine in `src/bare.js`.
+Checked on a real care base in tests (stranger-signed admission dropped,
+owner-signed honoured) plus unit tests for each rejection.
+Not yet: the owner's approval screen for a waiting helper and the fresh-base
+move on helper removal; both belong to the sharing slice. A base with no owner
+rows (a future view base) admits nobody until that slice adds its rule.
+
 ## 2026-11-29 - Movement items carry their own prompts
 Tier: T2 (additive wire field)
 Context: slice 1 rotated five built-in movement prompts; people need to pick
