@@ -1,0 +1,222 @@
+// The viewer's side of "Can see" (proposals/2026-11-29-sharing-slice.md step 2):
+// the join screen for an invite link and the cards of the people this phone
+// follows. A person who only follows never sets up a profile; their tab bar
+// shows "Shared with me" in place of Today. A person with their own profile
+// sees the same cards at the bottom of Today.
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CheckSquare, Square, MinusSquare, Plus } from '@phosphor-icons/react'
+import { call, on } from './ipc.js'
+import { BottomSheet } from './components.jsx'
+import { colors as c } from './theme.js'
+import { entryState, lastUpdateWords } from '../followAlerts.js'
+
+const pad2 = (n) => String(n).padStart(2, '0')
+const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) }
+const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+const dateWords = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
+// Shown before any text is pasted, so the person knows what to look for.
+const LINK_HINT = 'https://peerloomllc.com/care/see#...'
+const looksLikeLink = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare)\/see/i.test(String(s || '').trim())
+
+// --- the people this phone follows ------------------------------------------
+
+// follow:list, kept current. When the list changes the shell resyncs the
+// alerts (lib/followAlerts.ts runs inside the reminder sync).
+export function useFollows () {
+  const [list, setList] = useState(null)
+  const last = useRef('')
+  const refresh = useCallback(async () => {
+    const next = await call('follow:list', { date: todayYmd() }).catch(() => null)
+    if (!next) return
+    setList(next)
+    const sig = JSON.stringify(next)
+    if (sig !== last.current) {
+      const first = last.current === ''
+      last.current = sig
+      if (!first || next.some((f) => f.alerts)) call('shell:reminders:sync', {}).catch(() => {})
+    }
+  }, [])
+  useEffect(() => {
+    refresh()
+    const offs = ['group:updated', 'app:active', 'care:changed'].map((ev) => on(ev, refresh))
+    // A new day, and the "not yet" lines moving on, without a tap.
+    const t = setInterval(refresh, 60_000)
+    return () => { offs.forEach((f) => f()); clearInterval(t) }
+  }, [refresh])
+  return [list, refresh]
+}
+
+function EntryRow ({ e }) {
+  const done = e.status === 'done'
+  const skipped = e.status === 'skipped'
+  const Icon = done ? CheckSquare : skipped ? MinusSquare : Square
+  const state = entryState(e, timeWords)
+  return (
+    <div className={'list-row' + (done ? ' done' : skipped ? ' skipped' : '')} style={{ cursor: 'default', padding: '12px 0' }} aria-label={e.label + ': ' + state}>
+      <Icon size={30} weight='regular' color={done ? c.primary : c.text.secondary} style={{ flexShrink: 0 }} />
+      <span className='label'><span className='name'>{e.label}</span></span>
+      <span className='when'>{state}</span>
+    </div>
+  )
+}
+
+// One followed person, as a note on the fridge.
+function FollowCard ({ f, onRemove, onStop }) {
+  const name = f.ownerName || 'Someone'
+  const last = lastUpdateWords(f.lastUpdate, { timeWords, dateWords })
+  return (
+    <section className='note' aria-label={name}>
+      <h2 style={{ margin: 0 }}>{name}</h2>
+      {f.revoked && (
+        <>
+          <p style={{ margin: 0 }}>No longer shared. {name} stopped sharing their day with you.</p>
+          <button className='btn danger' data-haptic='warn' style={{ margin: 0 }} onClick={() => onRemove(f)}>Remove</button>
+        </>
+      )}
+      {!f.revoked && !f.joined && (
+        <p className='muted' style={{ margin: 0 }}>Waiting for {name === 'Someone' ? 'their' : name + "'s"} phone. This can take a minute while both phones are online.</p>
+      )}
+      {!f.revoked && f.joined && !f.today && (
+        <p className='muted' style={{ margin: 0 }}>Nothing from their phone yet today.</p>
+      )}
+      {!f.revoked && f.today && f.today.length === 0 && (
+        <p className='muted' style={{ margin: 0 }}>Nothing due today.</p>
+      )}
+      {!f.revoked && f.today && f.today.length > 0 && (
+        <div>{f.today.map((e, i) => <EntryRow key={e.slot + ':' + i} e={e} />)}</div>
+      )}
+      {f.joined && !f.revoked && <span className='due'>Last update from their phone: {last || 'none yet'}</span>}
+      {!f.revoked && f.alerts && f.alerts.pills && (
+        <span className='due'>You are told if a pill is not marked {graceWords(f.alerts.graceMinutes)} after its time.</span>
+      )}
+      {!f.revoked && <button className='btn plain' style={{ margin: 0 }} onClick={() => onStop(f)}>Stop seeing their day</button>}
+    </section>
+  )
+}
+
+function graceWords (min) {
+  const m = Number.isInteger(min) ? min : 120
+  if (m % 60 === 0) return m === 60 ? '1 hour' : (m / 60) + ' hours'
+  return m + ' minutes'
+}
+
+// The cards plus the confirm sheet and, on "Shared with me", the notifications
+// banner (Today has its own).
+export function FollowList ({ list, refresh, askNotifications = true }) {
+  const [stopping, setStopping] = useState(null)
+  const [notifOk, setNotifOk] = useState(true)
+  const wantsAlerts = askNotifications && (list || []).some((f) => !f.revoked && f.alerts && f.alerts.pills)
+  useEffect(() => {
+    if (!wantsAlerts) return
+    call('shell:notifications:status', {}).then((r) => setNotifOk(!!r?.granted)).catch(() => {})
+  }, [wantsAlerts])
+
+  const remove = async (f) => {
+    setStopping(null)
+    await call('follow:remove', { shareId: f.shareId }).catch(() => {})
+    await refresh()
+    call('shell:reminders:sync', {}).catch(() => {})
+  }
+
+  return (
+    <>
+      {wantsAlerts && !notifOk && (
+        <div className='banner'>
+          Notifications are off, so PearCare cannot tell you if a pill is not marked.
+          <button className='btn' onClick={async () => {
+            const r = await call('shell:notifications:request', {}).catch(() => null)
+            setNotifOk(!!r?.granted)
+          }}>Turn notifications on</button>
+        </div>
+      )}
+      {(list || []).map((f) => <FollowCard key={f.shareId} f={f} onRemove={remove} onStop={setStopping} />)}
+      <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop seeing ' + (stopping?.ownerName || 'their') + (stopping?.ownerName ? "'s day?" : ' day?')}>
+        <p style={{ textAlign: 'center' }}>Their day goes from this phone. To see it again you need a new link from them.</p>
+        <button className='btn danger solid' data-haptic='warn' onClick={() => remove(stopping)}>Yes, stop</button>
+        <button className='btn secondary' onClick={() => setStopping(null)}>No, keep it</button>
+      </BottomSheet>
+    </>
+  )
+}
+
+// The "Shared with me" screen: the home screen of someone who only follows.
+export function SharedWithMe ({ onAdd, onSetUp }) {
+  const [list, refresh] = useFollows()
+  return (
+    <div className='screen'>
+      <h1>Shared with me</h1>
+      {list === null && <p className='muted'>Loading...</p>}
+      {list && list.length === 0 && (
+        <section className='note'>
+          <p className='voice'>Nobody is sharing their day with you yet.</p>
+          <span className='due'>Ask them to send you their PearCare link, then add it here.</span>
+        </section>
+      )}
+      <FollowList list={list} refresh={refresh} />
+      <button className='btn secondary' onClick={onAdd}><Plus size={24} weight='bold' />Add someone</button>
+      {onSetUp && <button className='btn plain' onClick={onSetUp}>Set up reminders for myself</button>}
+    </div>
+  )
+}
+
+// --- joining ------------------------------------------------------------------
+
+// Paste the link (skipped when it came from opening a link), then their own
+// name. Then straight to the cards.
+export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined }) {
+  const [step, setStep] = useState(given ? 'name' : 'link')
+  const [link, setLink] = useState(given || '')
+  const [name, setName] = useState(defaultName)
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const toName = () => {
+    if (!looksLikeLink(link)) return setMsg('This is not a PearCare sharing link. It starts with peerloomllc.com/care/see. Check you copied all of it.')
+    setMsg('')
+    setStep('name')
+  }
+  const join = async () => {
+    setBusy(true)
+    setMsg('')
+    try {
+      const r = await call('follow:join', { link: link.trim(), displayName: name })
+      onJoined(r)
+    } catch (e) {
+      setMsg(e.message)
+      if (!given) setStep('link')
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className='screen setup'>
+      {step === 'link' && (
+        <>
+          <h1>Someone shared their day with you</h1>
+          <p>They sent you a link. Copy it, then press and hold in the box below and choose Paste.</p>
+          <label htmlFor='seelink'>Their link</label>
+          <textarea id='seelink' rows={4} value={link} autoComplete='off' autoCapitalize='off' spellCheck={false} placeholder={LINK_HINT} onChange={(e) => setLink(e.target.value)} style={{ boxSizing: 'border-box', fontSize: 18, wordBreak: 'break-all', resize: 'none' }} />
+        </>
+      )}
+      {step === 'name' && (
+        <>
+          <h1>What should they call you?</h1>
+          <p>They see this name in their list of people who can see their day.</p>
+          <input type='text' aria-label='Your name' value={name} autoComplete='off' placeholder='For example: Anna' onChange={(e) => setName(e.target.value)} />
+          <p className='muted' style={{ marginTop: 16 }}>You can only see their day. You cannot change anything, and they can stop sharing at any time.</p>
+        </>
+      )}
+      {msg && <p className='banner'>{msg}</p>}
+      <div className='foot'>
+        <div className='pair'>
+          <button className='btn secondary' onClick={() => (step === 'name' && !given ? setStep('link') : onBack())}>Back</button>
+          {step === 'link'
+            ? <button className='btn' disabled={!link.trim()} onClick={toName}>Next</button>
+            : <button className='btn' data-haptic='success' disabled={busy || !name.trim()} onClick={join}>{busy ? 'Opening...' : 'See their day'}</button>}
+        </div>
+        <div className='btn plain' aria-hidden='true' style={{ visibility: 'hidden' }} />
+      </div>
+    </div>
+  )
+}

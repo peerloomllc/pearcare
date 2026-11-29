@@ -23,7 +23,7 @@ function AppIcon ({ size = 88 }) {
   )
 }
 
-export function Welcome ({ onStart }) {
+export function Welcome ({ onStart, onFollow }) {
   return (
     <div className='screen setup'>
       <div className='stage'>
@@ -37,6 +37,7 @@ export function Welcome ({ onStart }) {
       </div>
       <div className='bottom'>
         <button className='btn' onClick={onStart}>Get started</button>
+        <button className='btn plain' onClick={onFollow}>Someone shared their day with me</button>
         {/* "I already use PearCare on another phone" goes here, as a plain
             button, once device linking is built. */}
       </div>
@@ -53,7 +54,7 @@ const TOUR = [
     sample: (VOICES.find((v) => v.id === 'caring') || VOICES[0]).sample,
   },
   { Icon: BellRinging, title: 'Answer right from the reminder', body: <>Tap <b style={{ color: c.text.primary }}>Took it</b> or <b style={{ color: c.text.primary }}>Later</b> on the notification, even with your phone locked. Later asks again in 10 minutes.</> },
-  { Icon: ShieldCheck, title: 'Private by design', body: <>Everything stays on your phone. Sharing with family comes later, and only if you want it.</> },
+  { Icon: ShieldCheck, title: 'Private by design', body: <>Everything stays on your phone. If you want, family can see your day, and only what you choose.</> },
 ]
 
 // The tour, in the suite's GuidedTour shape: one card at a time over a scrim,

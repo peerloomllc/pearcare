@@ -65,7 +65,7 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
 
   await call('init', {})
   await call('device:provisionMnemonic', { mnemonic: null })
-  assert.deepEqual(await call('care:status', {}), { hasProfile: false })
+  assert.deepEqual(await call('care:status', {}), { hasProfile: false, following: 0 })
   await assert.rejects(call('profile:create', { kind: 'pet' }), /only/)
 
   const { profileId, created } = await call('profile:create', { kind: 'self' })

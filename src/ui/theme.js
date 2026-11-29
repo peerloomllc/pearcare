@@ -137,9 +137,9 @@ b{font-weight:700}
 .notice{border:1px solid var(--color-border);border-left:6px solid var(--color-note);background:var(--color-surface-card);border-radius:10px;padding:14px 16px;margin:12px 0}
 
 label{display:block;font-weight:700;margin:18px 4px 8px}
-input[type=text],input[type=time]{width:100%;min-height:60px;font:400 22px/1.3 ${FONT};padding:8px 14px;border:2px solid var(--color-border);border-radius:10px;background:var(--color-surface-input);color:var(--color-text-primary);outline:none;-webkit-user-select:text;user-select:text}
-input[type=text]:focus,input[type=time]:focus{border-color:var(--color-primary)}
-input::placeholder{color:var(--color-text-muted)}
+input[type=text],input[type=time],textarea{width:100%;min-height:60px;font:400 22px/1.3 ${FONT};padding:8px 14px;border:2px solid var(--color-border);border-radius:10px;background:var(--color-surface-input);color:var(--color-text-primary);outline:none;-webkit-user-select:text;user-select:text}
+input[type=text]:focus,input[type=time]:focus,textarea:focus{border-color:var(--color-primary)}
+input::placeholder,textarea::placeholder{color:var(--color-text-muted)}
 
 .section+.section{border-top:1px solid var(--color-divider)}
 .toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px}

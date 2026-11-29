@@ -35,7 +35,8 @@ Slice 1 (one person, one phone, no sharing UI):
   2026-11-28).
 - `src/careMethods.js` - IPC methods: `care:status`, `profile:create|update`,
   `pref:get|set`, `item:list|add|update|delete`, `log:mark` (optional `at`),
-  `today:get`, `plan:get`, `share:list|create|revoke|refresh`, `donation:status|dismiss`.
+  `today:get`, `plan:get`, `share:list|create|revoke|refresh`, `follow:join|list|remove`,
+  `donation:status|dismiss`.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
 - `src/voices.js` - PLACEHOLDER voice lines (Tim writes the real ones).
 - `lib/reminders.ts` - rolling window of one-shot notifications (3 days, at most
@@ -60,10 +61,19 @@ Slice 1 (one person, one phone, no sharing UI):
   invite link grammar in `src/shareLink.js`, methods `share:list|create|revoke|refresh`
   in `src/careMethods.js` (personal base rows `view:{profileId}:{shareId}`),
   and Settings > Sharing in `src/ui/Sharing.jsx`.
+- Viewer side ("Shared with me", sharing slice step 2): methods
+  `follow:join|list|remove` in `src/follow.js` (personal base rows
+  `follow:{shareId}`; the viewer's member row is written once the owner's
+  admission arrives), the join screen and cards in `src/ui/Follow.jsx`, viewer
+  alerts decided in `src/followAlerts.js` and scheduled as `see:` notifications
+  by `lib/followAlerts.ts` inside the reminder sync. Invite links reach the UI
+  through `shell:link:take` and the `link:see` event (`app/index.tsx`,
+  `app/+native-intent.tsx`); Android intent filters for
+  `https://peerloomllc.com/care/see` and `pear://pearcare/see` are in `app.json`.
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 
-Not built yet: the viewer's side of a share, helpers, device linking UI, seeder,
+Not built yet: an in-app QR scanner, iOS tap-to-open for invite links, helpers, device linking UI, seeder,
 showing the recovery phrase, backup file, other profiles.
 
 ## Canonical verify

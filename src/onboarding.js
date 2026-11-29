@@ -3,7 +3,10 @@
 //
 // The flow: welcome -> tour -> setup steps -> all set -> Today. Progress is kept
 // in one localStorage value (SETUP_KEY in App.jsx). Its values are the setup
-// step names, plus 'welcome', 'tour', 'allset' and 'done'.
+// step names, plus 'welcome', 'tour', 'allset', 'done' and 'follow'.
+//
+// 'follow' is someone who only follows other people ("Someone shared their day
+// with me"): no profile, no setup, and "Shared with me" in place of Today.
 
 const BASE_STEPS = ['who', 'name', 'voice', 'notify']
 const SETUP_STEPS = [...BASE_STEPS, 'alarms']
@@ -24,11 +27,14 @@ function stepProgress (step, steps) {
 
 // The screen to open on start. Someone who already has a profile and finished
 // setup (or set up before this flow existed, so nothing is stored) goes
-// straight to Today and never sees the welcome again.
-function startScreen ({ hasProfile, stored }) {
+// straight to Today and never sees the welcome again. Someone with no profile
+// who follows a person (or chose to) opens on "Shared with me", unless they
+// were part way through setting up their own reminders.
+function startScreen ({ hasProfile, stored, following = 0 }) {
   if (!hasProfile) {
-    if (stored === 'tour') return { name: 'welcome', tour: true }
     if (SETUP_STEPS.includes(stored)) return { name: 'setup', step: 'who' }
+    if (following > 0 || stored === 'follow') return { name: 'shared' }
+    if (stored === 'tour') return { name: 'welcome', tour: true }
     return { name: 'welcome' }
   }
   if (SETUP_STEPS.includes(stored)) return { name: 'setup', step: stored }

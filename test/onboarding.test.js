@@ -43,3 +43,14 @@ test('someone who already finished setup never sees the welcome', () => {
   assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'welcome' }), { name: 'today' })
   assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'tour' }), { name: 'today' })
 })
+
+test('someone who only follows opens on Shared with me and never sees setup', () => {
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'follow', following: 0 }), { name: 'shared' })
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: null, following: 1 }), { name: 'shared' })
+  // Gave up on the tour for their own reminders: back to who they follow.
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'tour', following: 2 }), { name: 'shared' })
+  // Part way through setting up their own reminders: carry on.
+  assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'name', following: 1 }), { name: 'setup', step: 'who' })
+  // With a profile, following changes nothing.
+  assert.deepStrictEqual(startScreen({ hasProfile: true, stored: 'done', following: 1 }), { name: 'today' })
+})

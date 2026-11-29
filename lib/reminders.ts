@@ -8,7 +8,9 @@
 //
 // Every occurrence's notification id is 'occ:{yyyymmdd}:{itemId}:{slot}', so it
 // can be cancelled by the occurrence it belongs to. A "Later" repeat is
-// 'later:' + that id.
+// 'later:' + that id. Viewer alerts for people this phone follows are 'see:'
+// ids, scheduled by lib/followAlerts.ts at the start of each sync; they count
+// toward the same 60.
 //
 // "Took it" and "Later" are handled natively, with or without app code running
 // (plugins/with-android-care-taps.js, modules/care-taps); lib/taps.ts drains the
@@ -16,6 +18,7 @@
 
 import { Platform, NativeModules } from 'react-native'
 import * as Notifications from 'expo-notifications'
+import { syncFollowAlerts } from './followAlerts'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const schedule = require('../src/schedule')
@@ -101,6 +104,10 @@ export function syncReminders (call: Call): Promise<any> {
 
 async function syncOnce (call: Call) {
   if (!(await notificationsGranted())) return { scheduled: 0, reason: 'notifications off' }
+  let seeCount = 0
+  try { seeCount = await syncFollowAlerts(call, CHANNEL_ID) } catch (e: any) {
+    console.warn('[reminders] follow alerts failed: ' + (e?.message ?? String(e)))
+  }
   const now = Date.now()
   const res = await call('plan:get', { from: schedule.ymdOf(now), days: WINDOW_DAYS })
   if (res?.error) return { error: res.error }
@@ -126,7 +133,7 @@ async function syncOnce (call: Call) {
     }
   } catch {}
 
-  const window = schedule.planWindow(plan?.items || [], { now, days: WINDOW_DAYS, limit: Math.max(0, MAX_PENDING - laterCount), status })
+  const window = schedule.planWindow(plan?.items || [], { now, days: WINDOW_DAYS, limit: Math.max(0, MAX_PENDING - laterCount - seeCount), status })
   let scheduled = 0
   let failed = 0
   for (const o of window) {
@@ -142,8 +149,8 @@ async function syncOnce (call: Call) {
       console.warn('[reminders] schedule failed ' + o.id + ': ' + (e?.message ?? String(e)))
     }
   }
-  console.warn('[reminders] items=' + (plan?.items || []).length + ' window=' + window.length + ' scheduled=' + scheduled + ' failed=' + failed + ' later=' + laterCount)
-  return { scheduled, failed, later: laterCount }
+  console.warn('[reminders] items=' + (plan?.items || []).length + ' window=' + window.length + ' scheduled=' + scheduled + ' failed=' + failed + ' later=' + laterCount + ' see=' + seeCount)
+  return { scheduled, failed, later: laterCount, see: seeCount }
 }
 
 // "Later" from the Today screen: the same repeat the notification's Later

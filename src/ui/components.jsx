@@ -2,7 +2,7 @@
 // for PearCare: tap targets at least 48px, text at least 17px.
 
 import { useEffect, useRef, useState } from 'react'
-import { House, GearSix, Info, X, CaretLeft } from '@phosphor-icons/react'
+import { House, Users, GearSix, Info, X, CaretLeft } from '@phosphor-icons/react'
 import { colors as c, spacing as sp, radius as r, SERIF } from './theme.js'
 
 export function IconButton ({ children, label, style, ...rest }) {
@@ -22,16 +22,20 @@ export function TopBar ({ title, onBack }) {
 }
 
 // Bottom navigation, suite standard: icon over label, filled icon in the
-// primary color when selected. Only on top-level screens.
+// primary color when selected. Only on top-level screens. Someone who only
+// follows other people (no profile of their own) gets "Shared with me" in
+// place of Today: home = 'shared'.
 const TABS = [
   { key: 'today', label: 'Today', Icon: House },
   { key: 'settings', label: 'Settings', Icon: GearSix },
   { key: 'about', label: 'About', Icon: Info },
 ]
-export function TabBar ({ active, onChange }) {
+const SHARED_TAB = { key: 'shared', label: 'Shared with me', Icon: Users }
+export function TabBar ({ active, onChange, home = 'today' }) {
+  const tabs = home === 'shared' ? [SHARED_TAB, ...TABS.slice(1)] : TABS
   return (
     <nav style={{ display: 'flex', borderTop: `1px solid ${c.border}`, background: c.surface.card, paddingBottom: 'var(--pear-safe-bottom)', paddingLeft: 'var(--pear-safe-left)', paddingRight: 'var(--pear-safe-right)' }}>
-      {TABS.map(({ key, label, Icon }) => {
+      {tabs.map(({ key, label, Icon }) => {
         const on = active === key
         return (
           <button key={key} onClick={() => onChange(key)} aria-current={on ? 'page' : undefined} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, minHeight: 68, padding: `${sp.sm}px 0`, border: 'none', background: 'none', cursor: 'pointer', color: on ? c.primary : c.text.secondary }}>

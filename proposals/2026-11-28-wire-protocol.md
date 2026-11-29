@@ -169,6 +169,7 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 | `profile:{profileId}` | `{ profileId, kind, careBaseKey, careEncKey, createdAt, archived?, v: 1, sig }` |
 | `pref:{profileId}` | `{ voice: 'caring'|'nagging'|'snarky'|'plain', textSize?, updatedAt, v: 1, sig }` |
 | `view:{profileId}:{shareId}` | `{ shareId, profileId, viewBaseKey, viewEncKey, groupId, groupKey, scope, names?, alerts?, label?, link, createdAt, revoked?, revokedAt?, v: 1, sig }` the owner's list of viewers. Amended 2026-11-29: keyed by `shareId` (the view base's group id) because the viewer's pubkey is not known when the invite is made |
+| `follow:{shareId}` | `{ shareId, groupId, groupKey, viewBaseKey, viewEncKey, owner, displayName, ownerName, joinedAt, removed?, removedAt?, v: 1, sig }` the shares this person follows (viewer side). Added 2026-11-29 (sharing slice step 2). `ownerName` is a copy from `share:meta` so the card keeps a name if the base never opens again. Removing writes `{ shareId, removed: true, removedAt }` so another device cannot bring it back by LWW |
 | `seeders` | `{ list: [...], updatedAt, v: 1, sig }` seeders this person chose (§9) |
 
 **Care base (owner devices and helpers):**
