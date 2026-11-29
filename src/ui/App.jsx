@@ -199,7 +199,7 @@ function Setup ({ step, status, go, reload }) {
         <p className='muted'>Reminders can use it. You can leave it out.</p>
         <label htmlFor='name'>First name</label>
         <input id='name' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
-        <button className='btn' onClick={async () => { await call('profile:update', { name }).catch(() => {}); go('voice') }}>Next</button>
+        <button className='btn' onClick={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go('voice') }}>Next</button>
         <button className='btn plain' onClick={() => go('voice')}>Skip</button>
       </div>
     )
@@ -213,7 +213,7 @@ function Setup ({ step, status, go, reload }) {
         <p className='muted'>Pick the voice of your reminders. You can change it later.</p>
         {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => setVoice(v.id)} />)}
         <div className='foot'>
-          <button className='btn' onClick={async () => { await call('pref:set', { voice }).catch(() => {}); go('notify') }}>Next</button>
+          <button className='btn' onClick={async () => { await call('pref:set', { voice }).catch(() => {}); await reload(); go('notify') }}>Next</button>
           <button className='btn plain' onClick={() => go('notify')}>Skip</button>
         </div>
       </div>
