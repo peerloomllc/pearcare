@@ -37,6 +37,15 @@ type Theme = keyof typeof PAPER
 const BG = PAPER.light
 const SHELL_THEME_KEY = 'pearcare:shellTheme'
 const phoneTheme = (): Theme => (Appearance.getColorScheme() === 'dark' ? 'dark' : 'light')
+// Text size, a percentage of the normal size (Settings > Text size). Android
+// scales the WebView's text with textZoom; iOS with -webkit-text-size-adjust.
+// Both scale text only, so boxes and buttons grow to fit it.
+const TEXT_SIZE_KEY = 'pearcare:textSize'
+const TEXT_SIZES = [100, 120, 140]
+const cleanTextSize = (n: any) => (TEXT_SIZES.includes(Number(n)) ? Number(n) : 100)
+async function loadTextSize (): Promise<number> {
+  try { return cleanTextSize(await AsyncStorage.getItem(TEXT_SIZE_KEY)) } catch { return 100 }
+}
 async function loadShellTheme (): Promise<Theme> {
   try {
     const t = await AsyncStorage.getItem(SHELL_THEME_KEY)
@@ -166,15 +175,15 @@ function errorHtml (err: string) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /></head><body style="margin:0;background:${BG};color:#2a2620;font:20px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:32px 24px"><h2 style="font-size:26px;margin:0 0 12px">PearCare could not start</h2><p>Your information is still on this phone. Close the app completely and open it again. If it keeps happening, send us the text below.</p><pre style="white-space:pre-wrap;word-break:break-word;background:#eee;border-radius:12px;padding:12px;font:13px/1.5 ui-monospace,monospace">${escapeHtml(err)}</pre></body></html>`
 }
 
-function buildHtml (jsBundle: string, bg: string) {
+function buildHtml (jsBundle: string, bg: string, textSize = 100) {
   const platform = JSON.stringify(Platform.OS)
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${textSize}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
 }
-async function loadUiHtml (bg: string) {
+async function loadUiHtml (bg: string, textSize = 100) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
   await asset.downloadAsync()
   const js = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.UTF8 })
-  return buildHtml(js, bg)
+  return buildHtml(js, bg, textSize)
 }
 
 const call = (method: string, args?: any) => callRaw(method, args)
@@ -202,6 +211,7 @@ export default function Shell () {
   const insets = useSafeAreaInsets()
   const [theme, setThemeState] = useState<Theme>(phoneTheme)
   const themeRef = useRef<Theme>(theme)
+  const [textSize, setTextSize] = useState(100)
 
   useEffect(() => { _webViewRef = webViewRef })
 
@@ -220,11 +230,12 @@ export default function Shell () {
     let cancelled = false
     ;(async () => {
       const bootTheme = await loadShellTheme()
-      if (!cancelled) { themeRef.current = bootTheme; setThemeState(bootTheme) }
+      const bootText = await loadTextSize()
+      if (!cancelled) { themeRef.current = bootTheme; setThemeState(bootTheme); setTextSize(bootText) }
       await setupNotifications()
       const initErr = await startWorklet()
       if (cancelled) return
-      setHtml(initErr ? errorHtml(initErr) : await loadUiHtml(PAPER[themeRef.current]))
+      setHtml(initErr ? errorHtml(initErr) : await loadUiHtml(PAPER[themeRef.current], bootText))
       if (!initErr) drainAndSync()
     })().catch((e) => { if (!cancelled) setHtml(errorHtml('shell boot failed: ' + (e?.message ?? String(e)))) })
     return () => { cancelled = true }
@@ -319,6 +330,15 @@ export default function Shell () {
         }
         // The phone's light or dark setting, for the UI's 'Phone' theme.
         // Changes arrive as the 'shell:colorScheme' event (see above).
+        case 'shell:textSize:get':
+          return reply(id, { size: await loadTextSize() })
+        case 'shell:textSize:set': {
+          const size = cleanTextSize(args?.size)
+          setTextSize(size)
+          AsyncStorage.setItem(TEXT_SIZE_KEY, String(size)).catch(() => {})
+          if (Platform.OS === 'ios') webViewRef.current?.injectJavaScript(`document.body.style.webkitTextSizeAdjust='${size}%'; true;`)
+          return reply(id, { size })
+        }
         case 'shell:colorScheme:get':
           return reply(id, { scheme: Appearance.getColorScheme() === 'dark' ? 'dark' : 'light' })
         // The theme the UI now shows: status bar icons, the background behind
@@ -404,6 +424,7 @@ export default function Shell () {
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
+        textZoom={textSize}
         automaticallyAdjustContentInsets={false}
         contentInsetAdjustmentBehavior='never'
       />

@@ -637,6 +637,8 @@ const BUILT_IN = {
   eat: { name: 'Protein check', times: ['12:30'] },
 }
 
+const TEXT_SIZE_CHOICES = [[100, 'Normal'], [120, 'Large'], [140, 'Larger']]
+
 function Settings ({ status, reload, themeMode, setThemeMode }) {
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
   const [items, setItems] = useState([])
@@ -652,6 +654,9 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
   }, [])
   useEffect(() => { refresh(); return on('app:active', refresh) }, [refresh])
 
+  const [textSize, setTextSize] = useState(100)
+  useEffect(() => { call('shell:textSize:get', {}).then((r) => setTextSize(r?.size || 100)).catch(() => {}) }, [])
+  const pickTextSize = async (size) => { setTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
   const pickVoice = async (v) => { setVoice(v); await call('pref:set', { voice: v }).catch(() => {}); reload() }
   const current = VOICES.find((v) => v.id === voice) || VOICES[0]
 
@@ -692,6 +697,10 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
       <h2>Your name</h2>
       <input type='text' aria-label='First name' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
       <button className='btn secondary' onClick={async () => { await call('profile:update', { name }).catch(() => {}); reload() }}>Save name</button>
+
+      <h2>Text size</h2>
+      <p className='muted'>Makes the words in PearCare bigger.</p>
+      <ThemePicker label='Text size' value={textSize} onChange={pickTextSize} choices={TEXT_SIZE_CHOICES} />
 
       <h2>Light or dark</h2>
       <p className='muted'>Phone matches the light or dark setting on this phone.</p>
