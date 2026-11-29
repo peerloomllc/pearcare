@@ -3,6 +3,9 @@
 //
 //   https://peerloomllc.com/care/see#base={hex}&enc={hex}&gid={groupId}&topic={hex}&owner={hex}&ts={ms}
 //   pear://pearcare/see#...   (same fields)
+//   pearcare://see#...        (same fields; PearCare's own scheme, which the
+//                             peerloomllc.com/care/see page forwards to, since
+//                             pear:// is shared with other apps on iOS)
 //
 //   base   the view base key (Autobase bootstrap)
 //   enc    the view base encryption key
@@ -36,7 +39,7 @@ function encodeSeeLink ({ bootstrap, encryptionKey, groupId, groupKey, owner, ts
 
 // Is this text a viewer invite link (either scheme)?
 function isSeeLink (text) {
-  return /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare)\/see(?![a-z])/i.test(String(text || '').trim())
+  return /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/see(?![a-z])/i.test(String(text || '').trim())
 }
 
 // Read a viewer invite. Throws on anything that is not a complete, clean one.

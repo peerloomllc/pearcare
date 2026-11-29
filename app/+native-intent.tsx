@@ -6,7 +6,7 @@
 // nothing makes the router ignore the link; at launch it must return a path,
 // so it starts at /.
 export function redirectSystemPath ({ path, initial }: { path: string, initial: boolean }) {
-  if (/^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare)\/see/i.test(path) || /^\/?care\/see/.test(path) || /^\/?see([#?/]|$)/.test(path)) {
+  if (/^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/see/i.test(path) || /^\/?care\/see/.test(path) || /^\/?see([#?/]|$)/.test(path)) {
     return initial ? '/' : null
   }
   return path

@@ -17,7 +17,7 @@ const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'nu
 const dateWords = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 // Shown before any text is pasted, so the person knows what to look for.
 const LINK_HINT = 'https://peerloomllc.com/care/see#...'
-const looksLikeLink = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare)\/see/i.test(String(s || '').trim())
+const looksLikeLink = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/see/i.test(String(s || '').trim())
 
 // --- the people this phone follows ------------------------------------------
 
