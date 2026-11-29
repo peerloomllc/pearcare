@@ -43,7 +43,7 @@ differs".
 | Body text | 14-16 px, weight 300 | 20 px, weight 400 | Thin small text is hard to read with age. Never below 17 px. |
 | Headings | Manrope 400 | Literata 600 (serif) | The warm, personal feel of the direction. Bundled like Manrope. |
 | Buttons | 48 px tall | at least 60 px; tap targets at least 48 px | Less precise fingers. |
-| Accent | Bright green #9FE15A / #5BAF3A | Deep green #2f5a3e (light), #93cfa0 (dark) | Same family as the suite green, dark enough for white text (8:1). |
+| Accent | Bright green #9FE15A / #5BAF3A | Deep green #2f5a3e (light), #93cfa0 (dark) | Same family as the suite green, dark enough for white text (7.9:1). |
 | Voice line | n/a | Literata 24 px on a "note" card | The voice is the product; it gets the most room. |
 
 ## Palette
