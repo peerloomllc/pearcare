@@ -9,7 +9,29 @@ import { BottomSheet, Toggle } from './components.jsx'
 import { QrImage } from './Sharing.jsx'
 import { MONO } from './theme.js'
 
-const nameOf = (d) => d.name || (d.self ? 'This phone' : 'Your other phone or tablet')
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const dayWords = (ms) => { const d = new Date(ms); return d.getDate() + ' ' + MONTHS[d.getMonth()] }
+// Every device names itself after its model when it has no name (see
+// nameSelfOnce), so names normally show. Until that row arrives, fall back to
+// when it was linked, so two unnamed devices can still be told apart.
+const nameOf = (d) => d.name || (d.self ? 'This phone' : (d.linkedAt ? 'Phone or tablet linked ' + dayWords(d.linkedAt) : 'Another phone or tablet'))
+
+// Give this device its model as a name if it has none, once per start.
+let _named = false
+// A phone that is not linked yet (welcome screen) is not in the list, so it
+// tries again on every open until it has a name.
+export async function nameSelfOnce () {
+  if (_named) return
+  const list = await call('device:list', {}).catch(() => null)
+  const me = Array.isArray(list) ? list.find((d) => d.self) : null
+  if (!me) return
+  if (me.name || me.removed) { _named = true; return }
+  const r = await call('shell:deviceModel', {}).catch(() => null)
+  if (r && r.model) {
+    const ok = await call('device:setNickname', { nickname: r.model }).then(() => true).catch(() => false)
+    if (ok) _named = true
+  }
+}
 const minutesLeft = (ms) => Math.max(0, Math.ceil((ms - Date.now()) / 60000))
 
 function useDevices () {
@@ -127,6 +149,7 @@ export default function YourDevices ({ status, reload }) {
         <div className='card' key={d.pubkey}>
           <div style={{ fontWeight: 700 }}>{nameOf(d)}</div>
           {d.self && d.name && <div className='muted'>This phone</div>}
+          {!d.self && d.linkedAt && d.name && <div className='muted'>Linked {dayWords(d.linkedAt)}</div>}
           {d.self && d.removed && <div className='muted'>Removed from your PearCare on another device. It can no longer change anything.</div>}
           {d.self && d.removed ? null : d.self
             ? <button className='btn secondary' style={{ marginBottom: 0 }} onClick={() => { setName(d.name || ''); setRenaming(d) }}>Name this phone</button>
@@ -149,7 +172,7 @@ export default function YourDevices ({ status, reload }) {
         <button className='btn' data-haptic='success' disabled={busy} onClick={saveName}>Save</button>
       </BottomSheet>
 
-      <BottomSheet open={!!removing} onClose={() => { if (!busy) setRemoving(null) }} title={'Remove ' + (removing ? nameOf(removing) : 'it') + '?'}>
+      <BottomSheet open={!!removing} onClose={() => { if (!busy) setRemoving(null) }} title={removing && removing.name ? 'Remove ' + removing.name + '?' : 'Remove this device?'}>
         <p style={{ textAlign: 'center' }}>It can no longer change anything. It keeps what is already on it, and while PearCare is still on it, it can still receive new entries.</p>
         <p className='muted' style={{ textAlign: 'center' }}>To link it again later, clear PearCare's data on it first.</p>
         {msg && <p className='banner'>{msg}</p>}

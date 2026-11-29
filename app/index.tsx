@@ -379,6 +379,15 @@ export default function Shell () {
         // needs the app's CAMERA permission first; on iOS the WebView asks itself
         // (NSCameraUsageDescription), and mediaCapturePermissionGrantType below
         // stops a second, web-style prompt.
+        // A plain name for this device, used when the person has not named it
+        // (Settings > Your devices): the model on Android, iPhone or iPad on iOS.
+        case 'shell:deviceModel': {
+          const k: any = (Platform as any).constants || {}
+          const android = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim()
+          const ios = (Platform as any).isPad ? 'iPad' : 'iPhone'
+          const model = Platform.OS === 'android' ? (android || 'Android phone') : ios
+          return reply(id, { model: model.charAt(0).toUpperCase() + model.slice(1) })
+        }
         case 'shell:camera:allow': {
           if (Platform.OS !== 'android') return reply(id, { granted: true })
           try {

@@ -16,7 +16,7 @@ import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import Sharing from './Sharing.jsx'
-import YourDevices from './Devices.jsx'
+import YourDevices, { nameSelfOnce } from './Devices.jsx'
 import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
@@ -67,6 +67,12 @@ function useTheme () {
 }
 
 export default function App () {
+  // Own devices name themselves after their model (Settings > Your devices).
+  useEffect(() => {
+    const t = setTimeout(() => { nameSelfOnce().catch(() => {}) }, 4000)
+    const offs = ['app:active', 'care:changed'].map((ev) => on(ev, () => { nameSelfOnce().catch(() => {}) }))
+    return () => { clearTimeout(t); offs.forEach((f) => f()) }
+  }, [])
   useEffect(() => { call('shell:textSize:get', {}).then((r) => markTextSize(r?.size || 100)).catch(() => {}) }, [])
   // Global haptics, as in PearList: one listener buzzes on every tap of a
   // button or tappable, so no control needs its own call. `data-haptic` asks
@@ -454,6 +460,13 @@ function Today ({ status, open, reload, onSetUp }) {
   const [alarmOk, setAlarmOk] = useState(true)
   const [day, setDay] = useState(todayYmd())
   const [sheetFor, setSheetFor] = useState(null)
+  // Was this device removed from the person's own devices? (Settings > Your devices)
+  const [removedHere, setRemovedHere] = useState(false)
+  useEffect(() => {
+    const check = () => call('device:list', {}).then((l) => setRemovedHere(Array.isArray(l) && l.some((d) => d.self && d.removed))).catch(() => {})
+    check()
+    return on('app:active', check)
+  }, [])
 
   const refresh = useCallback(async () => {
     const d = todayYmd()
@@ -537,6 +550,11 @@ function Today ({ status, open, reload, onSetUp }) {
       {!helped && <HelpRequests />}
       <MyHelpCards onChange={reload} activeId={helped ? active.id : null} />
 
+      {removedHere && (
+        <div className='banner'>
+          This phone was removed from your PearCare on another device. Changes made here are no longer shared.
+        </div>
+      )}
       {ringsHere && !notifOk && (
         <div className='banner'>
           Reminders are turned off, so PearCare cannot remind you.
