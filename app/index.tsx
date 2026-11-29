@@ -22,7 +22,7 @@ import * as SecureStore from 'expo-secure-store'
 import { excludeFromBackup } from '../modules/backup-exclusion'
 import {
   setupNotifications, notificationsGranted, requestNotifications, exactAlarmStatus,
-  openExactAlarmSettings, syncReminders,
+  openExactAlarmSettings, syncReminders, remindLater,
 } from '../lib/reminders'
 import { drainTaps, onTapQueued } from '../lib/taps'
 
@@ -343,6 +343,8 @@ export default function Shell () {
           return reply(id, await exactAlarmStatus())
         case 'shell:alarms:open':
           return reply(id, { opened: await openExactAlarmSettings() })
+        case 'shell:reminders:later':
+          return reply(id, await remindLater(call, args || {}))
         case 'shell:reminders:sync':
           return reply(id, await syncReminders(call))
         case 'shell:reminders:pending': {

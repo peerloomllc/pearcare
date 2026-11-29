@@ -145,3 +145,25 @@ async function syncOnce (call: Call) {
   console.warn('[reminders] items=' + (plan?.items || []).length + ' window=' + window.length + ' scheduled=' + scheduled + ' failed=' + failed + ' later=' + laterCount)
   return { scheduled, failed, later: laterCount }
 }
+
+// "Later" from the Today screen: the same repeat the notification's Later
+// button schedules natively ('later:' + occurrence id, 10 minutes on), so a
+// "Took it" on either path cancels it in syncReminders.
+export const LATER_MINUTES = 10
+export async function remindLater (call: Call, o: { date: string, itemId: string, slot: string }) {
+  const res = await call('plan:get', { from: o.date, days: 1 })
+  if (res?.error) return { error: res.error }
+  const plan = res?.result ?? res
+  const item = (plan?.items || []).find((i: any) => i.itemId === o.itemId)
+  if (!item) return { error: 'item not found' }
+  const occ = schedule.occurrenceId(o)
+  const at = Date.now() + LATER_MINUTES * 60 * 1000
+  const laterId = 'later:' + occ
+  await Notifications.cancelScheduledNotificationAsync(laterId).catch(() => {})
+  await Notifications.scheduleNotificationAsync({
+    identifier: laterId,
+    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, at }, plan),
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
+  })
+  return { at }
+}

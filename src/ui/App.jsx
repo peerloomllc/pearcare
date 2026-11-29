@@ -312,8 +312,27 @@ function Today ({ status, open }) {
     refresh()
   }
 
-  // The note shows the first thing still to do today.
-  const next = list ? list.find((o) => !o.status) : null
+  // "Later" from the note: remember until when, on this phone, so the note
+  // moves on to the next thing meanwhile. The reminder itself comes back as a
+  // notification (shell:reminders:later).
+  const [snoozed, setSnoozed] = useState(loadSnoozed)
+  const later = async (o) => {
+    haptic()
+    const r = await call('shell:reminders:later', { date: o.date, itemId: o.itemId, slot: o.slot }).catch(() => null)
+    const at = r && r.at ? r.at : Date.now() + 10 * 60 * 1000
+    const nextSnoozed = { ...pruneSnoozed(snoozed), [occKey(o)]: at }
+    setSnoozed(nextSnoozed)
+    saveSnoozed(nextSnoozed)
+  }
+  // Show the note again once the time has passed.
+  useEffect(() => {
+    const t = setInterval(() => setSnoozed((cur) => pruneSnoozed(cur)), 30_000)
+    return () => clearInterval(t)
+  }, [])
+
+  // The note shows the first thing still to do today that is not put off.
+  const next = list ? list.find((o) => !o.status && !(snoozed[occKey(o)] > Date.now())) : null
+  const waiting = list ? list.filter((o) => !o.status && snoozed[occKey(o)] > Date.now()) : []
   const sheetO = sheetFor && list ? list.find((o) => o.itemId === sheetFor.itemId && o.slot === sheetFor.slot) : null
 
   return (
@@ -343,12 +362,18 @@ function Today ({ status, open }) {
           <span className='due'>Add your first pill below.</span>
         </section>
       )}
-      {list && list.length > 0 && !next && (
+      {list && list.length > 0 && !next && waiting.length === 0 && (
         <section className='note'>
           <p className='voice'>All done for today.</p>
         </section>
       )}
-      {next && <NoteCard o={next} status={status} mark={mark} />}
+      {list && !next && waiting.length > 0 && (
+        <section className='note'>
+          <p className='voice'>I will remind you again at {clockWords(snoozed[occKey(waiting[0])])}.</p>
+          <span className='due'>{titleOf(waiting[0])} at {timeWords(waiting[0].time)}</span>
+        </section>
+      )}
+      {next && <NoteCard o={next} status={status} mark={mark} later={later} />}
 
       {list && list.length > 0 && (
         <>
@@ -384,8 +409,28 @@ function Today ({ status, open }) {
   )
 }
 
+// Notes put off with "Later": { occKey: until (ms) }, kept in localStorage.
+const SNOOZE_KEY = 'pearcare:snoozed'
+const occKey = (o) => o.date + ':' + o.itemId + ':' + o.slot
+function pruneSnoozed (m) {
+  const now = Date.now()
+  const out = {}
+  for (const k of Object.keys(m || {})) if (m[k] > now) out[k] = m[k]
+  return out
+}
+function loadSnoozed () {
+  try { return pruneSnoozed(JSON.parse(localStorage.getItem(SNOOZE_KEY) || '{}')) } catch { return {} }
+}
+function saveSnoozed (m) {
+  try { localStorage.setItem(SNOOZE_KEY, JSON.stringify(m)) } catch {}
+}
+function clockWords (ms) {
+  const d = new Date(ms)
+  return timeWords(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'))
+}
+
 // The note on the fridge: the voice line and the two answers.
-function NoteCard ({ o, status, mark }) {
+function NoteCard ({ o, status, mark, later }) {
   const isPill = o.type === 'pill'
   const line = voiceLine(o, status)
   const due = [titleOf(o) + ' at ' + timeWords(o.time), isPill ? o.detail : null].filter(Boolean).join(' \u00b7 ')
@@ -395,7 +440,7 @@ function NoteCard ({ o, status, mark }) {
       <span className='due'>{due}</span>
       <div className='acts'>
         <button className='btn' onClick={() => mark(o, 'done')}>{isPill ? 'Took it' : 'Done'}</button>
-        <button className='btn secondary later' onClick={() => mark(o, 'skipped')}>Skip</button>
+        <button className='btn secondary later' onClick={() => later(o)}>Later</button>
       </div>
     </section>
   )
