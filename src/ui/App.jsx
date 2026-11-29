@@ -151,8 +151,10 @@ function Setup ({ step, status, go, reload }) {
             <span className='sub'>"{v.sample}"</span>
           </button>
         ))}
-        <button className='btn' onClick={async () => { await call('pref:set', { voice }).catch(() => {}); go('notify') }}>Next</button>
-        <button className='btn plain' onClick={() => go('notify')}>Skip</button>
+        <div className='foot'>
+          <button className='btn' onClick={async () => { await call('pref:set', { voice }).catch(() => {}); go('notify') }}>Next</button>
+          <button className='btn plain' onClick={() => go('notify')}>Skip</button>
+        </div>
       </div>
     )
   }
@@ -192,10 +194,17 @@ function NotifyStep ({ next }) {
 
 function AlarmsStep ({ go }) {
   const [opened, setOpened] = useState(false)
-  useEffect(() => on('app:active', async () => {
-    const a = await call('shell:alarms:status', {}).catch(() => null)
-    if (a && a.allowed) go('done')
-  }), [go])
+  // Check on mount too: if Android closed PearCare while the person was in
+  // Settings, the app restarts straight into this step and no 'app:active'
+  // event comes (seen on the TCL).
+  useEffect(() => {
+    const check = async () => {
+      const a = await call('shell:alarms:status', {}).catch(() => null)
+      if (a && (a.allowed || !a.applies)) go('done')
+    }
+    check()
+    return on('app:active', check)
+  }, [go])
   return (
     <div className='screen'>
       <p className='step'>Step 5 of 5</p>
