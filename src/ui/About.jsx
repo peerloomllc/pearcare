@@ -1,9 +1,12 @@
 // About page, ported from PearPetal's AboutScreen (sections, donation sheet and
-// the two-week nudge), in PearCare's large-text style. Every donation surface is
+// the two-week nudge), in PearCare's large-text Kitchen Note style. Every donation surface is
 // gated by showDonations(platform), see donations.js.
 
 import { useEffect, useState } from 'react'
+import { CaretDown, CaretRight, Copy, Check, ArrowSquareOut } from '@phosphor-icons/react'
 import { call, haptic } from './ipc.js'
+import { BottomSheet } from './components.jsx'
+import { colors as c, MONO } from './theme.js'
 import {
   LIGHTNING_ADDRESS, STRIKE_TIP_URL, BTC_ONCHAIN_ADDRESS, BUYMEACOFFEE_URL, LIGHTNING_WALLETS, showDonations,
 } from './donations.js'
@@ -18,9 +21,10 @@ export const donationsVisible = () => showDonations(window.__pearPlatform)
 function Section ({ id, title, open, toggle, children }) {
   const on = open === id
   return (
-    <div className='card' style={{ padding: 0 }}>
-      <button className='choice' style={{ margin: 0, border: 'none' }} aria-expanded={on} onClick={() => toggle(id)}>
-        {on ? '- ' : '+ '}{title}
+    <div className='section'>
+      <button className='list-row' style={{ fontWeight: 600, borderBottom: 0 }} aria-expanded={on} onClick={() => toggle(id)}>
+        <span className='label'>{title}</span>
+        {on ? <CaretDown size={24} color={c.text.secondary} /> : <CaretRight size={24} color={c.text.secondary} />}
       </button>
       {on && <div style={{ padding: '0 18px 12px' }}>{children}</div>}
     </div>
@@ -39,9 +43,9 @@ function CopyField ({ value, hint }) {
   }
   return (
     <div style={{ margin: '8px 0 16px' }}>
-      <div style={{ wordBreak: 'break-all', fontFamily: 'ui-monospace, monospace', fontSize: 19, border: '3px solid var(--line)', borderRadius: 12, padding: 12, background: '#fff' }}>{value}</div>
-      <button className='btn secondary' onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
-      {hint && <p className='muted' style={{ fontSize: 19 }}>{hint}</p>}
+      <div style={{ wordBreak: 'break-all', fontFamily: MONO, fontSize: 19, border: `2px solid ${c.border}`, borderRadius: 10, padding: 12, background: c.surface.input, color: c.text.primary, userSelect: 'text', WebkitUserSelect: 'text' }}>{value}</div>
+      <button className='btn secondary' onClick={copy}>{copied ? <Check size={24} weight='bold' /> : <Copy size={24} />}{copied ? 'Copied' : 'Copy'}</button>
+      {hint && <p className='muted small'>{hint}</p>}
     </div>
   )
 }
@@ -51,9 +55,8 @@ function CopyField ({ value, hint }) {
 // Either way it offers the Lightning address, the Strike page and on-chain.
 export function DonationSheet ({ detected, onClose }) {
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'var(--bg)', overflowY: 'auto' }}>
-      <div className='screen'>
-        <h1>Bitcoin Lightning</h1>
+    <BottomSheet open onClose={onClose} title='Bitcoin Lightning' z={120}>
+      <div>
         <p>Support PearCare with Bitcoin over Lightning (fast and low-fee){BTC_ONCHAIN_ADDRESS ? ' or on-chain' : ''}.</p>
         {detected && (
           <>
@@ -64,7 +67,7 @@ export function DonationSheet ({ detected, onClose }) {
         <h2>Lightning address</h2>
         <CopyField value={LIGHTNING_ADDRESS} hint='Paste into any Lightning, ecash or web wallet.' />
         <button className='btn secondary' onClick={() => { openUrl(STRIKE_TIP_URL); onClose() }}>Show a QR code or pay in a browser</button>
-        <p className='muted' style={{ fontSize: 19 }}>Scan it from another device, or pay on a computer.</p>
+        <p className='muted small'>Scan it from another device, or pay on a computer.</p>
         {BTC_ONCHAIN_ADDRESS && (
           <>
             <h2>On-chain Bitcoin</h2>
@@ -76,8 +79,11 @@ export function DonationSheet ({ detected, onClose }) {
             <h2>No Lightning wallet yet?</h2>
             {LIGHTNING_WALLETS.map((w) => (
               <button key={w.name} className='choice' onClick={() => openUrl(w.url)}>
-                {w.name}
-                <span className='sub'>{w.desc}</span>
+                <span className='body'>
+                  {w.name}
+                  <span className='sub'>{w.desc}</span>
+                </span>
+                <ArrowSquareOut size={24} color={c.text.secondary} />
               </button>
             ))}
             <p className='muted'>After installing one, come back here and tap Bitcoin again.</p>
@@ -85,7 +91,7 @@ export function DonationSheet ({ detected, onClose }) {
         )}
         <button className='btn plain' onClick={onClose}>Close</button>
       </div>
-    </div>
+    </BottomSheet>
   )
 }
 
@@ -95,7 +101,7 @@ async function openDonation (setSheet) {
   setSheet({ detected })
 }
 
-export default function About ({ done }) {
+export default function About () {
   const [open, setOpen] = useState(null)
   const [sheet, setSheet] = useState(null)
   const toggle = (id) => setOpen((o) => (o === id ? null : id))
@@ -104,46 +110,45 @@ export default function About ({ done }) {
 
   return (
     <div className='screen'>
-      <div className='topbar'>
-        <h1>About</h1>
-        <button className='btn secondary small' onClick={done}>Back</button>
-      </div>
-      <p><b>PearCare</b></p>
+      <h1>About</h1>
+      <p style={{ fontWeight: 700, marginBottom: 4 }}>PearCare</p>
       <p className='muted'>Care reminders for you and the people you look after. No account, no server.</p>
 
-      <div className='banner'>
+      <div className='notice'>
         <b>Not medical advice.</b> PearCare gives reminders and general tips only. It is not a medical device. Follow the instructions from your doctor or pharmacist.
       </div>
 
-      <Section id='how' title='How it works' open={open} toggle={toggle}>
-        <p>PearCare keeps your pills, reminders and log on your own phone. There is no account, no server and no data collection. Later you will be able to share with your own devices and the people you choose, directly between phones.</p>
-        <button className='btn secondary' onClick={() => openUrl('https://pears.com/')}>Learn about peer-to-peer</button>
-      </Section>
-
-      {donations && (
-        <Section id='support' title='Support development' open={open} toggle={toggle}>
-          <p>PearCare is free and open source. If it helps you, consider sending a little back.</p>
-          <button className='btn' onClick={() => openDonation(setSheet)}>Bitcoin</button>
-          <button className='btn secondary' onClick={() => openUrl(BUYMEACOFFEE_URL)}>US dollars</button>
+      <div className='card flush'>
+        <Section id='how' title='How it works' open={open} toggle={toggle}>
+          <p>PearCare keeps your pills, reminders and log on your own phone. There is no account, no server and no data collection. Later you will be able to share with your own devices and the people you choose, directly between phones.</p>
+          <button className='btn secondary' onClick={() => openUrl('https://pears.com/')}>Learn about peer-to-peer</button>
         </Section>
-      )}
 
-      <Section id='btc' title='Learn about Bitcoin' open={open} toggle={toggle}>
-        <p>New to Bitcoin? The Satoshi Nakamoto Institute has a free, short crash course on how it works and why it matters.</p>
-        <button className='btn secondary' onClick={() => openUrl('https://nakamotoinstitute.org/crash-course/')}>Bitcoin crash course</button>
-      </Section>
+        {donations && (
+          <Section id='support' title='Support development' open={open} toggle={toggle}>
+            <p>PearCare is free and open source. If it helps you, consider sending a little back.</p>
+            <button className='btn' onClick={() => openDonation(setSheet)}>Bitcoin</button>
+            <button className='btn secondary' onClick={() => openUrl(BUYMEACOFFEE_URL)}>US dollars</button>
+          </Section>
+        )}
 
-      <Section id='oss' title='Open source' open={open} toggle={toggle}>
-        <p>PearCare is open source under the MIT license. Read the code, report a problem or help out.</p>
-        <button className='btn secondary' onClick={() => openUrl(REPO_URL)}>View on GitHub</button>
-      </Section>
+        <Section id='btc' title='Learn about Bitcoin' open={open} toggle={toggle}>
+          <p>New to Bitcoin? The Satoshi Nakamoto Institute has a free, short crash course on how it works and why it matters.</p>
+          <button className='btn secondary' onClick={() => openUrl('https://nakamotoinstitute.org/crash-course/')}>Bitcoin crash course</button>
+        </Section>
 
-      <Section id='share' title='Share the app' open={open} toggle={toggle}>
-        <p>Know someone who would like simple, private reminders? Tell them about PearCare.</p>
-        <button className='btn secondary' onClick={share}>Share PearCare</button>
-      </Section>
+        <Section id='oss' title='Open source' open={open} toggle={toggle}>
+          <p>PearCare is open source under the MIT license. Read the code, report a problem or help out.</p>
+          <button className='btn secondary' onClick={() => openUrl(REPO_URL)}>View on GitHub</button>
+        </Section>
 
-      <p className='muted' style={{ textAlign: 'center' }}>Version {APP_VERSION}</p>
+        <Section id='share' title='Share the app' open={open} toggle={toggle}>
+          <p>Know someone who would like simple, private reminders? Tell them about PearCare.</p>
+          <button className='btn secondary' onClick={share}>Share PearCare</button>
+        </Section>
+      </div>
+
+      <p className='muted small' style={{ textAlign: 'center', marginTop: 24 }}>Version {APP_VERSION}</p>
 
       {sheet && <DonationSheet detected={sheet.detected} onClose={() => setSheet(null)} />}
     </div>
@@ -166,11 +171,11 @@ export function DonationNudge () {
   if (sheet) return <DonationSheet detected={sheet.detected} onClose={() => setSheet(null)} />
   if (!show) return null
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-      <div className='card' style={{ maxWidth: 480, width: '100%' }}>
-        <h2 style={{ marginTop: 0 }}>Enjoying PearCare?</h2>
-        <p>PearCare is free and open source, with no ads, accounts or subscriptions. If it has helped you, consider sending a little back to support development.</p>
-        <button className='btn' onClick={() => { setShow(false); openDonation(setSheet) }}>Support development</button>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 110, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+      <div className='note' style={{ maxWidth: 480, width: '100%', transform: 'none' }}>
+        <h2 style={{ margin: 0 }}>Enjoying PearCare?</h2>
+        <p style={{ margin: 0 }}>PearCare is free and open source, with no ads, accounts or subscriptions. If it has helped you, consider sending a little back to support development.</p>
+        <button className='btn' style={{ margin: 0 }} onClick={() => { setShow(false); openDonation(setSheet) }}>Support development</button>
         <button className='btn plain' onClick={() => setShow(false)}>Maybe later</button>
         <button className='btn plain' onClick={() => setShow(false)}>Already donated</button>
       </div>

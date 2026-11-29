@@ -1,0 +1,166 @@
+// PearCare design tokens: the suite's variable names (PearList, PearCircle,
+// PearCal) with the Kitchen Note palette from DESIGN.md. Light paper is the
+// look; dark is warm browns. Text is large (body 20px, never below 17px) and
+// buttons are at least 60px tall, for older eyes and hands.
+
+import { FONT_CSS } from './fonts.js'
+
+export const FONT = "'Manrope', -apple-system, BlinkMacSystemFont, system-ui, sans-serif"
+export const SERIF = "'Literata', Georgia, serif"
+export const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+
+export const spacing = { xs: 4, sm: 8, md: 12, base: 16, lg: 20, xl: 24, xxl: 32, xxxl: 48 }
+export const radius = { sm: 4, md: 8, lg: 10, xl: 14, sheet: 20, full: 9999 }
+
+const v = (n) => `var(--color-${n})`
+export const colors = {
+  primary: v('primary'), primaryDark: v('primary-dark'), primaryTint: v('primary-tint'),
+  error: v('error'), warn: v('warn'), warnBg: v('warn-bg'), success: v('success'), note: v('note'),
+  text: { primary: v('text-primary'), secondary: v('text-secondary'), muted: v('text-muted'), onPrimary: v('text-on-primary') },
+  surface: { base: v('surface-base'), card: v('surface-card'), elevated: v('surface-elevated'), input: v('surface-input') },
+  border: v('border'), divider: v('divider'), track: v('track'),
+}
+
+// Light (the paper) is the plain :root, so a page with no data-theme yet is
+// still readable.
+const THEME_VARS = `
+:root, :root[data-theme="light"]{
+  --color-primary:#2f5a3e; --color-primary-dark:#1f3f2a; --color-primary-tint:#e3ece4;
+  --color-error:#a3271d; --color-warn:#8a4f00; --color-warn-bg:#fbecc8; --color-success:#2f5a3e; --color-note:#c98b4a;
+  --color-text-primary:#2a2620; --color-text-secondary:#5e5546; --color-text-muted:#6b6152; --color-text-on-primary:#ffffff;
+  --color-surface-base:#f4efe4; --color-surface-card:#fffdf8; --color-surface-elevated:#efe7d7; --color-surface-input:#fffdf8;
+  --color-border:#ddd4c2; --color-divider:#e6ddcb; --color-track:#cfc5b1;
+  --note-shadow:0 1px 0 #d9cfbd, 0 8px 22px rgba(60,45,20,0.12); --scrim:rgba(42,38,32,0.55);
+}
+:root[data-theme="dark"]{
+  --color-primary:#93cfa0; --color-primary-dark:#6fae80; --color-primary-tint:#24382b;
+  --color-error:#f0897c; --color-warn:#f0c070; --color-warn-bg:#3a2e1a; --color-success:#93cfa0; --color-note:#c98b4a;
+  --color-text-primary:#f1ece2; --color-text-secondary:#bdb29f; --color-text-muted:#9e9381; --color-text-on-primary:#10261a;
+  --color-surface-base:#1c1915; --color-surface-card:#28231d; --color-surface-elevated:#332d25; --color-surface-input:#221e19;
+  --color-border:#3d362c; --color-divider:#3a332a; --color-track:#4a4238;
+  --note-shadow:0 1px 0 #14110e, 0 8px 22px rgba(0,0,0,0.35); --scrim:rgba(0,0,0,0.6);
+}`
+
+const RESET = `
+:root{--pear-safe-top:env(safe-area-inset-top,0px);--pear-safe-bottom:env(safe-area-inset-bottom,0px);--pear-safe-left:env(safe-area-inset-left,0px);--pear-safe-right:env(safe-area-inset-right,0px)}
+*,*::before,*::after{box-sizing:border-box}
+*{-webkit-tap-highlight-color:transparent}
+html,body,#root{min-height:100%;margin:0}
+/* The shell paints a background before JS runs (app/index.tsx buildHtml); the
+   theme background must win on all three, or the overscroll area shows it. */
+html,body,#root{background:var(--color-surface-base)}
+body{color:var(--color-text-primary);font:400 20px/1.45 ${FONT};-webkit-font-smoothing:antialiased}
+button{font-family:${FONT};transition:transform 120ms cubic-bezier(0.2,0,0,1)}
+button:active{transform:scale(0.97)}
+button:disabled:active{transform:none}
+`
+
+const APP = `
+.app{display:flex;flex-direction:column;height:100vh;height:100dvh}
+.app>.scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.screen{min-height:100%;padding:calc(var(--pear-safe-top) + 24px) calc(var(--pear-safe-right) + 20px) calc(var(--pear-safe-bottom) + 28px) calc(var(--pear-safe-left) + 20px);max-width:640px;margin:0 auto}
+.app .screen{min-height:0;padding-bottom:28px}
+h1{font-family:${SERIF};font-weight:600;font-size:34px;line-height:1.15;margin:4px 0 16px}
+h2{font-family:${SERIF};font-weight:600;font-size:22px;line-height:1.25;margin:28px 4px 12px}
+p{margin:0 0 16px}
+b{font-weight:700}
+.muted{color:var(--color-text-secondary)}
+.small{font-size:18px}
+.row{display:flex;gap:12px;align-items:center}
+.spread{justify-content:space-between}
+.step{color:var(--color-text-secondary);font-size:18px;font-weight:500;margin:0 0 4px}
+.kicker{display:block;color:var(--color-text-secondary);font-size:18px;font-weight:500}
+
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:60px;border-radius:14px;border:2px solid var(--color-primary);background:var(--color-primary);color:var(--color-text-on-primary);font:700 21px/1.2 ${FONT};padding:12px 18px;margin:12px 0;text-align:center;cursor:pointer}
+.btn.secondary{background:transparent;color:var(--color-primary)}
+.btn.plain{background:transparent;border-color:transparent;color:var(--color-primary);text-decoration:underline;text-underline-offset:4px;min-height:52px;font-weight:600}
+.btn.danger{background:transparent;border-color:var(--color-error);color:var(--color-error)}
+.btn.danger.solid{background:var(--color-error);color:var(--color-surface-card)}
+.btn.inline{display:inline-flex;width:auto;min-height:52px;margin:0;padding:8px 16px;font-size:19px}
+.btn:disabled{background:var(--color-surface-elevated);border-color:var(--color-border);color:var(--color-text-secondary);cursor:default}
+
+.choice{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:72px;border-radius:14px;border:2px solid var(--color-border);background:var(--color-surface-card);color:var(--color-text-primary);font:inherit;padding:14px 18px;margin:12px 0;cursor:pointer}
+.choice .body{flex:1;min-width:0}
+.choice.on{border-color:var(--color-primary);background:var(--color-primary-tint);box-shadow:0 0 0 1px var(--color-primary) inset}
+.choice:disabled{color:var(--color-text-secondary);background:var(--color-surface-elevated);cursor:default}
+.choice .sub{display:block;font-size:18px;color:var(--color-text-secondary);margin-top:4px}
+.choice.on .sub{color:var(--color-text-primary)}
+
+.foot{position:sticky;bottom:0;background:var(--color-surface-base);margin:0 -20px calc(-28px - var(--pear-safe-bottom));padding:0 20px calc(var(--pear-safe-bottom) + 8px);border-top:1px solid var(--color-border)}
+.foot .btn{margin:8px 0}
+
+.card{background:var(--color-surface-card);border:1px solid var(--color-border);border-radius:10px;padding:16px 18px;margin:12px 0}
+.card.flush{padding:0;overflow:hidden}
+
+.note{background:var(--color-surface-card);border-radius:6px;border-top:10px solid var(--color-note);box-shadow:var(--note-shadow);transform:rotate(-0.6deg);padding:20px 20px 18px;margin:8px 2px 8px;display:flex;flex-direction:column;gap:12px}
+.note .voice{margin:0;font-family:${SERIF};font-size:24px;line-height:1.35;font-weight:500}
+.note .due{font-size:18px;color:var(--color-text-secondary)}
+.note .acts{display:flex;gap:12px}
+.note .acts .btn{margin:0}
+.note .acts .btn.later{flex:0 0 auto;width:auto;padding:12px 22px}
+
+.list-row{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:14px 16px;border:0;border-bottom:1px solid var(--color-divider);background:transparent;color:var(--color-text-primary);font:inherit;text-align:left;cursor:pointer}
+.list-row:last-child{border-bottom:0}
+.list-row .label{flex:1;min-width:0}
+.list-row .label .sub{display:block;font-size:18px;color:var(--color-text-secondary)}
+.list-row .when{font-size:18px;color:var(--color-text-secondary);flex-shrink:0;text-align:right}
+.list-row.done .name{color:var(--color-text-secondary);text-decoration:line-through}
+.list-row.skipped .name{color:var(--color-text-secondary)}
+
+.banner{border:2px solid var(--color-warn);background:var(--color-warn-bg);color:var(--color-warn);border-radius:14px;padding:14px 16px;margin:12px 0}
+.banner .btn{margin-bottom:0}
+.notice{border:1px solid var(--color-border);border-left:6px solid var(--color-note);background:var(--color-surface-card);border-radius:10px;padding:14px 16px;margin:12px 0}
+
+label{display:block;font-weight:700;margin:18px 4px 8px}
+input[type=text],input[type=time]{width:100%;min-height:60px;font:400 22px/1.3 ${FONT};padding:8px 14px;border:2px solid var(--color-border);border-radius:10px;background:var(--color-surface-input);color:var(--color-text-primary);outline:none;-webkit-user-select:text;user-select:text}
+input[type=text]:focus,input[type=time]:focus{border-color:var(--color-primary)}
+input::placeholder{color:var(--color-text-muted)}
+
+.section+.section{border-top:1px solid var(--color-divider)}
+.toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px}
+.setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px;margin:4px 0}
+`
+
+export function injectGlobalStyles () {
+  if (typeof document === 'undefined') return
+  if (document.getElementById('pearcare-styles')) return
+  const el = document.createElement('style')
+  el.id = 'pearcare-styles'
+  el.textContent = FONT_CSS + THEME_VARS + RESET + APP
+  document.head.appendChild(el)
+}
+
+const THEME_KEY = 'pearcare:theme'
+// The saved choice is 'auto', 'light' or 'dark'. 'auto' follows the phone: the
+// shell reports its scheme, and until it does the WebView's own
+// prefers-color-scheme is the best guess.
+let systemScheme = (() => {
+  try { return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' } catch { return 'light' }
+})()
+let themeMode = 'auto'
+export function resolveTheme (mode, system) {
+  if (mode === 'auto') return system === 'dark' ? 'dark' : 'light'
+  return mode === 'dark' ? 'dark' : 'light'
+}
+export function currentTheme () { return resolveTheme(themeMode, systemScheme) }
+function applyTheme () {
+  if (typeof document === 'undefined') return
+  const t = currentTheme()
+  document.documentElement.setAttribute('data-theme', t)
+  // So native form controls and the iOS keyboard match the page.
+  document.documentElement.style.colorScheme = t
+}
+export function setTheme (mode) {
+  themeMode = mode === 'light' || mode === 'dark' ? mode : 'auto'
+  applyTheme()
+  try { localStorage.setItem(THEME_KEY, themeMode) } catch {}
+}
+export function setSystemScheme (scheme) {
+  systemScheme = scheme === 'dark' ? 'dark' : 'light'
+  applyTheme()
+}
+// A fresh install follows the phone.
+export function loadTheme () {
+  try { const s = localStorage.getItem(THEME_KEY); if (s === 'light' || s === 'dark' || s === 'auto') return s } catch {}
+  return 'auto'
+}

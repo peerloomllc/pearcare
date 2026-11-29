@@ -8,7 +8,8 @@
 // worklet.
 
 import { useEffect, useRef, useState } from 'react'
-import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking } from 'react-native'
+import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking, Appearance } from 'react-native'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Worklet } from 'react-native-bare-kit'
@@ -26,7 +27,23 @@ import {
 import { drainTaps, onTapQueued } from '../lib/taps'
 
 const APP_STORE_DIR = 'pearcare'
-const BG = '#fffdf7'
+// The paper color of each theme (DESIGN.md surface-base), for the moments the
+// page has not painted yet: boot, a WebView reload, the error screen. The UI
+// reports the theme it shows ('shell:statusBar:set') and it is kept for the
+// next start; before the first report it follows the phone, as the UI's
+// default 'Phone' theme does.
+const PAPER = { light: '#f4efe4', dark: '#1c1915' } as const
+type Theme = keyof typeof PAPER
+const BG = PAPER.light
+const SHELL_THEME_KEY = 'pearcare:shellTheme'
+const phoneTheme = (): Theme => (Appearance.getColorScheme() === 'dark' ? 'dark' : 'light')
+async function loadShellTheme (): Promise<Theme> {
+  try {
+    const t = await AsyncStorage.getItem(SHELL_THEME_KEY)
+    if (t === 'light' || t === 'dark') return t
+  } catch {}
+  return phoneTheme()
+}
 
 // --- worklet + IPC (module-scoped so it survives remounts) -----------------
 let _worklet: any = null
@@ -146,18 +163,18 @@ async function startWorklet (): Promise<string | null> {
 
 const escapeHtml = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c])
 function errorHtml (err: string) {
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /></head><body style="margin:0;background:${BG};color:#111;font:20px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:32px 24px"><h2 style="font-size:26px;margin:0 0 12px">PearCare could not start</h2><p>Your information is still on this phone. Close the app completely and open it again. If it keeps happening, send us the text below.</p><pre style="white-space:pre-wrap;word-break:break-word;background:#eee;border-radius:12px;padding:12px;font:13px/1.5 ui-monospace,monospace">${escapeHtml(err)}</pre></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /></head><body style="margin:0;background:${BG};color:#2a2620;font:20px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:32px 24px"><h2 style="font-size:26px;margin:0 0 12px">PearCare could not start</h2><p>Your information is still on this phone. Close the app completely and open it again. If it keeps happening, send us the text below.</p><pre style="white-space:pre-wrap;word-break:break-word;background:#eee;border-radius:12px;padding:12px;font:13px/1.5 ui-monospace,monospace">${escapeHtml(err)}</pre></body></html>`
 }
 
-function buildHtml (jsBundle: string) {
+function buildHtml (jsBundle: string, bg: string) {
   const platform = JSON.stringify(Platform.OS)
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${BG}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
 }
-async function loadUiHtml () {
+async function loadUiHtml (bg: string) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
   await asset.downloadAsync()
   const js = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.UTF8 })
-  return buildHtml(js)
+  return buildHtml(js, bg)
 }
 
 const call = (method: string, args?: any) => callRaw(method, args)
@@ -183,25 +200,31 @@ export default function Shell () {
   const webViewLoaded = useRef(false)
   const canBackRef = useRef(false)
   const insets = useSafeAreaInsets()
+  const [theme, setThemeState] = useState<Theme>(phoneTheme)
+  const themeRef = useRef<Theme>(theme)
 
   useEffect(() => { _webViewRef = webViewRef })
 
   const injectInsets = () => {
     webViewRef.current?.injectJavaScript(
       `(function(){var d=document.documentElement.style;` +
-      `d.setProperty('--safe-top','${insets.top}px');` +
-      `d.setProperty('--safe-bottom','${insets.bottom}px');})(); true;`
+      `d.setProperty('--pear-safe-top','${insets.top}px');` +
+      `d.setProperty('--pear-safe-bottom','${insets.bottom}px');` +
+      `d.setProperty('--pear-safe-left','${insets.left}px');` +
+      `d.setProperty('--pear-safe-right','${insets.right}px');})(); true;`
     )
   }
-  useEffect(() => { if (webViewLoaded.current) injectInsets() }, [insets.top, insets.bottom])
+  useEffect(() => { if (webViewLoaded.current) injectInsets() }, [insets.top, insets.bottom, insets.left, insets.right])
 
   useEffect(() => {
     let cancelled = false
     ;(async () => {
+      const bootTheme = await loadShellTheme()
+      if (!cancelled) { themeRef.current = bootTheme; setThemeState(bootTheme) }
       await setupNotifications()
       const initErr = await startWorklet()
       if (cancelled) return
-      setHtml(initErr ? errorHtml(initErr) : await loadUiHtml())
+      setHtml(initErr ? errorHtml(initErr) : await loadUiHtml(PAPER[themeRef.current]))
       if (!initErr) drainAndSync()
     })().catch((e) => { if (!cancelled) setHtml(errorHtml('shell boot failed: ' + (e?.message ?? String(e)))) })
     return () => { cancelled = true }
@@ -250,6 +273,14 @@ export default function Shell () {
     return () => sub.remove()
   }, [])
 
+  // The phone switched light or dark: tell the UI, for its 'Phone' theme.
+  useEffect(() => {
+    const sub = Appearance.addChangeListener(({ colorScheme }) => {
+      emitEvent('shell:colorScheme', { scheme: colorScheme === 'dark' ? 'dark' : 'light' })
+    })
+    return () => sub.remove()
+  }, [])
+
   const reply = (id: number, result: any) =>
     webViewRef.current?.injectJavaScript(`window.__pearResponse(${JSON.stringify({ id, result: result ?? null })}); true;`)
   const replyError = (id: number, error: any) =>
@@ -277,6 +308,25 @@ export default function Shell () {
         case 'shell:share': {
           const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
           return reply(id, { ok: res.action !== Share.dismissedAction })
+        }
+        // The phone's light or dark setting, for the UI's 'Phone' theme.
+        // Changes arrive as the 'shell:colorScheme' event (see above).
+        case 'shell:colorScheme:get':
+          return reply(id, { scheme: Appearance.getColorScheme() === 'dark' ? 'dark' : 'light' })
+        // The theme the UI now shows: status bar icons, the background behind
+        // the page, and the next start's first paint follow it.
+        case 'shell:statusBar:set': {
+          const t: Theme = args?.theme === 'dark' ? 'dark' : 'light'
+          themeRef.current = t
+          setThemeState(t)
+          AsyncStorage.setItem(SHELL_THEME_KEY, t).catch(() => {})
+          // iOS: pin the keyboard and other native UI to the app's theme, or with
+          // null let them follow the phone. Not on Android, where it sets the
+          // night mode and can recreate the activity.
+          if (Platform.OS === 'ios' && args && 'override' in args) {
+            Appearance.setColorScheme(args.override === 'light' || args.override === 'dark' ? args.override : null)
+          }
+          return reply(id, { ok: true })
         }
         case 'shell:navState': {
           canBackRef.current = !!args?.canGoBack
@@ -315,10 +365,12 @@ export default function Shell () {
     injectInsets()
   }
 
-  if (!html) return <View style={{ flex: 1, backgroundColor: BG }} />
+  const bg = PAPER[theme]
+  const barStyle = theme === 'dark' ? 'light-content' : 'dark-content'
+  if (!html) return <View style={{ flex: 1, backgroundColor: bg }}><StatusBar barStyle={barStyle} translucent backgroundColor='transparent' /></View>
   return (
-    <View style={{ flex: 1, backgroundColor: BG }}>
-      <StatusBar barStyle='dark-content' translucent backgroundColor='transparent' />
+    <View style={{ flex: 1, backgroundColor: bg }}>
+      <StatusBar barStyle={barStyle} translucent backgroundColor='transparent' />
       <WebView
         key={webViewGen}
         ref={webViewRef}
@@ -333,7 +385,7 @@ export default function Shell () {
           webViewLoaded.current = false
           setWebViewGen((g) => g + 1)
         }}
-        style={{ flex: 1, backgroundColor: BG }}
+        style={{ flex: 1, backgroundColor: bg }}
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
