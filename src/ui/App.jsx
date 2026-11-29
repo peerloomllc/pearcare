@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
-import { VOICES, MOVES, EAT_PROMPT, lineFor } from '../voices.js'
+import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
 import { setupSteps, stepProgress, startScreen } from '../onboarding.js'
@@ -361,7 +361,7 @@ const titleOf = (o) => (o.type === 'pill' ? o.name : o.type === 'move' ? 'Time t
 
 // The same line the notification uses (same seed), so the note and the
 // reminder say the same thing.
-const voiceLine = (o, status) => lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
+const voiceLine = (o, status) => lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name, moves: o.moves }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
 
 function Today ({ status, open }) {
   const [list, setList] = useState(null)
@@ -735,8 +735,63 @@ function BuiltInReminder ({ type, items, refresh }) {
             </div>
           ))}
           {type === 'move' && <button className='btn secondary' onClick={() => saveTimes([...times, '17:00'])}><Plus size={24} weight='bold' />Add another time</button>}
+          {type === 'move' && item && <MovesPicker item={item} refresh={refresh} />}
         </>
       )}
     </div>
+  )
+}
+
+// Which movement prompts take turns. Built-in ones plus the person's own; with
+// nothing saved, the first five built-in ones are used (MOVES).
+function MovesPicker ({ item, refresh }) {
+  const [open, setOpen] = useState(false)
+  const [own, setOwn] = useState('')
+  const picked = Array.isArray(item.moves) && item.moves.length ? item.moves : MOVES
+  const custom = picked.filter((m) => !MOVE_LIBRARY.includes(m))
+  const all = [...MOVE_LIBRARY, ...custom]
+  const save = async (next) => {
+    await call('item:update', { itemId: item.itemId, moves: next }).catch(() => {})
+    refresh()
+  }
+  const toggle = (m) => {
+    const on = picked.includes(m)
+    if (on && picked.length === 1) return // keep at least one
+    save(on ? picked.filter((x) => x !== m) : [...picked, m])
+  }
+  const addOwn = () => {
+    const t = own.trim()
+    if (!t) return
+    setOwn('')
+    if (!picked.includes(t)) save([...picked, t])
+  }
+  return (
+    <>
+      <button className='choice' onClick={() => setOpen(true)} aria-label={'Exercises: ' + picked.length + ' picked. Change'}>
+        <span className='body'>
+          Exercises
+          <span className='sub'>{picked.length} picked, they take turns</span>
+        </span>
+        <CaretRight size={24} color={c.text.secondary} />
+      </button>
+      <BottomSheet open={open} onClose={() => setOpen(false)} title='Which exercises?'>
+        <p className='muted' style={{ textAlign: 'center', marginTop: 0 }}>Pick the ones that suit you. Each reminder uses one of them.</p>
+        <div className='card flush'>
+          {all.map((m) => {
+            const on = picked.includes(m)
+            return (
+              <button key={m} className='list-row' role='checkbox' aria-checked={on} onClick={() => toggle(m)}>
+                {on ? <CheckSquare size={30} weight='fill' color={c.primary} style={{ flexShrink: 0 }} /> : <Square size={30} color={c.text.secondary} style={{ flexShrink: 0 }} />}
+                <span className='label'><span className='name'>{m}</span></span>
+              </button>
+            )
+          })}
+        </div>
+        <label htmlFor='ownmove'>Add your own</label>
+        <input id='ownmove' type='text' value={own} autoComplete='off' placeholder='Water the plants' onChange={(e) => setOwn(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addOwn() }} />
+        <button className='btn secondary' disabled={!own.trim()} onClick={addOwn}><Plus size={24} weight='bold' />Add it</button>
+        <button className='btn' data-haptic='success' onClick={() => setOpen(false)}>Done</button>
+      </BottomSheet>
+    </>
   )
 }

@@ -29,6 +29,19 @@ const normYmd = (s) => {
   return /^\d{8}$/.test(t) ? t : null
 }
 const cleanText = (s, max) => String(s == null ? '' : s).trim().slice(0, max)
+// The movement item's own list of prompts (wire: item.moves, additive). Up to
+// 20 distinct non-empty lines of 120 characters; an empty list means "use the
+// built-in ones" and is stored as no field at all.
+function cleanMoves (list) {
+  if (!Array.isArray(list)) return undefined
+  const out = []
+  for (const m of list) {
+    const t = cleanText(m, 120)
+    if (t && !out.includes(t)) out.push(t)
+    if (out.length >= 20) break
+  }
+  return out.length ? out : undefined
+}
 
 function cleanSchedule (s) {
   const times = Array.isArray(s?.times) ? s.times : []
@@ -78,7 +91,11 @@ async function putCare (ctx, groupId, key, value) {
   return row
 }
 
-const publicItem = (it) => ({ itemId: it.itemId, type: it.type, name: it.name, detail: it.detail || '', schedule: it.schedule, active: it.active !== false })
+const publicItem = (it) => {
+  const out = { itemId: it.itemId, type: it.type, name: it.name, detail: it.detail || '', schedule: it.schedule, active: it.active !== false }
+  if (Array.isArray(it.moves) && it.moves.length) out.moves = it.moves
+  return out
+}
 
 async function prefFor (ctx, profileId) {
   const p = await getPersonal(ctx.localDb, 'pref:' + profileId)
@@ -168,18 +185,21 @@ const methods = {
     return (await readItems(base)).map(publicItem)
   },
 
-  'item:add': async ({ type = 'pill', name, detail = '', schedule } = {}, ctx) => {
+  'item:add': async ({ type = 'pill', name, detail = '', schedule, moves } = {}, ctx) => {
     if (!wire.ITEM_TYPES.includes(type)) throw new Error('unknown item type')
     const n = cleanText(name, 120)
     if (!n) throw new Error('name required')
     const s = cleanSchedule(schedule)
     const { groupId } = await requireCare(ctx)
     const itemId = newEntityId()
-    await putCare(ctx, groupId, wire.itemKey(itemId), { itemId, type, name: n, detail: cleanText(detail, 500), schedule: s, active: true, by: pubkeyHex(ctx) })
+    const row = { itemId, type, name: n, detail: cleanText(detail, 500), schedule: s, active: true, by: pubkeyHex(ctx) }
+    const m = type === 'move' ? cleanMoves(moves) : undefined
+    if (m) row.moves = m
+    await putCare(ctx, groupId, wire.itemKey(itemId), row)
     return { itemId }
   },
 
-  'item:update': async ({ itemId, name, detail, schedule, active } = {}, ctx) => {
+  'item:update': async ({ itemId, name, detail, schedule, active, moves } = {}, ctx) => {
     const { base, groupId } = await requireCare(ctx)
     const cur = await viewGet(base, wire.itemKey(String(itemId)))
     if (!cur || cur.deleted) throw new Error('no such item')
@@ -188,6 +208,10 @@ const methods = {
     if (detail !== undefined) next.detail = cleanText(detail, 500)
     if (schedule !== undefined) next.schedule = cleanSchedule(schedule)
     if (active !== undefined) next.active = !!active
+    if (cur.type === 'move') {
+      const m = moves !== undefined ? cleanMoves(moves) : (Array.isArray(cur.moves) ? cur.moves : undefined)
+      if (m) next.moves = m
+    }
     await putCare(ctx, groupId, wire.itemKey(cur.itemId), { ...next, by: pubkeyHex(ctx) })
     return { ok: true }
   },

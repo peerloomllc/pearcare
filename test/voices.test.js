@@ -29,3 +29,11 @@ test('lineFor fills placeholders and is stable per occurrence', () => {
   const m = lineFor({ type: 'move', voice: 'plain', seed: 'occ:2' })
   assert.ok(MOVES.some((x) => m.includes(x) || m.toLowerCase().includes(x.toLowerCase())), m)
 })
+
+test('movement lines use the picked prompts when given', () => {
+  const { lineFor: lf } = require('../src/voices.js')
+  for (let i = 0; i < 20; i++) {
+    const l = lf({ type: 'move', voice: 'plain', vars: { moves: ['Water the plants'] }, seed: 'occ:' + i })
+    assert.ok(l.includes('Water the plants'), l)
+  }
+})
