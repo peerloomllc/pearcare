@@ -67,11 +67,11 @@ export function Tour ({ open, onDone, lastLabel }) {
   const step = TOUR[i]
   const last = i === TOUR.length - 1
   return (
-    <div role='dialog' aria-label='Tour' style={{ position: 'fixed', inset: 0, zIndex: 105, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'calc(var(--pear-safe-top) + 24px) 24px calc(var(--pear-safe-bottom) + 24px)' }}>
+    <div role='dialog' aria-label='Tour' style={{ position: 'fixed', inset: 0, zIndex: 105, background: 'rgba(20,17,13,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'calc(var(--pear-safe-top) + 24px) 24px calc(var(--pear-safe-bottom) + 24px)' }}>
       <div style={{ background: c.surface.card, borderRadius: r.xl, padding: '28px 24px 18px', width: '100%', maxWidth: 480, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, textAlign: 'center' }}>
         <div className='disc' style={{ width: 76, height: 76 }}><step.Icon size={40} weight='regular' /></div>
-        <h2 style={{ margin: 0, fontSize: 26 }}>{step.title}</h2>
-        <div style={{ minHeight: 190, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 26, minHeight: 68, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{step.title}</h2>
+        <div style={{ minHeight: 236, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <p style={{ margin: 0, color: c.text.secondary }}>{step.body}</p>
           {step.sample && <p style={{ margin: 0, fontFamily: SERIF, fontWeight: 500, fontSize: 21, lineHeight: 1.4 }}>"{step.sample}"</p>}
         </div>
