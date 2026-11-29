@@ -122,6 +122,12 @@ test('a viewer joins a share, is admitted by the owner and can change nothing it
   assert.ok(f.lastUpdate > 0)
   const firstUpdate = f.lastUpdate
   await waitFor('the viewer is admitted as a writer', () => V.engine.bases.get(groupId)?.writable === true)
+  // The viewer writes but never signs the view: the owner's device stays the
+  // only indexer, on both peers.
+  for (const b of [O.engine.bases.get(groupId), V.engine.bases.get(groupId)]) {
+    await b.update()
+    assert.equal(b.system.indexers.length, 1, 'one indexer (the owner device)')
+  }
 
   // follow:join writes the viewer's member row by itself once admitted, and it
   // reaches the owner's list.

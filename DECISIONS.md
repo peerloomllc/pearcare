@@ -2,6 +2,19 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Viewers are writers but never indexers
+Tier: T3 (consensus rule on view bases)
+Context: the viewer is admitted to a view base only so their identity is bound
+(wire section 2). Core admits writers as indexers by default, so every viewer
+device that ever joined became a co-signer of the view; trace lines showed
+three wiped emulator viewers as indexers on one share. With most indexers
+offline the owner's rows cannot be confirmed.
+Choice: `admitWriter` in src/admission.js admits every writer of a view base
+(a base with share:meta) as a non-indexer. The owner's creating device stays
+the only indexer. Care bases keep core's default until the helper slice.
+Deterministic (read from share:meta). Bases made before this keep their
+existing indexers; there are no released users.
+
 ## 2026-11-29 - Viewer side of "Can see": follow rows, alerts and links
 Tier: T2 (additive personal base row; no change to the view base rules)
 Context: sharing slice step 2. A viewer needs to remember whom they follow

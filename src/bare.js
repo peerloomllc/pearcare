@@ -10,7 +10,7 @@ require('./hypercoreSnapshotPatch').applySnapshotFlushFix(require('hypercore/lib
 const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyCareOp } = require('./careWire')
 const careMethods = require('./careMethods')
-const { mintAddWriter, authorizeWriter, authorizeRevoke } = require('./admission')
+const { mintAddWriter, authorizeWriter, authorizeRevoke, admitWriter } = require('./admission')
 
 // Bare aborts the whole worklet on an unhandled rejection or uncaught exception.
 // Log it and keep going: a broken feature is recoverable, an app that will not
@@ -38,6 +38,7 @@ const engine = createGroupEngine({
   mintAddWriter,
   authorizeWriter,
   authorizeRevoke,
+  admitWriter,
   retentionInterval: 30 * 60 * 1000,
   retentionKeepRecent: 512,
 })
