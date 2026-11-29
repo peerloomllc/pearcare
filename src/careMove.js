@@ -324,7 +324,7 @@ async function handleRejoin (ctx, groupId, req) {
   const d = mw.decideRejoin(member, req)
   if (d.write) {
     await putCare(ctx, groupId, wire.memberKey(req.pubkey), { ...stripCare(member), writerKey: req.writerKey })
-    await ctx.append(groupId, signAddWriter(req.writerKey, { groupId, identity: ctx.identity, role: member.role === 'helper' ? 'helper' : undefined }))
+    await ctx.append(groupId, signAddWriter(req.writerKey, { groupId, identity: ctx.identity, role: member.role }))
     ctx.emit('help:changed', { groupId })
     checkMovesDone(ctx).catch(() => {})
   }

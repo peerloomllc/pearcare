@@ -71,12 +71,14 @@ async function memberForWriter (view, writerKey) {
   return null
 }
 
-// The signed admission an owner device appends. `role: 'helper'` makes the
-// writer a non-indexer (admitWriter below); every peer reads it from the op.
+// The signed admission an owner device appends. `role` is inside the
+// signature: 'helper' makes the writer a non-indexer, 'owner' (another of the
+// person's own devices, src/ownDevices.js) an indexer on a care base
+// (admitWriter below); every peer reads it from the op.
 function signAddWriter (writerKey, { groupId, identity, role }) {
   const me = b4a.toString(identity.publicKey, 'hex')
   const op = { type: 'addWriter', pubkey: writerKey, by: me, groupId }
-  if (role === 'helper') op.role = 'helper'
+  if (role === 'helper' || role === 'owner') op.role = role
   return signValue(op, identity.secretKey)
 }
 
@@ -125,8 +127,13 @@ function mintRevokeWriter (writerKey, { groupId, identity }) {
 //   care base: a helper writes but never signs, for the same reason (their
 //   phone being off must not hold up the owner's own log). The op says so with
 //   `role: 'helper'`, inside the owner's signature, which authorizeWriter has
-//   already checked. Any other admission (none exist yet; own devices later)
-//   keeps core's default, so care bases made before this are unchanged.
+//   already checked. The person's own devices are indexers: `role: 'owner'`
+//   (device linking, src/ownDevices.js), so a lost phone can be revoked while
+//   another own device still signs. An admission with no role keeps core's
+//   default (an indexer), so care bases made before roles are unchanged.
+//   A view base never takes an own device as an indexer either (DECISIONS
+//   2026-11-29, device linking): every writer there is a non-indexer, so a
+//   later hello admission for the same key can never flip it back and forth.
 // Deterministic: decided from share:meta and the signed op.
 async function admitWriter (op, { view }) {
   const meta = await shareMeta(view)

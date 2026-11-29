@@ -5,8 +5,9 @@
 // their keys), pref:{profileId} (the chosen voice), view:{profileId}:{shareId}
 // (who can see their day, with the view base keys) and follow:{shareId} (whose
 // day they see, with that view base's keys), so all follow the person
-// to a new phone once linking exists. Slice 1 has no linking UI: the base is
-// created silently at the first setup step and only this phone writes to it.
+// to the person's other phone or tablet. The base is created silently at the
+// first setup step; linking another device (src/ownDevices.js, the groupPlugin
+// and the device:{pubkey} rows) makes it a writer here too.
 //
 // Identity model, as PearPetal and PearList ("coexist"): core's per-device
 // keypair signs every row; the device-link mnemonic is only the recovery and
@@ -81,7 +82,9 @@ const MIRROR_PREFIX = 'personal:'
 // follow:{shareId} (the shares this person follows, src/follow.js).
 // helper:{profileId}:{inv} (the owner's helper invites) and helping:{groupId}
 // (whom this person helps) were added 2026-11-29 (src/helpers.js).
-const PERSONAL_TYPES = ['profile', 'pref', 'view', 'follow', 'helper', 'helping']
+// device:{pubkey} (each linked device and its writer keys, src/ownDevices.js)
+// was added 2026-11-29 with device linking.
+const PERSONAL_TYPES = ['profile', 'pref', 'view', 'follow', 'helper', 'helping', 'device']
 
 // A personal row is signed by one of the person's devices and carries v: 1.
 function validPersonalRow (v) {
@@ -96,6 +99,7 @@ function makeRecords () {
     follow: { validate: validPersonalRow },
     helper: { validate: validPersonalRow },
     helping: { validate: validPersonalRow },
+    device: { validate: validPersonalRow },
   }
 }
 
@@ -111,11 +115,26 @@ async function mirrorPut (localDb, key, value) {
   return true
 }
 
-function makeMirror (localDb) {
+// Told after a row from another device lands in the mirror (src/ownDevices.js
+// mounts bases and admits devices from them). Called on a later turn, never
+// inside the personal base's apply: appending to a care base from inside it
+// asserts in Hyperbee (PearList, 2026-07-30).
+let _mirrorHook = null
+function setMirrorHook (fn) { _mirrorHook = typeof fn === 'function' ? fn : null }
+// Builds device-link's groupPlugin for a ctx (src/ownDevices.js registers it,
+// since it requires this file).
+let _groupPluginFactory = null
+function setGroupPluginFactory (fn) { _groupPluginFactory = typeof fn === 'function' ? fn : null }
+
+function makeMirror (localDb, ctx) {
   return async (type, key, value) => {
     if (!PERSONAL_TYPES.includes(type)) return
     if (value == null) { await localDb.del(MIRROR_PREFIX + key).catch(() => {}); return }
-    await mirrorPut(localDb, key, value).catch(() => {})
+    const changed = await mirrorPut(localDb, key, value).catch(() => false)
+    if (changed && _mirrorHook && ctx) {
+      const t = setTimeout(() => { try { Promise.resolve(_mirrorHook(ctx, type, key, value)).catch(() => {}) } catch {} }, 0)
+      if (t && typeof t.unref === 'function') t.unref()
+    }
   }
 }
 
@@ -134,9 +153,13 @@ function getDeviceLink (ctx) {
       localDb: ctx.localDb,
       keystore: makeKeystore(),
       records: makeRecords(),
-      mirror: makeMirror(ctx.localDb),
+      mirror: makeMirror(ctx.localDb, ctx),
       channel: PAIR_CHANNEL,
       platform: '',
+      // This device's core identity key on its roster row, so "Remove this
+      // device" can find its member rows on the care and view bases.
+      appPubkey: () => { try { return ctx.identity?.publicKey ? b4a.toString(ctx.identity.publicKey, 'hex') : null } catch { return null } },
+      groupPlugin: _groupPluginFactory ? _groupPluginFactory(ctx) : null,
       onEvent: (event, data) => {
         try {
           if (event === 'personalUpdated') ctx.emit('care:changed', { personal: true })
@@ -151,6 +174,8 @@ function getDeviceLink (ctx) {
   _dlPromise.catch(() => { _dlPromise = null })
   return _dlPromise
 }
+
+function isDeviceLinkStarted () { return !!_dlPromise }
 
 function _resetForTest () { _dlPromise = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {} }
 
@@ -199,4 +224,4 @@ async function listPersonal (localDb, prefix) {
   return out
 }
 
-module.exports = { getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }
+module.exports = { setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }

@@ -1,0 +1,161 @@
+// Settings > Your devices (sharing slice step 6): the person's own phones and
+// tablets. Link another one with a QR (src/ownDevices.js, 10 minutes, one
+// device), name this one, remove another and choose whether this one rings.
+
+import { useCallback, useEffect, useState } from 'react'
+import { Check } from '@phosphor-icons/react'
+import { call, on, haptic } from './ipc.js'
+import { BottomSheet, Toggle } from './components.jsx'
+import { QrImage } from './Sharing.jsx'
+import { MONO } from './theme.js'
+
+const nameOf = (d) => d.name || (d.self ? 'This phone' : 'Your other phone or tablet')
+const minutesLeft = (ms) => Math.max(0, Math.ceil((ms - Date.now()) / 60000))
+
+function useDevices () {
+  const [list, setList] = useState(null)
+  const refresh = useCallback(async () => {
+    setList(await call('device:list', {}).catch(() => null))
+  }, [])
+  useEffect(() => {
+    refresh()
+    const offs = ['care:changed', 'paired', 'app:active'].map((ev) => on(ev, refresh))
+    return () => offs.forEach((f) => f())
+  }, [refresh])
+  return [list, refresh]
+}
+
+// The QR for the other device. Asks first: the other device becomes this
+// person's, so the warning comes before the code.
+function LinkSheet ({ onDone }) {
+  const [code, setCode] = useState(null)
+  const [msg, setMsg] = useState('')
+  const [linked, setLinked] = useState(false)
+  const [showText, setShowText] = useState(false)
+  const [, setTick] = useState(0)
+
+  useEffect(() => {
+    const offs = [
+      on('paired', () => { setLinked(true); haptic('success') }),
+      on('pairingFailed', (d) => setMsg('Linking did not work' + (d?.message ? ': ' + d.message : '.') + ' Make a new code and try again.')),
+    ]
+    const t = setInterval(() => setTick((n) => n + 1), 15_000)
+    return () => { offs.forEach((f) => f()); clearInterval(t); if (!linked) call('device:cancelPairing', {}).catch(() => {}) }
+  }, [linked])
+
+  const show = async () => {
+    setMsg('')
+    try { setCode(await call('device:startPairing', {})) } catch (e) { setMsg(e.message) }
+  }
+
+  if (linked) {
+    return (
+      <div style={{ textAlign: 'center' }}>
+        <div className='disc' style={{ width: 76, height: 76, margin: '8px auto 12px' }}><Check size={40} weight='bold' /></div>
+        <p style={{ fontWeight: 700 }}>Linked.</p>
+        <p>Your other device is getting your care log now. Keep both open for a minute.</p>
+        <button className='btn' onClick={onDone}>Done</button>
+      </div>
+    )
+  }
+  const expired = code && code.expiresAt <= Date.now()
+  if (!code || expired) {
+    return (
+      <>
+        <p style={{ textAlign: 'center' }}>The other phone or tablet becomes yours: the same profile, the same reminders and the same recovery as this phone. Only link your own devices.</p>
+        {expired && <p className='banner'>That code ran out. Make a new one.</p>}
+        {msg && <p className='banner'>{msg}</p>}
+        <button className='btn' onClick={show}>Show the code</button>
+        <button className='btn secondary' onClick={onDone}>Not now</button>
+      </>
+    )
+  }
+  const left = minutesLeft(code.expiresAt)
+  return (
+    <>
+      <p style={{ textAlign: 'center' }}>Open PearCare on the other device, tap <b>I already use PearCare on another phone</b> and scan this code.</p>
+      <QrImage text={code.url} />
+      <p className='muted' style={{ textAlign: 'center' }}>It works for {left} more {left === 1 ? 'minute' : 'minutes'}, for one device. Do not send it to anyone.</p>
+      {msg && <p className='banner'>{msg}</p>}
+      {!showText && <button className='btn plain' onClick={() => setShowText(true)}>The other device cannot scan</button>}
+      {showText && (
+        <>
+          <p className='muted' style={{ textAlign: 'center' }}>Type or paste this on the other device instead.</p>
+          <div style={{ fontFamily: MONO, fontSize: 15, wordBreak: 'break-all', userSelect: 'text', WebkitUserSelect: 'text', padding: 12, border: '1px solid var(--color-border)', borderRadius: 10 }}>{code.url}</div>
+        </>
+      )}
+      <button className='btn secondary' onClick={onDone}>Cancel</button>
+    </>
+  )
+}
+
+export default function YourDevices ({ status, reload }) {
+  const [list, refresh] = useDevices()
+  const [linking, setLinking] = useState(false)
+  const [removing, setRemoving] = useState(null)
+  const [renaming, setRenaming] = useState(null)
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const rings = status?.ownRemind !== false
+
+  const remove = async () => {
+    const d = removing
+    setBusy(true)
+    setMsg('')
+    try { await call('device:remove', { pubkey: d.pubkey }); setRemoving(null) } catch (e) { setMsg(e.message) }
+    setBusy(false)
+    refresh()
+  }
+  const saveName = async () => {
+    setBusy(true)
+    await call('device:setNickname', { nickname: name }).catch(() => {})
+    setBusy(false)
+    setRenaming(null)
+    refresh()
+  }
+  const setRing = async (on) => {
+    await call('remind:set', { id: status.profileId, on }).catch(() => {})
+    await reload()
+    call('shell:reminders:sync', {}).catch(() => {})
+  }
+
+  return (
+    <>
+      <p className='muted'>Use PearCare on your own phone and tablet. They share one care log and stay in step.</p>
+      {(list || []).map((d) => (
+        <div className='card' key={d.pubkey}>
+          <div style={{ fontWeight: 700 }}>{nameOf(d)}</div>
+          {d.self && d.name && <div className='muted'>This phone</div>}
+          {d.self && d.removed && <div className='muted'>Removed from your PearCare on another device. It can no longer change anything.</div>}
+          {d.self && d.removed ? null : d.self
+            ? <button className='btn secondary' style={{ marginBottom: 0 }} onClick={() => { setName(d.name || ''); setRenaming(d) }}>Name this phone</button>
+            : <button className='btn danger' style={{ marginBottom: 0 }} onClick={() => { setMsg(''); setRemoving(d) }}>Remove this device</button>}
+        </div>
+      ))}
+      <div className='setting-row'>
+        <span>Ring on this phone</span>
+        <Toggle on={rings} onChange={setRing} label='Ring on this phone' />
+      </div>
+      {!rings && <p className='muted'>Your other devices still ring. Marking a pill on any of them marks it on all.</p>}
+      <button className='btn secondary' onClick={() => setLinking(true)}>Link another phone or tablet</button>
+
+      <BottomSheet open={linking} onClose={() => { setLinking(false); refresh() }} title='Link another phone or tablet'>
+        {linking && <LinkSheet onDone={() => { setLinking(false); refresh() }} />}
+      </BottomSheet>
+
+      <BottomSheet open={!!renaming} onClose={() => setRenaming(null)} title='Name this phone'>
+        <input type='text' aria-label='Name of this phone' value={name} autoComplete='off' placeholder='For example: Kitchen tablet' onChange={(e) => setName(e.target.value)} />
+        <button className='btn' data-haptic='success' disabled={busy} onClick={saveName}>Save</button>
+      </BottomSheet>
+
+      <BottomSheet open={!!removing} onClose={() => { if (!busy) setRemoving(null) }} title={'Remove ' + (removing ? nameOf(removing) : 'it') + '?'}>
+        <p style={{ textAlign: 'center' }}>It can no longer change anything. It keeps what is already on it, and while PearCare is still on it, it can still receive new entries.</p>
+        <p className='muted' style={{ textAlign: 'center' }}>To link it again later, clear PearCare's data on it first.</p>
+        {msg && <p className='banner'>{msg}</p>}
+        <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={remove}>{busy ? 'Removing...' : 'Yes, remove it'}</button>
+        <button className='btn secondary' disabled={busy} onClick={() => setRemoving(null)}>No, keep it</button>
+      </BottomSheet>
+    </>
+  )
+}

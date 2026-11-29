@@ -36,7 +36,7 @@ Slice 1 (one person, one phone, no sharing UI):
 - `src/careMethods.js` - IPC methods: `care:status`, `profile:create|update`,
   `pref:get|set`, `item:list|add|update|delete`, `log:mark` (optional `at`),
   `today:get`, `plan:get`, `care:select`, `share:list|create|revoke|refresh`, `follow:join|list|remove`,
-  `help:create|list|approve|decline|remove|join|mine|leave`, `remind:set`,
+  `help:create|list|approve|decline|remove|join|mine|leave`, `remind:set`, `device:*`,
   `donation:status|dismiss`. Item and log methods take an optional `care`
   (profile id); without it they act on the profile the app shows.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
@@ -87,10 +87,19 @@ Slice 1 (one person, one phone, no sharing UI):
   `local:move:{oldGroupId}`. Helpers who stay follow a `moved` row on the old
   base whose new keys are sealed to each of them, then rejoin over
   `pearcare/help/1` (`helpRejoin`). Pure rules in `src/moveWire.js`.
+- Own devices (sharing slice step 6): `src/ownDevices.js` links a second phone
+  or tablet through device-link (groupPlugin, roster, removal) and admits it on
+  the care base as an owner that indexes (member row plus owner-signed addWriter
+  with `role: 'owner'`); on view bases it joins `share:meta.owners` and writes
+  through core's pair hello. Personal rows `device:{pubkey}` (rules in
+  `src/deviceWire.js`), link grammar `pearcare://pair?...` in `src/pairLink.js`,
+  methods `device:startPairing|cancelPairing|consumePairLink|linkStatus|list|setNickname|remove`,
+  UI in `src/ui/Devices.jsx` (Settings > Your devices) and the join screen. An own
+  device follows a move through the personal profile row.
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 
-Not built yet: iOS tap-to-open for invite links, device linking UI, seeder,
+Not built yet: iOS tap-to-open for invite links, seeder,
 showing the recovery phrase, backup file, other profiles.
 
 ## Canonical verify

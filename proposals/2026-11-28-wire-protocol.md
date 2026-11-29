@@ -121,6 +121,35 @@ pear://pearcare/pair?...   (device-link's pair link grammar)
 - Hands over the identity, so it is short-lived (10 minutes) and single use.
 - After pairing, `groupPlugin` admits the new device to every care base and
   every view base the person owns.
+- Amended 2026-11-29 (sharing slice step 6), grammar in `src/pairLink.js`:
+  ```
+  pearcare://pair?topic={hex}&handshake={hex}&identity={hex}&expires={ms}
+  pear://pearcare/pair?...   (same fields)
+  ```
+  device-link's pair link fields. The showing device builds the link with
+  `expires` at most 10 minutes ahead and ends the pairing session then (the
+  library's own session is 15 minutes); the library ends it after one device
+  links. A phone that already has its own profile refuses the link.
+- Admission (amended 2026-11-29, `src/ownDevices.js`): during the handshake
+  `collectGroups` hands the new device the keys of the own care base and every
+  view base still shared, and `seedGroups` mounts them. The new device then
+  writes a self-signed personal row `device:{pubkey}` naming its writer key on
+  each (section 4) and device-link's `deviceGroupWriter` op. An owner device
+  that sees the row writes, on the care base, the device's `member:` row
+  (role `owner`, with `writerKey`) and then an owner-signed `addWriter` with
+  `role: 'owner'`, which makes it an indexer (section 5). On a view base it
+  rewrites `share:meta.owners` from the care base's owner rows; the device's
+  writer there comes from core's pair hello, as a viewer's does, and never
+  indexes.
+- Removing a device (amended 2026-11-29): an owner device marks its care base
+  member row removed and appends `revokeWriter` for its writer key, revokes
+  its writer on every view base (it leaves `share:meta.owners` on the next
+  refresh), writes `device:{pubkey}` as removed and calls device-link's
+  `removeDevice` (roster hidden, personal base writer revoked; when that leaves
+  one device, device-link moves the personal base to a fresh one and every
+  personal row is put there again). A removed device is never admitted again.
+  It keeps what it already has and, while the app is on it, can still receive
+  new entries; the UI says so.
 
 **b. Helper invite** (Can help)
 ```
@@ -197,6 +226,7 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 | `follow:{shareId}` | `{ shareId, groupId, groupKey, viewBaseKey, viewEncKey, owner, displayName, ownerName, joinedAt, removed?, removedAt?, v: 1, sig }` the shares this person follows (viewer side). Added 2026-11-29 (sharing slice step 2). `ownerName` is a copy from `share:meta` so the card keeps a name if the base never opens again. Removing writes `{ shareId, removed: true, removedAt }` so another device cannot bring it back by LWW |
 | `helper:{profileId}:{inv}` | `{ inv, profileId, groupId, label, createdAt, expiresAt, link, state: 'open'|'waiting'|'approved'|'declined'|'removed', request?: { pubkey, writerKey, displayName, requestedAt }, approvedAt?, endedAt?, v: 1, sig }` the owner's helper invites (§3b). Added 2026-11-29 (sharing slice step 4) |
 | `helping:{groupId}` | `{ groupId, groupKey, careBaseKey, careEncKey, owner, inv, ts, displayName, joinedAt, answer?, answeredAt?, removed?, removedAt?, movedFrom?, alsoFrom?, movedTo?, v: 1, sig }` the people this person helps or asked to help. Added 2026-11-29. Leaving writes `{ groupId, removed: true, removedAt }`. Amended 2026-11-29 (step 5): after following a move the row for the new base carries `movedFrom` (the old group id; `alsoFrom` lists older ones if a second move came first) until this phone can write there; the old row then becomes `{ groupId, removed: true, removedAt, movedTo }` |
+| `device:{pubkey}` | `{ device, writers: { [groupId]: writerKey }, linkedAt, v: 1, pubkey, updatedAt, sig }` one of the person's devices (`pubkey` = `device`, its core identity key) and its writer key on each care and view base it has mounted. Removal writes `{ device, removed: true, removedAt }` signed by the removing device. Added 2026-11-29 (sharing slice step 6, `src/deviceWire.js`) |
 | `seeders` | `{ list: [...], updatedAt, v: 1, sig }` seeders this person chose (§9) |
 
 **Care base (owner devices and helpers):**
@@ -278,6 +308,10 @@ view base.
   (inside the signature) admits a writer that does NOT index, so a helper's
   phone being off never holds up the owner's log; any other admission keeps
   core's default, so care bases made before this are unchanged.
+  Amended 2026-11-29 (step 6): an own device is admitted with
+  `role: 'owner'` and indexes, so a lost phone can be revoked while another
+  own device still signs. `helpRejoin` after a move carries the member's role
+  the same way.
 - `item:` and `log:`: owner and helper roles. LWW on `updatedAt`. `deleted:
   true` is a tombstone; a newer non-deleted write un-deletes, the suite rule.
   `by` must equal the signing pubkey.
@@ -325,7 +359,10 @@ scope makes a new view base and a new invite; narrowing or revoking is §8.
   is no server and no push. Scheduling is shell-side; the worklet tells the
   shell what to schedule after every plan change it applies.
 - Only devices with `remind:local[profileId].on` ring. The first owner device
-  is on. A newly linked own device asks. A helper's device is off by default,
+  is on. A newly linked own device asks. Amended 2026-11-29 (step 6): a newly
+  linked own device rings too, without asking (absent `remind:local` means on
+  for the own profile); Settings > Your devices has "Ring on this phone" to
+  turn it off on that device. A helper's device is off by default,
   since the helper is not the one taking the pills, and the helper can turn it
   on for their own phone.
 - Amended 2026-11-29: on a helper's phone `remind:local` is keyed by the care
@@ -416,6 +453,16 @@ The removed helper can read the `moved` row but holds no box in it, is not a
 member of the new base and is never sent the new keys any other way, so it
 cannot mount the new base. Its rows on the old base after removal were already
 ignored; it receives nothing written after the move.
+
+Amended 2026-11-29 (sharing slice step 6): another own device follows a move
+through the personal base instead of the `moved` row. `profile:{profileId}`
+now names the new base, so it mounts it, names its new writer key in its
+`device:{pubkey}` row and an owner device on the new base writes that key into
+the member row the move carried over and appends the owner-signed addWriter
+(`role: 'owner'`). Until it can write there it keeps using the old base; then
+it copies its own rows the old base has and the new one lacks and drops the old
+base. That writer key in the member row is also what lets the moving device drop
+the old base (step 9 above).
 
 ### 9. Swarm topics and seeders
 
