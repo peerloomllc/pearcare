@@ -2,6 +2,30 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Viewer side of "Can see": follow rows, alerts and links
+Tier: T2 (additive personal base row; no change to the view base rules)
+Context: sharing slice step 2. A viewer needs to remember whom they follow
+across restarts, get "no sign yet" alerts and open the invite link.
+Choice: a personal base row `follow:{shareId}` (wire section 4, amended), with a
+tombstone on removal. The viewer joins with announce on and writes its member
+row by itself once the owner's admission replicates. Alerts are scheduled on
+the viewer's phone as `see:` notifications for today and tomorrow, cancelled
+and rebuilt on every reminder sync; when the owner's phone has not written
+today's `day:` row yet (or for tomorrow) the pill times come from the most
+recent day the viewer has, every pill "not yet". They share the 60 pending
+notifications with reminders. Links: Android intent filters for
+`pear://pearcare/see` and `https://peerloomllc.com/care/see` (unverified until
+assetlinks.json is on peerloomllc.com); iOS has no tap-to-open yet (Universal
+Links are stripped from dev builds, and `pear` is already claimed by sibling
+apps), so the link is pasted. No QR scanner in this step.
+Alternatives: today only (rejected: a viewer who does not open the app daily
+would get no alerts; plan text said "today"); registering `pear` on iOS
+(rejected, ambiguous with PearPetal, PearList and PearCircle installed); an
+in-WebView scanner as in PearList (deferred: needs the camera permission).
+Consequences: an alert can fire after the owner did mark a pill when the
+viewer's phone has not synced; the wording ("No sign yet... Last update from
+their phone") says so.
+
 ## 2026-11-29 - Viewer shares, owner side ("Can see")
 Tier: T3 (implements wire protocol sections 2, 3c, 4, 5, 6 and 8; small
 amendments recorded in the proposal)

@@ -3,6 +3,8 @@
 //   welcome -> tour -> setup (who, name, voice, notifications, alarms) -> all
 //   set -> today -> pill editor, settings (with Sharing), about. Today, Settings and About are
 //   tabs; first run, setup and the pill editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
+//   Following someone else's day (src/ui/Follow.jsx): welcome or Settings -> join -> shared
+//   with me. Someone with no profile of their own has "Shared with me" in place of Today.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning } from '@phosphor-icons/react'
@@ -10,6 +12,7 @@ import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import Sharing from './Sharing.jsx'
+import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
 import { setupSteps, stepProgress, startScreen } from '../onboarding.js'
 import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar } from './components.jsx'
@@ -97,18 +100,39 @@ export default function App () {
       ])
       if (!st) return
       setSteps(setupSteps({ platform: window.__pearPlatform, alarms }))
-      const start = startScreen({ hasProfile: st.hasProfile, stored: store.get(SETUP_KEY) })
+      const start = startScreen({ hasProfile: st.hasProfile, stored: store.get(SETUP_KEY), following: st.following || 0 })
+      // Opened from a "Can see" link: the join screen first, with it filled in.
+      const link = (await call('shell:link:take', {}).catch(() => null))?.url
+      if (link) { setScreen({ name: 'join', link, back: start }); return }
       if (start.tour) setTour('first')
       setScreen(start)
     })()
   }, [loadStatus])
 
-  // Hardware back: anything but Today goes back to Today.
+  // A link opened while the app runs.
+  const screenRef = useRef(screen)
+  screenRef.current = screen
+  useEffect(() => on('link:see', async () => {
+    const link = (await call('shell:link:take', {}).catch(() => null))?.url
+    if (!link) return
+    setTour(null)
+    const cur = screenRef.current
+    setScreen({ name: 'join', link, back: cur.name === 'join' ? cur.back : cur })
+  }), [])
+
+  // Home: Today, or "Shared with me" for someone who only follows.
+  const home = status && !status.hasProfile ? 'shared' : 'today'
+
+  // Hardware back: the join screen goes back where it came from; anything else
+  // but home goes home.
   useEffect(() => {
-    const canGoBack = screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about'
+    const canGoBack = screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about' || screen.name === 'join'
     call('shell:navState', { canGoBack }).catch(() => {})
-    return on('back', () => { setTour(null); setScreen({ name: 'today' }) })
-  }, [screen.name])
+    return on('back', () => {
+      setTour(null)
+      setScreen(screen.name === 'join' && screen.back ? screen.back : { name: home })
+    })
+  }, [screen, home])
 
   const tourOverlay = (
     <Tour
@@ -124,10 +148,29 @@ export default function App () {
 
   if (error) return <div className='screen'><h1>Something went wrong</h1><p>{error}</p><button className='btn' onClick={() => window.location.reload()}>Try again</button></div>
   if (screen.name === 'loading') return <div className='screen'><p className='muted'>Opening...</p></div>
+  if (screen.name === 'join') {
+    return (
+      <JoinFollow
+        key={screen.link || 'paste'}
+        link={screen.link}
+        defaultName={status?.name || ''}
+        onBack={() => setScreen(screen.back || { name: home })}
+        onJoined={async () => {
+          const st = await loadStatus()
+          if (st && !st.hasProfile) {
+            // Mid-setup of their own reminders stays where it was; otherwise this
+            // phone now only follows.
+            if (!store.get(SETUP_KEY) || ['welcome', 'tour'].includes(store.get(SETUP_KEY))) store.set(SETUP_KEY, 'follow')
+            setScreen({ name: 'shared' })
+          } else setScreen({ name: 'today' })
+        }}
+      />
+    )
+  }
   if (screen.name === 'welcome') {
     return (
       <>
-        <Welcome onStart={() => { store.set(SETUP_KEY, 'tour'); setTour('first') }} />
+        <Welcome onStart={() => { store.set(SETUP_KEY, 'tour'); setTour('first') }} onFollow={() => setScreen({ name: 'join', back: { name: 'welcome' } })} />
         {tourOverlay}
       </>
     )
@@ -155,14 +198,17 @@ export default function App () {
 
   // Top-level screens: scrolling content over the tab bar.
   let body
-  if (screen.name === 'settings') body = <Settings status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} />
+  const join = () => setScreen({ name: 'join', back: screen })
+  if (screen.name === 'settings') body = <Settings status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} />
   else if (screen.name === 'about') body = <About onTour={() => setTour('again')} />
-  else body = <Today status={status} open={setScreen} />
-  const tab = screen.name === 'settings' || screen.name === 'about' ? screen.name : 'today'
+  else if (home === 'shared') {
+    body = <SharedWithMe onAdd={join} onSetUp={() => { store.set(SETUP_KEY, 'tour'); setScreen({ name: 'welcome' }); setTour('first') }} />
+  } else body = <Today status={status} open={setScreen} />
+  const tab = screen.name === 'settings' || screen.name === 'about' ? screen.name : home
   return (
     <div className='app'>
       <div className='scroll' key={tab}>{body}</div>
-      <TabBar active={tab} onChange={(key) => setScreen({ name: key })} />
+      <TabBar active={tab} home={home} onChange={(key) => setScreen({ name: key })} />
       {tab === 'today' && <DonationNudge />}
       {tourOverlay}
     </div>
@@ -494,8 +540,22 @@ function Today ({ status, open }) {
         </>
       )}
 
+      {status?.following > 0 && <SharedSection />}
+
       <OccurrenceSheet o={sheetO} status={status} mark={mark} onClose={() => setSheetFor(null)} />
     </div>
+  )
+}
+
+// The people this person follows, under their own day.
+function SharedSection () {
+  const [list, refresh] = useFollows()
+  if (!list || !list.length) return null
+  return (
+    <>
+      <h2>Shared with me</h2>
+      <FollowList list={list} refresh={refresh} askNotifications={false} />
+    </>
   )
 }
 
@@ -646,7 +706,7 @@ function markTextSize (size) { try { document.documentElement.dataset.textsize =
 
 const TEXT_SIZE_CHOICES = [[100, 'Normal'], [120, 'Large'], [140, 'Larger']]
 
-function Settings ({ status, reload, themeMode, setThemeMode }) {
+function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
   const [items, setItems] = useState([])
   const [notifOk, setNotifOk] = useState(null)
@@ -666,11 +726,14 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
   const pickTextSize = async (size) => { setTextSize(size); markTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
   const pickVoice = async (v) => { setVoice(v); await call('pref:set', { voice: v }).catch(() => {}); reload() }
   const current = VOICES.find((v) => v.id === voice) || VOICES[0]
+  // Someone who only follows other people has no reminders of their own.
+  const own = !!status?.hasProfile
 
   return (
     <div className='screen'>
       <h1>Settings</h1>
 
+      {own && <>
       <h2>Voice</h2>
       <button className='choice' onClick={() => setVoiceSheet(true)} aria-label={'Voice: ' + current.label + '. Change'}>
         <span className='body'>
@@ -688,11 +751,13 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
       <p className='muted'>"{EAT_PROMPT}"</p>
       <BuiltInReminder type='eat' items={items} refresh={refresh} />
 
-      <h2>Reminders</h2>
+      </>}
+
+      <h2>{own ? 'Reminders' : 'Notifications'}</h2>
       <div className='card'>
-        <div className='setting-row'><span>Reminders</span><b>{notifOk === null ? '...' : notifOk ? 'On' : 'Off'}</b></div>
-        {notifOk === false && <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>Turn reminders on</button>}
-        {alarm && alarm.applies && (
+        <div className='setting-row'><span>{own ? 'Reminders' : 'Notifications'}</span><b>{notifOk === null ? '...' : notifOk ? 'On' : 'Off'}</b></div>
+        {notifOk === false && <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>{own ? 'Turn reminders on' : 'Turn notifications on'}</button>}
+        {own && alarm && alarm.applies && (
           <>
             <div className='setting-row' style={{ borderTop: `1px solid ${c.divider}`, paddingTop: 8 }}><span>Ring on time (Alarms and reminders)</span><b>{alarm.allowed ? 'On' : 'Off'}</b></div>
             {!alarm.allowed && <p className='muted' style={{ display: 'flex', gap: 8 }}><Warning size={24} style={{ flexShrink: 0, marginTop: 2 }} />Without it, Android can hold reminders back to save battery.</p>}
@@ -702,11 +767,14 @@ function Settings ({ status, reload, themeMode, setThemeMode }) {
       </div>
 
       <h2>Sharing</h2>
-      <Sharing />
+      {own && <Sharing />}
+      <button className={own ? 'btn plain' : 'btn secondary'} onClick={onFollow}>Someone shared their day with me</button>
 
+      {own && <>
       <h2>Your name</h2>
       <input type='text' aria-label='First name' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
       <button className='btn secondary' onClick={async () => { await call('profile:update', { name }).catch(() => {}); reload() }}>Save name</button>
+      </>}
 
       <h2>Text size</h2>
       <p className='muted'>Makes the words in PearCare bigger.</p>

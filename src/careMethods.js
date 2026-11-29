@@ -15,6 +15,7 @@ const { encodeSeeLink } = require('./shareLink')
 const { occurrencesOnDate, addDays, ymdOf } = require('./schedule')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
 const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic } = require('./deviceLink')
+const follow = require('./follow')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 
@@ -240,11 +241,15 @@ const methods = {
   'care:status': async (_args, ctx) => {
     await getDeviceLink(ctx).catch(() => null)
     const row = await currentProfileRow(ctx)
-    if (!row) return { hasProfile: false }
+    // How many people this phone follows ("Shared with me"). A phone that only
+    // follows has no profile and never goes through setup.
+    const following = (await follow.activeFollows(ctx)).length
+    if (!row) return { hasProfile: false, following }
     const base = ctx.bases.get(row.groupId)
     const profile = base ? await viewGet(base, 'profile') : null
     return {
       hasProfile: true,
+      following,
       profileId: row.profileId,
       kind: row.kind,
       name: profile?.name || '',
@@ -495,6 +500,9 @@ const methods = {
     await ctx.localDb.put('donateReminder', { ...row, shown: true })
     return { ok: true }
   },
+
+  // The viewer's side of a share: follow:join | list | remove (src/follow.js).
+  ...follow.methods,
 }
 
 module.exports = methods

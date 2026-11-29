@@ -2,8 +2,9 @@
 //
 // One personal base per person, replicated only across that person's own
 // devices. It holds profile:{profileId} (which care bases this person owns, with
-// their keys), pref:{profileId} (the chosen voice) and view:{profileId}:{shareId}
-// (who can see their day, with the view base keys), so all follow the person
+// their keys), pref:{profileId} (the chosen voice), view:{profileId}:{shareId}
+// (who can see their day, with the view base keys) and follow:{shareId} (whose
+// day they see, with that view base's keys), so all follow the person
 // to a new phone once linking exists. Slice 1 has no linking UI: the base is
 // created silently at the first setup step and only this phone writes to it.
 //
@@ -75,9 +76,10 @@ async function migrateLegacyMnemonic (localDb) {
 }
 
 const MIRROR_PREFIX = 'personal:'
-// Personal row families: profile:{profileId}, pref:{profileId} and
-// view:{profileId}:{shareId} (the owner's list of viewers, wire section 4).
-const PERSONAL_TYPES = ['profile', 'pref', 'view']
+// Personal row families: profile:{profileId}, pref:{profileId},
+// view:{profileId}:{shareId} (the owner's list of viewers, wire section 4) and
+// follow:{shareId} (the shares this person follows, src/follow.js).
+const PERSONAL_TYPES = ['profile', 'pref', 'view', 'follow']
 
 // A personal row is signed by one of the person's devices and carries v: 1.
 function validPersonalRow (v) {
@@ -89,6 +91,7 @@ function makeRecords () {
     profile: { validate: validPersonalRow },
     pref: { validate: validPersonalRow },
     view: { validate: validPersonalRow },
+    follow: { validate: validPersonalRow },
   }
 }
 

@@ -1,7 +1,8 @@
-// Two real peers on a local DHT testnet: the owner shares a day, a viewer opens
-// the link, is admitted by the owner's signed op, writes its own member row and
-// cannot change anything the owner shows. The viewer side here is a bare engine
-// with a tiny test method table (the viewer screens are the next step).
+// Two real peers on a local DHT testnet: the owner shares a day, a viewer follows
+// the link (follow:join), is admitted by the owner's signed op, writes its own
+// member row, sees the owner's changes and the end of the share (follow:list),
+// and cannot change anything the owner shows. The viewer runs PearCare's own
+// method table plus two raw helpers for writing rows a viewer must not write.
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
@@ -19,16 +20,22 @@ const { applyCareOp } = require('../src/careWire')
 const careMethods = require('../src/careMethods')
 const deviceLink = require('../src/deviceLink')
 const admission = require('../src/admission')
-const { parseSeeLink, toInviteKey } = require('../src/shareLink')
 
 const dirs = []
 const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-2p-')); dirs.push(d); return d }
 
+// careMethods and deviceLink keep module state (the personal base, the
+// recovery phrase), so the viewer's phone gets its own fresh copy of them.
+function freshMethods () {
+  for (const m of ['careMethods', 'follow', 'deviceLink']) delete require.cache[require.resolve('../src/' + m)]
+  const out = { methods: require('../src/careMethods'), deviceLink: require('../src/deviceLink') }
+  for (const m of ['careMethods', 'follow', 'deviceLink']) delete require.cache[require.resolve('../src/' + m)]
+  return out
+}
+const viewerPhone = freshMethods()
+
 const viewerMethods = {
-  'v:join': async ({ link }, ctx) => {
-    const r = await ctx.joinGroup({ inviteKey: toInviteKey(parseSeeLink(link)) })
-    return { groupId: r.groupId }
-  },
+  ...viewerPhone.methods,
   'v:put': async ({ groupId, key, value }, ctx) => {
     const signer = b4a.toString(ctx.identity.publicKey, 'hex')
     const row = signValue({ ...value, v: 1, signer, updatedAt: Date.now() }, ctx.identity.secretKey)
@@ -81,7 +88,9 @@ test('a viewer joins a share, is admitted by the owner and can change nothing it
   const V = makeEngine(tmpDir(), mkSwarm, viewerMethods)
   t.after(async () => {
     try { const dl = await deviceLink.getDeviceLink(O.engine); await dl.stop() } catch {}
+    try { const dl = await viewerPhone.deviceLink.getDeviceLink(V.engine); await dl.stop() } catch {}
     deviceLink._resetForTest()
+    viewerPhone.deviceLink._resetForTest()
     try { await O.engine.close() } catch {}
     try { await V.engine.close() } catch {}
     try { await testnet.destroy() } catch {}
@@ -93,20 +102,29 @@ test('a viewer joins a share, is admitted by the owner and can change nothing it
   await O.call('profile:create', { kind: 'self', name: 'Rose' })
   const { itemId } = await O.call('item:add', { type: 'pill', name: 'Heart pill', schedule: { times: ['08:00'] } })
   await O.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'done', at: 1234 })
-  const share = await O.call('share:create', { scope: 'pills', label: 'Anna', date: DATE })
+  const share = await O.call('share:create', { scope: 'pills', label: 'Anna', alerts: true, date: DATE })
 
   await V.call('init', {})
-  const { groupId } = await V.call('v:join', { link: share.link })
+  await V.call('device:provisionMnemonic', { mnemonic: null })
+  const { shareId: groupId } = await V.call('follow:join', { link: share.link, displayName: 'Anna' })
   assert.equal(groupId, share.shareId)
   await Promise.all([O.engine.swarm.flush(), V.engine.swarm.flush()])
 
-  await waitFor('the viewer sees the day', async () => (await V.call('v:get', { groupId, key: 'day:' + DATE }))?.entries?.[0]?.status === 'done')
-  const vday = await V.call('v:get', { groupId, key: 'day:' + DATE })
-  assert.deepEqual(vday.entries, [{ label: 'Morning pills', type: 'pill', slot: '0800', status: 'done', at: 1234 }])
+  const seen = async () => (await V.call('follow:list', { date: DATE }))[0]
+  await waitFor('the viewer sees the day', async () => (await seen())?.today?.[0]?.status === 'done')
+  let f = await seen()
+  assert.deepEqual(f.today, [{ label: 'Morning pills', type: 'pill', slot: '0800', status: 'done', at: 1234 }])
+  assert.equal(f.ownerName, 'Rose')
+  assert.equal(f.scope, 'pills')
+  assert.equal(f.joined, true)
+  assert.equal(f.revoked, false)
+  assert.deepEqual(f.alerts, { pills: true, graceMinutes: 120 })
+  assert.ok(f.lastUpdate > 0)
+  const firstUpdate = f.lastUpdate
   await waitFor('the viewer is admitted as a writer', () => V.engine.bases.get(groupId)?.writable === true)
 
-  // The viewer's own member row reaches the owner's list.
-  await V.call('v:put', { groupId, key: 'member:' + b4a.toString(V.engine.identity.publicKey, 'hex'), value: { pubkey: b4a.toString(V.engine.identity.publicKey, 'hex'), displayName: 'Anna' } })
+  // follow:join writes the viewer's member row by itself once admitted, and it
+  // reaches the owner's list.
   await waitFor('the owner sees the viewer', async () => (await O.call('share:list', {}))[0].viewer?.name === 'Anna')
 
   // Everything else the viewer writes is ignored on both sides.
@@ -125,4 +143,21 @@ test('a viewer joins a share, is admitted by the owner and can change nothing it
     assert.equal((await read('day:' + DATE)).entries[0].status, 'skipped')
     assert.equal(await read('day:20261130'), null)
   }
+
+  // The owner's change shows on the viewer's card with a newer update time.
+  f = await seen()
+  assert.equal(f.today[0].status, 'skipped')
+  assert.ok(f.lastUpdate > firstUpdate)
+
+  // Stop sharing: the viewer, still connected, sees it has ended.
+  await O.call('share:revoke', { shareId: share.shareId })
+  await waitFor('the viewer sees the share has ended', async () => (await seen())?.revoked === true)
+  f = await seen()
+  assert.ok(f.revokedAt > 0)
+  assert.equal(f.today[0].status, 'skipped')
+
+  // Remove: gone from the list and from the swarm.
+  await V.call('follow:remove', { shareId: groupId })
+  assert.deepEqual(await V.call('follow:list', { date: DATE }), [])
+  assert.equal(V.engine.bases.get(groupId), undefined)
 })
