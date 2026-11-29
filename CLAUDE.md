@@ -52,6 +52,8 @@ Slice 1 (one person, one phone, no sharing UI):
 - `plugins/with-android-exact-alarm.js` - `ExactAlarm` native module
   (`canSchedule`, `openSettings`). SCHEDULE_EXACT_ALARM is requested in setup;
   USE_EXACT_ALARM is blocked (DECISIONS 2026-11-28).
+- `src/admission.js` - only owner devices admit or remove care base writers
+  (mintAddWriter / authorizeWriter / authorizeRevoke in `src/bare.js`).
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 

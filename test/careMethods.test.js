@@ -12,6 +12,7 @@ const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyCareOp } = require('../src/careWire')
 const careMethods = require('../src/careMethods')
 const deviceLink = require('../src/deviceLink')
+const admission = require('../src/admission')
 
 function fakeSwarm () {
   const ee = new EventEmitter()
@@ -32,6 +33,7 @@ function driver (dir) {
     createSwarm: fakeSwarm,
     applyOps: applyCareOp,
     methods: careMethods,
+    ...admission,
   })
   engine.start({ read, write: (buf) => { for (const l of buf.toString().split('\n')) if (l.trim()) responses.push(JSON.parse(l)) } })
   let nextId = 1
@@ -238,4 +240,31 @@ test('unreadable secure storage: setup still works and no new phrase is made', a
   const put = []
   await deviceLink.republishMirror(d.engine.localDb, { enable: async () => {}, putRecord: async (type, key) => { put.push(type + ' ' + key.split(':')[0]) } })
   assert.deepEqual(put.sort(), ['pref pref', 'profile profile'])
+})
+
+test('on a real care base, an owner admission is honoured and a stranger one is dropped', async (t) => {
+  const crypto = require('hypercore-crypto')
+  const b4a = require('b4a')
+  const { signValue } = require('@peerloom/core/records')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-admit-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('profile:create', { kind: 'self' })
+  const [groupId, base] = engine.bases.entries().next().value
+  const stranger = crypto.keyPair()
+  const wA = crypto.keyPair().publicKey
+  const wB = crypto.keyPair().publicKey
+  await base.append(signValue({ type: 'addWriter', pubkey: b4a.toString(wA, 'hex'), by: b4a.toString(stranger.publicKey, 'hex'), groupId }, stranger.secretKey))
+  await base.append(await admission.mintAddWriter(b4a.toString(wB, 'hex'), { base, groupId, identity: engine.identity }))
+  await base.update()
+  assert.equal(await base.system.has(wA), false, 'stranger cannot admit')
+  assert.equal(await base.system.has(wB), true, 'owner can admit')
 })

@@ -10,6 +10,7 @@ require('./hypercoreSnapshotPatch').applySnapshotFlushFix(require('hypercore/lib
 const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyCareOp } = require('./careWire')
 const careMethods = require('./careMethods')
+const { mintAddWriter, authorizeWriter, authorizeRevoke } = require('./admission')
 
 // Bare aborts the whole worklet on an unhandled rejection or uncaught exception.
 // Log it and keep going: a broken feature is recoverable, an app that will not
@@ -21,14 +22,14 @@ function guard (kind) {
 }
 if (typeof Bare !== 'undefined') { guard('unhandledRejection'); guard('uncaughtException') }
 
-// TODO(sharing slice): add mintAddWriter / authorizeWriter so only an owner
-// device can admit a writer to a care base (gated admission, wire protocol
-// section 3b), and authorizeRevoke for helper removal. Slice 1 never hands a
-// care base key to anyone, so nothing can ask to join yet.
+// Only owner devices may admit or remove a care base writer (src/admission.js).
 const engine = createGroupEngine({
   appId: 'pearcare',
   applyOps: applyCareOp,
   methods: careMethods,
+  mintAddWriter,
+  authorizeWriter,
+  authorizeRevoke,
   retentionInterval: 30 * 60 * 1000,
   retentionKeepRecent: 512,
 })
