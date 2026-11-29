@@ -51,8 +51,12 @@ function Invite ({ share, onDone }) {
   )
 }
 
-function NewShare ({ onMade }) {
+function NewShare ({ myName, onNamed, onMade }) {
   const [label, setLabel] = useState('')
+  // Without a first name the family member's card says "Someone", so ask for
+  // it here when the person skipped it in setup. Saved to the profile.
+  const askName = !String(myName || '').trim()
+  const [me, setMe] = useState('')
   const [scope, setScope] = useState('pills')
   const [names, setNames] = useState(false)
   const [alerts, setAlerts] = useState(false)
@@ -60,9 +64,11 @@ function NewShare ({ onMade }) {
   const [busy, setBusy] = useState(false)
 
   const make = async () => {
+    if (askName && !me.trim()) return setMsg('Please type your first name, so they know whose day it is.')
     if (!label.trim()) return setMsg('Please type who this is for.')
     setBusy(true)
     try {
+      if (askName) { await call('profile:update', { name: me.trim() }); onNamed && onNamed() }
       const r = await call('share:create', { scope, names: scope === 'daily' && names, alerts: alerts ? { graceMinutes: 120 } : null, label, date: todayYmd() })
       onMade(r)
     } catch (e) { setMsg(e.message) }
@@ -71,6 +77,13 @@ function NewShare ({ onMade }) {
 
   return (
     <>
+      {askName && (
+        <>
+          <label htmlFor='shareme'>Your first name</label>
+          <input id='shareme' type='text' value={me} autoComplete='off' placeholder='For example: Rose' onChange={(e) => setMe(e.target.value)} />
+          <p className='muted' style={{ marginTop: 4 }}>They see it on your card. It also goes in Settings, Your name.</p>
+        </>
+      )}
       <label htmlFor='sharewho'>Who is this for?</label>
       <input id='sharewho' type='text' value={label} autoComplete='off' placeholder='For example: Anna' onChange={(e) => setLabel(e.target.value)} />
       <label>What can they see?</label>
@@ -97,7 +110,7 @@ function NewShare ({ onMade }) {
   )
 }
 
-export default function Sharing () {
+export default function Sharing ({ myName = '', onNamed }) {
   const [shares, setShares] = useState([])
   const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', share }
   const [stopping, setStopping] = useState(null)
@@ -136,7 +149,7 @@ export default function Sharing () {
       <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone see my day</button>
 
       <BottomSheet open={!!sheet} onClose={() => { setSheet(null); refresh() }} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.share.label || 'them') : 'Let someone see my day'}>
-        {sheet?.mode === 'new' && <NewShare onMade={(made) => { refresh(); setSheet({ mode: 'invite', share: made }) }} />}
+        {sheet?.mode === 'new' && <NewShare myName={myName} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: 'invite', share: made }) }} />}
         {sheet?.mode === 'invite' && <Invite share={sheet.share} onDone={() => { setSheet(null); refresh() }} />}
       </BottomSheet>
 
