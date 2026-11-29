@@ -52,6 +52,11 @@
               "scheme": "pear",
               "host": "pearcare",
               "pathPrefix": "/help"
+            },
+            {
+              "scheme": "pear",
+              "host": "pearcare",
+              "pathPrefix": "/pair"
             }
           ],
           "category": [

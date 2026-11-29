@@ -69,9 +69,16 @@ async function careEntries (ctx) {
   const out = []
   const own = await ownProfileRow(ctx)
   if (own) {
-    const base = ctx.bases.get(own.groupId)
+    // After a move made on another own device (src/ownDevices.js), this phone
+    // keeps using the old base until it may write on the new one, as a helper
+    // does; its rows written there meanwhile are copied over afterwards.
+    let groupId = own.groupId
+    const nb = ctx.bases.get(own.groupId)
+    const ob = own.movedFrom ? ctx.bases.get(own.movedFrom) : null
+    if (ob && ob.writable && !(nb && nb.writable)) groupId = own.movedFrom
+    const base = ctx.bases.get(groupId)
     const profile = base ? await viewGet(base, 'profile') : null
-    out.push({ id: own.profileId, own: true, groupId: own.groupId, kind: own.kind, name: profile?.name || '', base, row: own })
+    out.push({ id: own.profileId, own: true, groupId, kind: own.kind, name: profile?.name || '', base, row: own })
   }
   const helped = []
   for (const row of await helpingRows(ctx)) {

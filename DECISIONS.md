@@ -2,6 +2,77 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Linking own devices: device rows, owners that index, both ring
+Tier: T3 (implements wire sections 3a, 4, 5, 7 and 8 for own devices;
+amendments recorded in the proposal)
+Context: sharing slice step 6. A person's second phone or tablet must become an
+owner device of every care base and view base they own, follow a move made on
+the other device and be removable. Device-link pairs the personal base and
+hands over the recovery phrase, but its `grantGroupWriter` gets only a group id
+and a writer key, and PearCare's admission rules need the device's core
+identity (member rows are keyed by it) and an owner signature.
+Choice:
+- Link grammar `pearcare://pair?topic&handshake&identity&expires` (also
+  `pear://pearcare/pair`), device-link's fields, built by hand in
+  `src/pairLink.js`. The showing device caps it at 10 minutes and ends the
+  session then; device-link ends it after one device. A phone that already has
+  its own profile refuses it (its own rows would be republished into the
+  person's personal base).
+- groupPlugin: `collectGroups` sends the own care base and every view base still
+  shared, `seedGroups` mounts them, `grantGroupWriter` only asks for a sweep on
+  a later turn (appending from inside the personal base's apply asserts, as
+  PearList found). Each entry also carries its signed personal row
+  (`profile:{profileId}` or `view:...`), which the new phone puts in its local
+  copy, and the showing phone puts all its personal rows into the personal base
+  again when it shows the code. Found in the device check: on a TCL that had
+  moved the profile twice, the personal base still held the first profile row
+  (the later ones were only in the local copy), so the new phone opened the
+  first, abandoned care base and was never admitted on the current one. A care
+  base the new phone mounted that the profile no longer names is dropped.
+- Identity comes from a personal row `device:{pubkey}`, self-signed by the
+  device's core key, naming its writer key per base. Only own devices write the
+  personal base, so that row is enough. An owner device that sees it writes the
+  device's member row (role owner, writerKey) and the owner-signed addWriter
+  with `role: 'owner'`. Device-link's roster rows carry `appPubkey`, which maps
+  a roster entry to a member row for removal.
+- Indexers: own devices index on care bases (`role: 'owner'`), so a lost phone
+  can be revoked while another own device still signs, and the log never
+  depends on a helper. On view bases nobody but the creating device indexes,
+  own devices included. Their writer comes from core's pair hello, as a
+  viewer's; their day: rows count because `share:meta.owners` is rewritten from
+  the care base's owner rows.
+- No extra addWriter on a view base: in tests an owner-signed addWriter for a
+  device the hello path had already admitted made the viewer's Autobase
+  fast-forward into the upstream "Invalid checkout N for batch, length is 0"
+  assertion (pearlist DECISIONS 2026-07-31 describes it). With the hello
+  admission only, the test passed every run.
+- Moves: an own device follows through `profile:{profileId}` (it mounts the new
+  base and announces its writer key there; the move carried its member row
+  over), not through the sealed `moved` row. Until it can write on the new base
+  it keeps using the old one, then copies its own rows over and drops it.
+- Reminders: a linked own device rings by default (`remind:local` absent means
+  on for the own profile), with "Ring on this phone" in Settings > Your devices.
+  The wire said a new device asks; asking means one more screen before the
+  person sees anything, and two devices ringing is the safer failure for pills.
+  "Took it" writes the log row; the other device dismisses its notification at
+  its next reminder sync, as before.
+- Removal revokes the device's care base writer and marks its member row
+  removed, revokes its view base writers (it drops out of the owners list), and
+  calls device-link `removeDevice`. When that leaves one device, device-link
+  moves the personal base to a fresh one, and every personal row is republished
+  there. A removed device is never admitted again (to re-link, clear the app).
+Alternatives: device-link's `deviceGroupWriter` alone (rejected: no identity, so
+no member row could be written); owner devices as view base indexers (rejected:
+a second addWriter with a different indexer flag would flip the key, and it is
+the shape that hit the upstream assertion); moving to a fresh care base on every
+device removal (deferred: it only stops reads when the personal base also
+rotates, which device-link does only when one device is left; TODO).
+Consequences: a removed device keeps what it has and, while the app is on it,
+can still receive new entries; the confirm sheet says so. A device that pairs
+while the other is offline gets its care log only when both are online. A plan
+change made on one device reschedules the other device's reminders when it is
+next opened, as with helpers today.
+
 ## 2026-11-29 - Removing a helper moves the profile to a fresh care base
 Tier: T3 (implements wire section 8; amendments in the proposal: `moved` row,
 `origBy`, `helpRejoin`, helping row fields)

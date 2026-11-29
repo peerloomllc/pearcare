@@ -5,6 +5,8 @@
 //   tabs; first run, setup and the pill editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
 //   Following someone else's day (src/ui/Follow.jsx): welcome or Settings -> join -> shared
 //   with me. Someone with no profile of their own has "Shared with me" in place of Today.
+//   Own devices (src/ui/Devices.jsx): Settings > Your devices shows a QR; the new device reads it on the
+//   join screen ("I already use PearCare on another phone" on welcome) and goes straight to Today.
 //   Helping someone (src/ui/Helping.jsx): the same join screen with a "Can help" link; once
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
@@ -14,6 +16,7 @@ import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import Sharing from './Sharing.jsx'
+import YourDevices, { nameSelfOnce } from './Devices.jsx'
 import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
@@ -64,6 +67,12 @@ function useTheme () {
 }
 
 export default function App () {
+  // Own devices name themselves after their model (Settings > Your devices).
+  useEffect(() => {
+    const t = setTimeout(() => { nameSelfOnce().catch(() => {}) }, 4000)
+    const offs = ['app:active', 'care:changed'].map((ev) => on(ev, () => { nameSelfOnce().catch(() => {}) }))
+    return () => { clearTimeout(t); offs.forEach((f) => f()) }
+  }, [])
   useEffect(() => { call('shell:textSize:get', {}).then((r) => markTextSize(r?.size || 100)).catch(() => {}) }, [])
   // Global haptics, as in PearList: one listener buzzes on every tap of a
   // button or tappable, so no control needs its own call. `data-haptic` asks
@@ -156,11 +165,17 @@ export default function App () {
       <JoinFollow
         key={screen.link || 'paste'}
         link={screen.link}
+        mode={screen.mode}
         defaultName={status?.name || ''}
         onBack={() => setScreen(screen.back || { name: home })}
         onJoined={async (r) => {
           const st = await loadStatus()
-          if (r && r.help) {
+          if (r && r.pair) {
+            // Linked to the person's other phone: their profile, no setup.
+            store.set(SETUP_KEY, 'done')
+            call('shell:reminders:sync', {}).catch(() => {})
+            setScreen({ name: 'today' })
+          } else if (r && r.help) {
             if (st && !st.hasProfile && (!store.get(SETUP_KEY) || ['welcome', 'tour', 'follow'].includes(store.get(SETUP_KEY)))) store.set(SETUP_KEY, 'help')
             setScreen({ name: 'today' })
           } else if (st && !st.hasProfile && !(st.helping > 0)) {
@@ -176,7 +191,7 @@ export default function App () {
   if (screen.name === 'welcome') {
     return (
       <>
-        <Welcome onStart={() => { store.set(SETUP_KEY, 'tour'); setTour('first') }} onFollow={() => setScreen({ name: 'join', back: { name: 'welcome' } })} />
+        <Welcome onStart={() => { store.set(SETUP_KEY, 'tour'); setTour('first') }} onFollow={() => setScreen({ name: 'join', back: { name: 'welcome' } })} onLink={() => setScreen({ name: 'join', mode: 'pair', back: { name: 'welcome' } })} />
         {tourOverlay}
       </>
     )
@@ -445,6 +460,13 @@ function Today ({ status, open, reload, onSetUp }) {
   const [alarmOk, setAlarmOk] = useState(true)
   const [day, setDay] = useState(todayYmd())
   const [sheetFor, setSheetFor] = useState(null)
+  // Was this device removed from the person's own devices? (Settings > Your devices)
+  const [removedHere, setRemovedHere] = useState(false)
+  useEffect(() => {
+    const check = () => call('device:list', {}).then((l) => setRemovedHere(Array.isArray(l) && l.some((d) => d.self && d.removed))).catch(() => {})
+    check()
+    return on('app:active', check)
+  }, [])
 
   const refresh = useCallback(async () => {
     const d = todayYmd()
@@ -528,6 +550,11 @@ function Today ({ status, open, reload, onSetUp }) {
       {!helped && <HelpRequests />}
       <MyHelpCards onChange={reload} activeId={helped ? active.id : null} />
 
+      {removedHere && (
+        <div className='banner'>
+          This phone was removed from your PearCare on another device. Changes made here are no longer shared.
+        </div>
+      )}
       {ringsHere && !notifOk && (
         <div className='banner'>
           Reminders are turned off, so PearCare cannot remind you.
@@ -817,6 +844,11 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
           </>
         )}
       </div>
+
+      {own && <>
+      <h2>Your devices</h2>
+      <YourDevices status={status} reload={reload} />
+      </>}
 
       <h2>Sharing</h2>
       {own && <Sharing myName={status?.name} onNamed={reload} />}

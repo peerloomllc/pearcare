@@ -70,7 +70,7 @@ function sendToWorklet (msg: object) {
 // a screen that never loads.
 const IPC_TIMEOUT_MS = 20_000
 const IPC_TIMEOUT_SLOW_MS = 120_000
-const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status'])
+const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status', 'device:consumePairLink', 'device:startPairing', 'device:remove', 'help:remove'])
 function callRaw (method: string, args: any = {}): Promise<any> {
   return new Promise((resolve) => {
     const id = _nextId++
@@ -193,7 +193,9 @@ const call = (method: string, args?: any) => callRaw(method, args)
 // ('shell:link:take'), so a link from a cold start waits for the UI to load,
 // and one that arrives while the app runs is also announced with a
 // 'link:invite' event.
-const INVITE_LINK_RE = /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/(see|help)(?![a-z])/i
+// Also the own-device link (src/pairLink.js): pearcare://pair?... or
+// pear://pearcare/pair?..., which opens the join screen's "Link this phone".
+const INVITE_LINK_RE = /^((https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/(see|help)(?![a-z])|(pear:\/\/pearcare|pearcare:\/)\/pair\?)/i
 let _pendingLink: string | null = null
 // Read once per process: after a remount getInitialURL returns the same link,
 // which must not reopen the join screen once the UI took it.
@@ -377,6 +379,15 @@ export default function Shell () {
         // needs the app's CAMERA permission first; on iOS the WebView asks itself
         // (NSCameraUsageDescription), and mediaCapturePermissionGrantType below
         // stops a second, web-style prompt.
+        // A plain name for this device, used when the person has not named it
+        // (Settings > Your devices): the model on Android, iPhone or iPad on iOS.
+        case 'shell:deviceModel': {
+          const k: any = (Platform as any).constants || {}
+          const android = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim()
+          const ios = (Platform as any).isPad ? 'iPad' : 'iPhone'
+          const model = Platform.OS === 'android' ? (android || 'Android phone') : ios
+          return reply(id, { model: model.charAt(0).toUpperCase() + model.slice(1) })
+        }
         case 'shell:camera:allow': {
           if (Platform.OS !== 'android') return reply(id, { granted: true })
           try {

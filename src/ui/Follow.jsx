@@ -18,8 +18,10 @@ const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'nu
 const dateWords = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 // Shown before any text is pasted, so the person knows what to look for.
 const LINK_HINT = 'https://peerloomllc.com/care/...'
-// A "Can see" or a "Can help" link (src/shareLink.js).
-const looksLikeLink = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/(see|help)/i.test(String(s || '').trim())
+// A "Can see" or a "Can help" link (src/shareLink.js), or a link from the
+// person's own other phone (src/pairLink.js).
+const isPairText = (s) => /^(pearcare:\/\/pair|pear:\/\/pearcare\/pair)\?/i.test(String(s || '').trim())
+const looksLikeLink = (s) => isPairText(s) || /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/(see|help)/i.test(String(s || '').trim())
 const isHelpText = (s) => /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/help/i.test(String(s || '').trim())
 
 // --- the people this phone follows ------------------------------------------
@@ -168,8 +170,8 @@ export function SharedWithMe ({ onAdd, onSetUp }) {
 // Paste the link (skipped when it came from opening a link), then their own
 // name. A "Can see" link goes on to the cards; a "Can help" link (sharing
 // slice step 4) asks the owner and goes to Today, where the request waits.
-export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined }) {
-  const [step, setStep] = useState(given ? 'name' : 'link')
+export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoined }) {
+  const [step, setStep] = useState(given ? (isPairText(given) ? 'pair' : 'name') : 'link')
   const [link, setLink] = useState(given || '')
   const [name, setName] = useState(defaultName)
   const [msg, setMsg] = useState('')
@@ -179,7 +181,31 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
   const toName = () => {
     if (!looksLikeLink(link)) return setMsg('This is not a PearCare invite link. It starts with peerloomllc.com/care. Check you copied all of it.')
     setMsg('')
-    setStep('name')
+    setStep(isPairText(link) ? 'pair' : 'name')
+  }
+  // Link this phone to the person's other phone, then wait until the profile
+  // has arrived and this phone can open it.
+  const [linking, setLinking] = useState(false)
+  const pair = async () => {
+    setBusy(true)
+    setMsg('')
+    try {
+      await call('device:consumePairLink', { url: link.trim() })
+      setLinking(true)
+      const start = Date.now()
+      while (Date.now() - start < 120_000) {
+        const s = await call('device:linkStatus', {}).catch(() => null)
+        if (s && s.hasProfile && s.named) { onJoined({ pair: true }); return }
+        await new Promise((r) => setTimeout(r, 1000))
+      }
+      setMsg('Linked, but your care log has not arrived yet. Keep both phones open and online; it shows up on Today as soon as it does.')
+      onJoined({ pair: true })
+    } catch (e) {
+      setMsg(e.message)
+      setLinking(false)
+      if (!given) setStep('link')
+    }
+    setBusy(false)
   }
   const join = async () => {
     setBusy(true)
@@ -197,18 +223,36 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
 
   return (
     <div className='screen setup'>
-      {step === 'link' && (
+      {step === 'link' && mode === 'pair' && (
+        <>
+          <h1>Link to your other phone</h1>
+          <p>On your other phone, open Settings, then Your devices, then <b>Link another phone or tablet</b>. Scan the code it shows.</p>
+        </>
+      )}
+      {step === 'link' && mode !== 'pair' && (
         <>
           <h1>Open an invite</h1>
           <p>Scan the QR code on their phone, or paste the link they sent you.</p>
-          <button className='btn' onClick={() => setScanning(true)}><QrCode size={26} />Scan their QR code</button>
+        </>
+      )}
+      {step === 'link' && (
+        <>
+          <button className='btn' onClick={() => setScanning(true)}><QrCode size={26} />{mode === 'pair' ? 'Scan the code' : 'Scan their QR code'}</button>
           <Scanner open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => {
             setScanning(false)
             setLink(txt)
-            if (looksLikeLink(txt)) { setMsg(''); setStep('name') } else setMsg('That QR code is not a PearCare invite.')
+            if (looksLikeLink(txt)) { setMsg(''); setStep(isPairText(txt) ? 'pair' : 'name') } else setMsg('That QR code is not a PearCare invite.')
           }} />
-          <label htmlFor='seelink'>Their link</label>
-          <textarea id='seelink' rows={4} value={link} autoComplete='off' autoCapitalize='off' spellCheck={false} placeholder={LINK_HINT} onChange={(e) => setLink(e.target.value)} style={{ boxSizing: 'border-box', fontSize: 18, wordBreak: 'break-all', resize: 'none' }} />
+          <label htmlFor='seelink'>{mode === 'pair' ? 'Or paste the link' : 'Their link'}</label>
+          <textarea id='seelink' rows={4} value={link} autoComplete='off' autoCapitalize='off' spellCheck={false} placeholder={mode === 'pair' ? 'pearcare://pair?...' : LINK_HINT} onChange={(e) => setLink(e.target.value)} style={{ boxSizing: 'border-box', fontSize: 18, wordBreak: 'break-all', resize: 'none' }} />
+        </>
+      )}
+      {step === 'pair' && (
+        <>
+          <h1>Link this phone</h1>
+          <p>This phone becomes yours too: the same profile, the same reminders and the same recovery as your other phone.</p>
+          <p className='muted'>Only use a code from your own phone. Keep both phones open and close together.</p>
+          {linking && <p className='voice' style={{ textAlign: 'center' }}>Linking. Your care log is on its way...</p>}
         </>
       )}
       {step === 'name' && !isHelpText(link) && (
@@ -230,10 +274,12 @@ export function JoinFollow ({ link: given, defaultName = '', onBack, onJoined })
       {msg && <p className='banner'>{msg}</p>}
       <div className='foot'>
         <div className='pair'>
-          <button className='btn secondary' onClick={() => (step === 'name' && !given ? setStep('link') : onBack())}>Back</button>
+          <button className='btn secondary' disabled={linking} onClick={() => ((step === 'name' || step === 'pair') && !given ? setStep('link') : onBack())}>Back</button>
           {step === 'link'
             ? <button className='btn' disabled={!link.trim()} onClick={toName}>Next</button>
-            : <button className='btn' data-haptic='success' disabled={busy || !name.trim()} onClick={join}>{busy ? 'Opening...' : isHelpText(link) ? 'Ask to help' : 'See their day'}</button>}
+            : step === 'pair'
+              ? <button className='btn' data-haptic='success' disabled={busy} onClick={pair}>{busy ? 'Linking...' : 'Link this phone'}</button>
+              : <button className='btn' data-haptic='success' disabled={busy || !name.trim()} onClick={join}>{busy ? 'Opening...' : isHelpText(link) ? 'Ask to help' : 'See their day'}</button>}
         </div>
         <div className='btn plain' aria-hidden='true' style={{ visibility: 'hidden' }} />
       </div>

@@ -23,7 +23,7 @@ function AppIcon ({ size = 88 }) {
   )
 }
 
-export function Welcome ({ onStart, onFollow }) {
+export function Welcome ({ onStart, onFollow, onLink }) {
   return (
     <div className='screen setup'>
       <div className='stage'>
@@ -38,8 +38,7 @@ export function Welcome ({ onStart, onFollow }) {
       <div className='bottom'>
         <button className='btn' onClick={onStart}>Get started</button>
         <button className='btn plain' onClick={onFollow}>Someone sent me a PearCare link</button>
-        {/* "I already use PearCare on another phone" goes here, as a plain
-            button, once device linking is built. */}
+        {onLink && <button className='btn plain' onClick={onLink}>I already use PearCare on another phone</button>}
       </div>
     </div>
   )

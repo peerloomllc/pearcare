@@ -18,6 +18,7 @@ const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic
 const follow = require('./follow')
 const profiles = require('./careProfiles')
 const helpers = require('./helpers')
+const ownDevices = require('./ownDevices')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 
@@ -273,6 +274,8 @@ const methods = {
     await getDeviceLink(ctx).catch(() => null)
     // Listen for helper requests (owner) and keep asking (helper) from boot on.
     helpers.ensure(ctx, refreshShares)
+    // Mount, announce and admit the person's own devices (src/ownDevices.js).
+    ownDevices.ensure(ctx, refreshShares)
     const row = await currentProfileRow(ctx)
     // How many people this phone follows ("Shared with me"). A phone that only
     // follows has no profile and never goes through setup.
@@ -297,6 +300,9 @@ const methods = {
       name: profile?.name || '',
       ready: !!base,
       pref: await prefFor(ctx, row.profileId),
+      // Whether the own profile rings on this phone (remind:local; on unless
+      // turned off, also on a linked own device).
+      ownRemind: profiles.remindOn(remind, { id: row.profileId, own: true }),
     }
   },
 
@@ -576,6 +582,10 @@ const methods = {
   // "Can help": help:create | list | approve | decline | remove (owner),
   // help:join | mine | leave and remind:set (helper), src/helpers.js.
   ...helpers.methods,
+
+  // The person's own devices: device:startPairing | cancelPairing |
+  // consumePairLink | linkStatus | list | setNickname | remove (src/ownDevices.js).
+  ...ownDevices.methods,
 }
 
 module.exports = methods
