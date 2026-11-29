@@ -767,7 +767,7 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
       </div>
 
       <h2>Sharing</h2>
-      {own && <Sharing />}
+      {own && <Sharing myName={status?.name} onNamed={reload} />}
       <button className={own ? 'btn plain' : 'btn secondary'} onClick={onFollow}>Someone shared their day with me</button>
 
       {own && <>
