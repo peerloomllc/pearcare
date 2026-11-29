@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
-import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor } from '../voices.js'
+import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
 import { setupSteps, stepProgress, startScreen } from '../onboarding.js'
@@ -271,7 +271,7 @@ function Setup ({ step, steps, status, go, reload }) {
             labeled as one. */}
         <section className='preview' aria-label='Preview'>
           <span className='tag'>Preview</span>
-          <p className='voice'>"{first ? 'Morning, ' + first + '.' : 'Morning.'} Time for your pills."</p>
+          <p className='voice'>"{namePreview(first)}"</p>
         </section>
       </StepPage>
     )

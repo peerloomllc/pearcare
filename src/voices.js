@@ -1,7 +1,8 @@
 // Reminder wording, by profile kind, reminder type and voice.
 //
 // LINES[kind][type][voice] is a list of strings; lineFor picks one per
-// reminder and fills in {pill} and {move}. First draft for "Looking after
+// reminder and fills in {pill}, {move} and {person} (lines with {person} only
+// when the person gave a first name). First draft for "Looking after
 // myself" (2026-11-28), for Tim to edit. Rules for new lines: warm under the
 // teasing, never shame, no medical claims, no em dashes, and each line must
 // read well with any pill name ("your {pill}") or with the default "pills".
@@ -50,6 +51,8 @@ const LINES = {
         'Time for your {pill}, with a glass of water if you can.',
         'Thinking of you. Have you had your {pill} yet?',
         'A little reminder from someone who wants you around for a long time: your {pill}.',
+        'Hi {person}. Time for your {pill}. Love you.',
+        '{person}, just checking you have had your {pill}.',
       ],
       nagging: [
         '{pill}. Now please. I am not going away.',
@@ -58,6 +61,8 @@ const LINES = {
         'I know you saw this. {pill}. Go on.',
         'Me again. {pill}. You know the drill.',
         'Tap Took it once it is done. {pill}, please.',
+        '{person}. {pill}. Now, please.',
+        'I see you, {person}. Your {pill}. Go on.',
       ],
       snarky: [
         'Your {pill} called. It misses you.',
@@ -66,6 +71,8 @@ const LINES = {
         'Ignoring your {pill}? Bold. Very bold. Go on then.',
         'Somewhere, your {pill} feels unwanted. Fix that.',
         'Breaking news: local person remembers their {pill}. Be that person.',
+        '{person}, your {pill} is getting lonely.',
+        'Earth to {person}: your {pill}.',
       ],
       plain: [
         'Time to take your {pill}.',
@@ -74,6 +81,8 @@ const LINES = {
         'Due now: your {pill}.',
         'It is time for your {pill}.',
         'Please take your {pill} now.',
+        '{person}, it is time for your {pill}.',
+        'Reminder for {person}: your {pill}.',
       ],
     },
     move: {
@@ -84,6 +93,8 @@ const LINES = {
         'Time for a little stretch. {move}. Steady as you go.',
         'Something small for your balance: {move}.',
         'I like knowing you are moving. {move}.',
+        '{person}, a little movement would be lovely: {move}.',
+        'Look after yourself, {person}. {move}.',
       ],
       nagging: [
         'Up you get. {move}. No excuses.',
@@ -92,6 +103,8 @@ const LINES = {
         'Chair break. {move}. Right now.',
         'Do not make me come over there. {move}.',
         'One minute, that is all I want. {move}.',
+        'Up you get, {person}. {move}.',
+        '{person}, you promised. {move}.',
       ],
       snarky: [
         'That chair is getting too comfortable. {move}.',
@@ -100,6 +113,8 @@ const LINES = {
         'Your knees asked me to send this. {move}.',
         'Gym membership: zero dollars. {move}.',
         'Legs still work? Prove it. {move}.',
+        '{person}, the couch can manage without you. {move}.',
+        'Prove those legs work, {person}. {move}.',
       ],
       plain: [
         'Time to move: {move}.',
@@ -108,6 +123,8 @@ const LINES = {
         'A quick break: {move}.',
         'Time for a little exercise: {move}.',
         'When you are ready: {move}.',
+        '{person}, time to move: {move}.',
+        'Movement for {person}: {move}.',
       ],
     },
     eat: {
@@ -118,6 +135,8 @@ const LINES = {
         'Protein keeps your muscles strong. Had some today?',
         'Did you eat properly today? A bit of cheese or some beans counts.',
         'Look after yourself. Some protein with your next meal, please.',
+        '{person}, have you had some protein today? An egg would do.',
+        'Eat something good today, {person}. Some protein, please.',
       ],
       nagging: [
         'Protein today? Eggs, yogurt, beans, fish. Pick one.',
@@ -126,6 +145,8 @@ const LINES = {
         'Did you eat? Real food? With protein?',
         'Peanut butter on toast. Do it.',
         'I will keep asking until you eat some protein.',
+        '{person}. Protein. Today.',
+        'Did you eat properly, {person}? With protein?',
       ],
       snarky: [
         'Toast is not a protein. Eggs, yogurt, beans or fish are.',
@@ -134,6 +155,8 @@ const LINES = {
         'A cracker is not dinner. Some protein, please.',
         'Tuna: cheap, easy and not a biscuit. Just saying.',
         'Coffee counts as a food group only in your dreams. Protein?',
+        '{person}, toast is not a protein. Just saying.',
+        'Your muscles miss you, {person}. Feed them some protein.',
       ],
       plain: [
         EAT_PROMPT + '.',
@@ -142,6 +165,8 @@ const LINES = {
         'Reminder: include protein in your next meal.',
         'Protein today? Cheese, nuts and milk count too.',
         'Time for a meal with some protein.',
+        '{person}, have you had some protein today?',
+        'Protein check for {person}.',
       ],
     },
   },
@@ -168,7 +193,9 @@ function hashIndex (seed, n) {
 function lineFor ({ kind = 'self', type, voice = DEFAULT_VOICE, vars = {}, seed = '' } = {}) {
   const byKind = LINES[kind] || LINES.self
   const byType = byKind[type] || byKind.pill
-  const lines = byType[voice] || byType[DEFAULT_VOICE]
+  const all = byType[voice] || byType[DEFAULT_VOICE]
+  // Lines with {person} are used only when the person gave a first name.
+  const lines = vars.person ? all : all.filter((l) => !l.includes('{person}'))
   let line = lines[hashIndex(seed, lines.length)]
   const pool = Array.isArray(vars.moves) && vars.moves.length ? vars.moves : MOVES
   const move = vars.move || pool[hashIndex(seed + ':move', pool.length)]
@@ -176,4 +203,12 @@ function lineFor ({ kind = 'self', type, voice = DEFAULT_VOICE, vars = {}, seed 
   return line.charAt(0).toUpperCase() + line.slice(1)
 }
 
-module.exports = { VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }
+// The setup preview: a real reminder line that uses the name (plain voice).
+function namePreview (person, pill = 'heart pill') {
+  const line = LINES.self.pill.plain.find((l) => l.includes('{person}'))
+  if (!person || !line) return lineFor({ type: 'pill', voice: 'plain', vars: { pill }, seed: 'preview' })
+  const out = line.replace(/\{person\}/g, person).replace(/\{pill\}/g, pill)
+  return out.charAt(0).toUpperCase() + out.slice(1)
+}
+
+module.exports = { namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }

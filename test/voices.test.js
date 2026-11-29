@@ -37,3 +37,21 @@ test('movement lines use the picked prompts when given', () => {
     assert.ok(l.includes('Water the plants'), l)
   }
 })
+
+test('name lines only when there is a name, and the name is filled in', () => {
+  const { lineFor: lf, namePreview } = require('../src/voices.js')
+  let named = 0
+  for (const type of ['pill', 'move', 'eat']) {
+    for (const voice of VOICE_IDS) {
+      for (let i = 0; i < 40; i++) {
+        const without = lf({ type, voice, vars: { pill: 'heart pill' }, seed: 'occ:' + i })
+        assert.ok(!/\{person\}/.test(without) && !/^, |  /.test(without), without)
+        const withName = lf({ type, voice, vars: { pill: 'heart pill', person: 'Rose' }, seed: 'occ:' + i })
+        assert.ok(!/\{/.test(withName), withName)
+        if (withName.includes('Rose')) named++
+      }
+    }
+  }
+  assert.ok(named > 0)
+  assert.equal(namePreview('Rose'), 'Rose, it is time for your heart pill.')
+})
