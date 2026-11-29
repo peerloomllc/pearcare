@@ -295,3 +295,63 @@ test('a phone linked after two moves opens the current care base and is admitted
   await B.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'done' })
   await waitFor('A sees what B marked', async () => (await A.call('today:get', { date: DATE })).find((o) => o.slot === '0800')?.status === 'done')
 })
+
+// Found on the TCL (2026-11-29): its personal base held the profile rows of
+// two moves, yet the phone linked next only had the first one. Autobase
+// fast-forwards a device that is 16 or more entries behind straight to the
+// signed checkpoint without running apply for what it skips, and device-link
+// puts personal rows into the local copy only from apply. So a phone linking to
+// a personal base with a long history missed every row written before it
+// joined. Here A changes the voice 80 times (a long log, like a phone used for
+// a day) and removes a helper, then B links. Pairing carries only the profile
+// and view rows, so the voice and the helper row have to come through the
+// personal base.
+test('a phone linked to a long personal base gets the newest of every personal row', async (t) => {
+  const phones = { A: freshPhone(), B: freshPhone(), H: freshPhone() }
+  const testnet = await createTestnet(3)
+  const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
+  const P = {}
+  for (const k of Object.keys(phones)) P[k] = makeEngine(tmpDir(), mkSwarm, phones[k].methods)
+  const { A, B, H } = P
+  // Notes every fast-forward, so the test shows it covers one.
+  const Autobase = require('autobase')
+  const ff = Autobase.prototype._applyFastForward
+  const forwarded = new Set()
+  Autobase.prototype._applyFastForward = function (...args) { if (this.key) forwarded.add(hex(this.key)); return ff.apply(this, args) }
+  t.after(async () => {
+    Autobase.prototype._applyFastForward = ff
+    for (const k of Object.keys(phones)) {
+      try { const d = await phones[k].deviceLink.getDeviceLink(P[k].engine); await d.stop() } catch {}
+      phones[k].deviceLink._resetForTest()
+    }
+    for (const k of Object.keys(P)) { try { await P[k].engine.close() } catch {} }
+    try { await testnet.destroy() } catch {}
+    for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }) } catch {} }
+  })
+  for (const p of [A, B, H]) {
+    await p.call('init', {})
+    await p.call('device:provisionMnemonic', { mnemonic: null })
+  }
+  await A.call('profile:create', { kind: 'self', name: 'Rose' })
+  const { profileId } = await A.call('care:status', {})
+  for (let i = 0; i < 80; i++) await A.call('pref:set', { voice: i % 2 ? 'nagging' : 'plain' })
+  await A.call('pref:set', { voice: 'snarky' })
+  // A helper who is approved and then removed (a move).
+  const inv = await A.call('help:create', { label: 'Ben' })
+  await H.call('help:join', { link: inv.link, displayName: 'Ben' })
+  await waitFor('the owner sees Ben waiting', async () => (await A.call('help:list', {})).some((x) => x.state === 'waiting'))
+  const w = (await A.call('help:list', {})).find((x) => x.state === 'waiting')
+  await A.call('help:approve', { inv: w.inv })
+  await waitFor('Ben is helping', async () => (await H.call('help:mine', {})).some((x) => x.state === 'helping'))
+  await A.call('help:remove', { inv: w.inv })
+  const benState = async (p) => (await p.engine.localDb.get('personal:helper:' + profileId + ':' + w.inv).catch(() => null))?.value?.state
+  assert.equal(await benState(A), 'removed')
+
+  const pairing = await A.call('device:startPairing', {})
+  await B.call('device:consumePairLink', { url: pairing.url })
+  await waitFor('B shows Rose', async () => { const s = await B.call('care:status', {}); return s.hasProfile && s.ready })
+  await waitFor('B has the newest voice', async () => (await B.call('care:status', {})).pref?.voice === 'snarky', 30000)
+  await waitFor('B knows Ben was removed', async () => (await benState(B)) === 'removed', 30000)
+  const dlB = await phones.B.deviceLink.getDeviceLink(B.engine)
+  assert.ok(forwarded.has(hex(dlB.personalBase.key)), 'B fast-forwarded the personal base')
+})

@@ -161,6 +161,9 @@ function getDeviceLink (ctx) {
       appPubkey: () => { try { return ctx.identity?.publicKey ? b4a.toString(ctx.identity.publicKey, 'hex') : null } catch { return null } },
       groupPlugin: _groupPluginFactory ? _groupPluginFactory(ctx) : null,
       onEvent: (event, data) => {
+        // A device just linked: put every personal row in again, after it.
+        // See republishAfterLink.
+        if (event === 'paired') republishAfterLink(ctx, data)
         try {
           if (event === 'personalUpdated') ctx.emit('care:changed', { personal: true })
           else ctx.emit(event, data)
@@ -177,7 +180,75 @@ function getDeviceLink (ctx) {
 
 function isDeviceLinkStarted () { return !!_dlPromise }
 
-function _resetForTest () { _dlPromise = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {} }
+// A newly linked device must get every personal row from the personal base.
+// It does not get the ones written before it linked: Autobase fast-forwards a
+// device that is 16 or more entries behind straight to the last signed
+// checkpoint and does not run apply for what it skips, and device-link puts
+// personal rows into the local copy only from apply (they are not in its
+// view). Seen on the TCL 2026-11-29: its personal base held the profile rows
+// of two moves, but the phone linked next fast-forwarded past them and kept
+// the first one. Rows appended once the new device indexes cannot be skipped
+// that way (nothing after that is signed without it), so the showing device
+// puts every row it holds in again as soon as the new one is an indexer, and
+// the new device puts in the rows pairing handed it. Rows are signed and LWW,
+// so a repeat changes nothing. A later turn, never inside the handshake.
+const LINK_WAIT_MS = 500
+const LINK_WAIT_MAX = 240
+function republishAfterLink (ctx, data) {
+  const writerKey = data && data.role === 'primary' && typeof data.writerKey === 'string' ? data.writerKey.toLowerCase() : null
+  let tries = 0
+  const tick = async () => {
+    let dl
+    try { dl = await getDeviceLink(ctx) } catch { return }
+    const base = dl.personalBase
+    if (!base) return
+    // The showing device waits until the new one indexes; a row appended
+    // before that can still be signed without it.
+    if (writerKey && tries++ < LINK_WAIT_MAX) {
+      let indexes = false
+      try { indexes = base.system.indexers.some((i) => b4a.toString(i.key, 'hex') === writerKey) } catch {}
+      if (!indexes) {
+        const t = setTimeout(tick, LINK_WAIT_MS)
+        if (t && typeof t.unref === 'function') t.unref()
+        return
+      }
+    }
+    await republishMirror(ctx.localDb, dl).catch(() => {})
+  }
+  const t = setTimeout(tick, 0)
+  if (t && typeof t.unref === 'function') t.unref()
+}
+
+// A row putPersonal could not put into the personal base (not started, or not
+// writable yet) is put in again by a republish a little later, until one runs
+// on a writable base. Bounded, so a phone whose base never starts stops trying;
+// the next start republishes anyway.
+const RETRY_MS = 5000
+const RETRY_MAX = 24
+let _retry = null
+function scheduleRepublish (ctx) {
+  if (_retry) return
+  let tries = 0
+  const tick = async () => {
+    _retry.timer = null
+    let done = false
+    try {
+      const dl = await getDeviceLink(ctx)
+      if (dl.isWritable()) { await republishMirror(ctx.localDb, dl); done = true }
+    } catch {}
+    if (done || ++tries >= RETRY_MAX) { _retry = null; return }
+    _retry.timer = setTimeout(tick, RETRY_MS)
+    if (_retry.timer.unref) _retry.timer.unref()
+  }
+  _retry = { timer: setTimeout(tick, RETRY_MS) }
+  if (_retry.timer.unref) _retry.timer.unref()
+}
+
+function _resetForTest () {
+  if (_retry && _retry.timer) clearTimeout(_retry.timer)
+  _retry = null
+  _dlPromise = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {}
+}
 
 // Write a personal row: into the personal base for the person's other devices,
 // and straight into the local mirror so this device reads it at once.
@@ -185,16 +256,21 @@ function _resetForTest () { _dlPromise = null; _mnemonic = null; _provisioned = 
 // The local mirror is what this phone reads, so it is written first and is
 // enough on its own: if the personal base cannot start (secure storage
 // unreadable this boot), the row still lands here and republishMirror puts it
-// into the base on a later start.
+// into the base on a later start. A row the base did not take (not started,
+// or this device is not a writer yet) is retried by scheduleRepublish.
 async function putPersonal (ctx, type, key, value) {
   await mirrorPut(ctx.localDb, key, value)
   let dl
   try { dl = await getDeviceLink(ctx) } catch (e) {
     try { console.warn('[pearcare] personal base not started, kept on this phone: ' + e.message) } catch {}
+    scheduleRepublish(ctx)
     return value
   }
   await dl.enable()
-  await dl.putRecord(type, key, value)
+  if (!(await dl.putRecord(type, key, value))) {
+    try { console.warn('[pearcare] personal base did not take ' + type + ' (not writable yet), kept on this phone') } catch {}
+    scheduleRepublish(ctx)
+  }
   return value
 }
 

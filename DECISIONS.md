@@ -2,6 +2,37 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - A linked device gets old personal rows from a republish after it indexes
+Tier: T2 (no wire change; when rows are appended to the personal base)
+Context: after two helper-removal moves on the TCL, the phone linked next had
+the first profile row. Read from a copy of the TCL's store: its personal base
+log held the rows of both moves (entries 147 and 150) well before the first
+link (addWriter at 166), so the writes were fine. A fresh store opening that
+base fast-forwarded from system length 3 to 338 and its apply never saw those
+rows. Autobase fast-forwards a device 16 or more entries behind to the last
+signed checkpoint without running apply for the skipped part, and
+device-link puts personal rows into the app's local copy only from apply
+(they are not in its view). Every row written before a device links is lost
+to it once the log is long, not just profile rows: the voice, helper rows,
+follow and helping rows too. PR #29's pairing carry covers only profile and
+view rows.
+Choice: when pairing is done, the showing device waits until the new device is
+an indexer of the personal base and then appends every mirrored row again
+(`republishAfterLink`, src/deviceLink.js). Nothing after that point is signed
+without the new device, so it cannot fast-forward past them and applies them.
+Republishing at once after `paired` was not enough: in tests the checkpoint
+still covered those rows (1 of 3 runs passed). Also, `putPersonal` now checks
+`putRecord`'s result and retries a republish every 5 s (24 tries) when the
+base was not started or not writable, instead of only on the next start.
+Alternatives: turning fast-forward off (device-link does not pass the option
+and PearCare must not change device-link); reading the writer cores directly
+on the new device (Autobase internals, and a fast-forwarded device may never
+download the skipped blocks). The proper fix belongs in device-link (records
+in the view, or a full mirror pass after a fast-forward); TODO.
+Consequences: linking appends one copy of every personal row (tens of entries).
+A device that links while the showing device goes offline before it indexes
+gets old rows only from the pairing carry until the next link or move.
+
 ## 2026-11-29 - Linking own devices: device rows, owners that index, both ring
 Tier: T3 (implements wire sections 3a, 4, 5, 7 and 8 for own devices;
 amendments recorded in the proposal)
