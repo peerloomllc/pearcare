@@ -1,6 +1,6 @@
 # Sharing slice: plan
 
-Status: draft for Tim, 2026-11-29. Builds on the approved wire protocol
+Status: approved by Tim 2026-11-29 (answers at the end). Builds on the approved wire protocol
 (`2026-11-28-wire-protocol.md`); no wire change is planned here beyond what it
 already specifies. Each step below is its own PR, checked on two devices
 (emulator plus the TCL, CLAUDE.md rule 15) before the next starts.
@@ -58,10 +58,26 @@ Two peers per rule 15: the emulator as one side and the TCL as the other (two
 emulators on this host do not pair). iPhone: the Simulator for layout, the
 iPhone SE for anything that needs a real second peer on the LAN.
 
-## Questions for Tim
+## Viewer alerts (added on Tim's answer)
 
-1. Build Can see (steps 1-3) first and ship it, or wait and ship helpers too?
-2. Should a viewer be able to get a notification, for example "Mum has not
-   marked her morning pills by 10:00"? Not in the wire protocol yet; it would
-   be the owner's choice per viewer and needs a small addition.
-3. Device linking (step 6): before helpers, or after?
+The owner can turn on, per viewer, "Tell them if a pill is not marked": a
+time after which the viewer's phone says so (default 2 hours after the pill
+is due).
+
+- Wire addition (to amend the wire protocol in the step 1 PR): `share:meta`
+  gets `alerts: { pills: true, graceMinutes: 120 }`, owner-written like the
+  rest of `share:meta`. Absent means off.
+- The viewer's phone schedules its own local notification for each pill time
+  plus the grace, and cancels it when a `day:` row shows the pill taken or
+  skipped. No server and nothing extra leaves the owner's phone.
+- Honest wording, because the viewer's copy may be out of date when the
+  owner's phone has not synced: "No sign yet that Mum marked her morning
+  pills. Last update from her phone: 8:12." Never "Mum missed her pills".
+- iPhone viewers only update while the app runs or when iOS gives it
+  background time, so the "last update" time matters most there.
+
+## Answers (Tim, 2026-11-29)
+
+1. Build Can see (steps 1-3) first and ship it; helpers after.
+2. Viewer alerts: yes, the owner's choice per viewer (section above).
+3. Own-device linking after helpers.
