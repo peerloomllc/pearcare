@@ -35,3 +35,11 @@ test('missing fields, other links and care fields are refused', () => {
   assert.throws(() => parseSeeLink(link + '&careEncKey=' + H('e')), /not a viewer link/)
   assert.throws(() => encodeSeeLink({ ...fields, owner: 'nope' }), /bad view invite/)
 })
+
+test('the pearcare:// scheme the web page forwards to parses like the https link', () => {
+  const { encodeSeeLink: enc, parseSeeLink: parse } = require('../src/shareLink.js')
+  const h = 'a'.repeat(64)
+  const https = enc({ bootstrap: h, encryptionKey: h, groupId: 'g'.repeat(32), groupKey: h, owner: h, ts: 1 })
+  const own = https.replace('https://peerloomllc.com/care/see', 'pearcare://see')
+  assert.deepEqual(parse(own), parse(https))
+})

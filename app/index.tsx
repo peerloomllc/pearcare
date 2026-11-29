@@ -192,7 +192,7 @@ const call = (method: string, args?: any) => callRaw(method, args)
 // one that opened the app until the UI takes it ('shell:link:take'), so a link
 // from a cold start waits for the UI to load, and one that arrives while the
 // app runs is also announced with a 'link:see' event.
-const SEE_LINK_RE = /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare)\/see(?![a-z])/i
+const SEE_LINK_RE = /^(https:\/\/peerloomllc\.com\/care|pear:\/\/pearcare|pearcare:\/)\/see(?![a-z])/i
 let _pendingLink: string | null = null
 // Read once per process: after a remount getInitialURL returns the same link,
 // which must not reopen the join screen once the UI took it.
