@@ -465,6 +465,16 @@ function Today ({ status, open, reload, onSetUp }) {
   const [sheetFor, setSheetFor] = useState(null)
   // Was this device removed from the person's own devices? (Settings > Your devices)
   const [removedHere, setRemovedHere] = useState(false)
+  // "Set this phone up again": a removed phone is never admitted again with
+  // its old identity, so it clears PearCare and starts fresh (shell:erase).
+  const [resetAsk, setResetAsk] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetErr, setResetErr] = useState('')
+  const resetPhone = async () => {
+    setResetting(true); setResetErr('')
+    const r = await call('shell:erase', {}).catch((e) => ({ ok: false, reason: e.message }))
+    if (!r || !r.ok) { setResetting(false); setResetErr('PearCare could not clear this phone. Close it and try again.') }
+  }
   useEffect(() => {
     const check = () => call('device:list', {}).then((l) => setRemovedHere(Array.isArray(l) && l.some((d) => d.self && d.removed))).catch(() => {})
     check()
@@ -568,9 +578,17 @@ function Today ({ status, open, reload, onSetUp }) {
       {removedHere && (
         <div className='banner' id='removed-banner'>
           This phone was removed from your PearCare on another device, so it cannot change anything. Use your other phone.
+          <button className='btn secondary' style={{ marginTop: 12, marginBottom: 0 }} onClick={() => setResetAsk(true)}>Set this phone up again</button>
         </div>
       )}
       {markMsg && <div className='banner'>{markMsg}</div>}
+      <BottomSheet open={resetAsk} onClose={() => { if (!resetting) setResetAsk(false) }} title='Set this phone up again?'>
+        <p style={{ textAlign: 'center' }}>This clears PearCare from this phone: the care log, reminders and settings. Your other phone keeps everything.</p>
+        <p className='muted' style={{ textAlign: 'center' }}>Then link it again from your other phone, in Settings, Your devices.</p>
+        {resetErr && <p className='banner'>{resetErr}</p>}
+        <button className='btn danger solid' data-haptic='warn' disabled={resetting} onClick={resetPhone}>{resetting ? 'Clearing...' : 'Yes, clear this phone'}</button>
+        <button className='btn secondary' disabled={resetting} onClick={() => setResetAsk(false)}>No, keep it</button>
+      </BottomSheet>
       {ringsHere && !notifOk && (
         <div className='banner'>
           Reminders are turned off, so PearCare cannot remind you.
