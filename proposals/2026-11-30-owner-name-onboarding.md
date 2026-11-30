@@ -6,7 +6,7 @@
   Tim 2026-11-30): https://claude.ai/artifact/PwE3q2Ezv9CECGJqY4Vjc4
 - **Tier:** T2 (one new personal base key under an existing row type; no new
   row type, no change to care or view bases).
-- **Status:** draft, waiting for Tim.
+- **Status:** approved by Tim 2026-11-30 (PR #71).
 
 ## Today
 
@@ -75,9 +75,7 @@ equal button pairs, full-width stacked buttons.
 
 Put the old setup back. `pref:me` rows stay and are ignored.
 
-## Open questions
+## Decided (Tim, 2026-11-30)
 
-1. **Skip the tour?** A "Skip" on the tour cards (as now), or always show the
-   three cards? Recommend a Skip link, as now.
-2. **Existing phones:** ask an already set-up carer for their own name once
-   (a card on Today), or only in Settings? Recommend only in Settings.
+1. **Skip the tour:** a Skip link on the tour cards, as now.
+2. **Existing phones:** no prompt; the owner's name is set in Settings > Family.
