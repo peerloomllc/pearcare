@@ -52,9 +52,6 @@ test confirmed.
 
 ## Not done
 
-- **iPhone, on a real phone.** The closed-app buttons ran on the Simulator
-  (below) but not yet on the iPhone SE. "Later" pressed on a notification
-  with the app closed is also unchecked on iPhone (Took it was checked).
 - **Long battery test on the TCL** off USB power, over a night, to see the
   TCL's own battery saving with the phone truly idle.
 
@@ -75,3 +72,20 @@ Simulator (iOS 27). `sim-drive.sh` started fine this time.
   marked (`[taps] entries=1 marked=1 acked=1`) and the Later repeat was gone
   (`later=0`), all within a second.
 - **Donations hidden.** About shows no Support development section on iOS.
+
+## iPhone SE run (2026-11-30)
+
+Development build from `scripts/ios-dev-install.sh`, PearCare swiped away
+before each reminder.
+
+- **Reminders fire on time** with the app closed, as a banner while the phone
+  is in use and on the lock screen while locked.
+- **Later from the notification** (app closed): the tap was queued and the
+  repeat scheduled natively (`later=1` on the next open), and it came back
+  10 minutes later.
+- **Took it from the notification** (app closed): marked taken
+  (`[taps] entries=1 marked=1`) and the Later repeat cancelled (`later=0`).
+  The pill showed as taken on opening the app.
+- **Not explained:** the first two reminders on this phone (9:01 and 9:05)
+  were delivered (iOS logged the fire and kept them in Notification Center)
+  but Tim saw no banner. Every reminder after that showed normally.
