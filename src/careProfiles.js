@@ -91,6 +91,31 @@ async function careEntries (ctx) {
   return out.concat(helped.filter((e) => !left.has(e.groupId)))
 }
 
+// The entry for `id`, following a helper's moves: a helped profile's id is its
+// care base's group id, which changes when the owner moves to a fresh base, and
+// the app can still ask for the old id for a moment after the switch. Pure:
+// `movedToOf(groupId)` returns where a dropped base went (or null).
+async function findEntry (entries, id, movedToOf) {
+  if (!id) return null
+  const hit = entries.find((e) => e.id === id)
+  if (hit) return hit
+  const from = (e) => [e.row?.movedFrom, ...(Array.isArray(e.row?.alsoFrom) ? e.row.alsoFrom : [])]
+  let cur = id
+  for (let hop = 0; hop < 8 && cur; hop++) {
+    const next = entries.find((e) => !e.own && from(e).includes(cur))
+    if (next) return next
+    cur = movedToOf ? await movedToOf(cur) : null
+    const direct = cur ? entries.find((e) => e.id === cur) : null
+    if (direct) return direct
+  }
+  return null
+}
+
+// findEntry for this phone: an old helping row keeps `movedTo` once dropped.
+async function entryById (ctx, entries, id) {
+  return findEntry(entries, id, async (g) => (await getPersonal(ctx.localDb, 'helping:' + g))?.movedTo || null)
+}
+
 async function activeId (ctx) {
   return (await ctx.localDb.get(ACTIVE_KEY).catch(() => null))?.value?.id ?? null
 }
@@ -121,4 +146,4 @@ async function setRemind (ctx, id, on) {
   await ctx.localDb.put(REMIND_KEY, { ...(await remindMap(ctx)), [id]: { on: !!on }, updatedAt: Date.now() })
 }
 
-module.exports = { ownProfileRow, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }
+module.exports = { findEntry, entryById, ownProfileRow, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }

@@ -68,7 +68,7 @@ const currentProfileRow = profiles.ownProfileRow
 // helped care base's group id), or the one the app shows now.
 async function requireCare (ctx, careId) {
   const entries = await profiles.careEntries(ctx)
-  const entry = careId ? entries.find((e) => e.id === careId) : await profiles.activeEntry(ctx, entries)
+  const entry = careId ? await profiles.entryById(ctx, entries, careId) : await profiles.activeEntry(ctx, entries)
   if (!entry) throw new Error(careId ? 'unknown profile' : 'no profile yet')
   const base = ctx.bases.get(entry.groupId)
   if (!base) throw new Error('the care log is not open yet')
@@ -338,8 +338,9 @@ const methods = {
   // Show another profile (own or helped). Device-local.
   'care:select': async ({ id } = {}, ctx) => {
     const entries = await profiles.careEntries(ctx)
-    if (!entries.some((e) => e.id === id)) throw new Error('unknown profile')
-    await profiles.setActive(ctx, String(id))
+    const e = await profiles.entryById(ctx, entries, id)
+    if (!e) throw new Error('unknown profile')
+    await profiles.setActive(ctx, String(e.id))
     return { ok: true }
   },
 

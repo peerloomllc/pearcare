@@ -467,8 +467,9 @@ const methods = {
   // "Remind me too" on this phone, for one profile (device-local, wire section 7).
   'remind:set': async ({ id, on } = {}, ctx) => {
     const entries = await profiles.careEntries(ctx)
-    if (!entries.some((e) => e.id === id)) throw new Error('unknown profile')
-    await profiles.setRemind(ctx, String(id), !!on)
+    const e = await profiles.entryById(ctx, entries, id)
+    if (!e) throw new Error('unknown profile')
+    await profiles.setRemind(ctx, String(e.id), !!on)
     return { ok: true, on: !!on }
   },
 }
