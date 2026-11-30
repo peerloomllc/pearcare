@@ -26,6 +26,7 @@ import {
 } from '../lib/reminders'
 import { drainTaps, onTapQueued } from '../lib/taps'
 import { notifyHelpRequest } from '../lib/helpAlerts'
+import { syncKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
 
 const APP_STORE_DIR = 'pearcare'
 // The paper color of each theme (DESIGN.md surface-base), for the moments the
@@ -148,7 +149,10 @@ async function startWorklet (): Promise<string | null> {
           if (typeof msg.data?.mnemonic === 'string') storeMnemonic(msg.data.mnemonic)
         }
         else if (msg.event === 'help:request') { notifyHelpRequest(msg.data); emitEvent(msg.event, msg.data) }
-        else if (msg.event) emitEvent(msg.event, msg.data)
+        else if (msg.event) {
+          if (msg.event === 'help:changed') syncKeepConnected(call, AppState.currentState === 'active').catch(() => {})
+          emitEvent(msg.event, msg.data)
+        }
       } catch {}
     }
   })
@@ -269,7 +273,7 @@ export default function Shell () {
       const initErr = await startWorklet()
       if (cancelled) return
       setHtml(initErr ? errorHtml(initErr) : await loadUiHtml(PAPER[themeRef.current], bootText))
-      if (!initErr) { drainAndSync(); rediscoverNow(); keepRediscovering(true) }
+      if (!initErr) { drainAndSync(); rediscoverNow(); keepRediscovering(true); syncKeepConnected(call, true).catch(() => {}) }
     })().catch((e) => { if (!cancelled) setHtml(errorHtml('shell boot failed: ' + (e?.message ?? String(e)))) })
     return () => { cancelled = true }
   }, [])
@@ -306,8 +310,15 @@ export default function Shell () {
         emitEvent('app:active')
         rediscoverNow()
         keepRediscovering(true)
+        syncKeepConnected(call, true).catch(() => {})
       }
-      if (s === 'background') keepRediscovering(false)
+      // Staying connected (lib/keepConnected.ts): bare-kit's own AppState
+      // listener has just suspended the worklet; wake it and keep looking for
+      // the other phones. Otherwise stop looking while in the background.
+      if (s === 'background') {
+        if (isKeepingConnected()) setTimeout(() => { try { _worklet?.resume() } catch {} }, 0)
+        else keepRediscovering(false)
+      }
       if (Platform.OS !== 'android') return
       if (s === 'background' || s === 'inactive') {
         if (_backgroundedAt === 0) _backgroundedAt = Date.now()
@@ -441,6 +452,10 @@ export default function Shell () {
           if (granted) syncReminders(call).catch(() => {})
           return reply(id, { granted })
         }
+        case 'shell:keepConnected:get':
+          return reply(id, await keepConnectedInfo(call))
+        case 'shell:keepConnected:set':
+          return reply(id, await setKeepConnected(call, !!args?.on))
         case 'shell:alarms:status':
           return reply(id, await exactAlarmStatus())
         case 'shell:alarms:open':

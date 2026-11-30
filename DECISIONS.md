@@ -2,6 +2,29 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Stay connected in the background (Android), off by default
+Tier: T1 (no wire change; a device-local switch and an Android service)
+Context: react-native-bare-kit suspends the worklet whenever the app goes to the
+background, so with PearCare closed a helper's request to help and a helper's
+changes never reach the owner's phone. A "wants to help" notification is
+pointless without a running worklet.
+Choice (Tim, 2026-11-29): a Settings switch under Helpers, "Stay connected in
+the background", off by default, offered in a pop-up when the person makes a
+helper invite. While it is on and there is a helper or a live helper invite, the
+shell runs a foreground service (plugins/with-android-keep-connected.js, type
+dataSync, low-importance ongoing notification "PearCare is staying connected")
+and resumes the worklet right after bare-kit suspends it (lib/keepConnected.ts,
+app/index.tsx), and keeps rediscovering every 45 s. A request that binds while
+the app is not in front shows "Al wants to help" (lib/helpAlerts.ts).
+Alternatives: always on when there are helpers (battery every day without
+asking); specialUse type (no daily limit, but needs a written reason for Play
+review). Tim chose dataSync: on Android 15 and later it runs at most 6 hours in
+24; Android then stops it and it starts again on the next open (the Settings
+text says so).
+Consequences: Android only; iPhone cannot keep the app running. Play Console
+needs the foreground service declaration for dataSync before release. The
+switch is per phone, so a linked own device needs it turned on separately.
+
 ## 2026-11-29 - Device-link 0.2.0: no fast-forward, one republish of every personal row
 Tier: T2 (no wire change; adopts the device-link T3 fix)
 Context: the real fix for the entry below went into @peerloom/device-link 0.2.0

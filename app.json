@@ -127,6 +127,7 @@
       "./plugins/with-android-exact-alarm",
       "./plugins/with-android-queries",
       "./plugins/with-android-care-taps",
+      "./plugins/with-android-keep-connected",
       "expo-secure-store"
     ],
     "assets": [
