@@ -5,9 +5,9 @@
 //   with "Remind me too".
 
 import { useCallback, useEffect, useState } from 'react'
-import { Check } from '@phosphor-icons/react'
+import { Check, QrCode, Trash } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
-import { BottomSheet, Toggle } from './components.jsx'
+import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { QrImage } from './Sharing.jsx'
 
 const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -252,19 +252,19 @@ export function HelperList ({ myName, onNamed, person }) {
           )}
           {h.state === 'helping' && (
             <>
-              <div style={{ fontWeight: 700 }}>{nameOf(h)}</div>
+              <CardHead title={nameOf(h)}>
+                <RoundIcon icon={Trash} label={'Stop ' + nameOf(h) + ' helping'} tone='danger' onClick={() => setStopping(h)} />
+              </CardHead>
               <div className='muted'>Helping</div>
-              <button className='btn danger' style={{ marginBottom: 0 }} onClick={() => setStopping(h)}>Stop helping</button>
             </>
           )}
           {h.state === 'open' && (
             <>
-              <div style={{ fontWeight: 700 }}>{h.label || 'Someone'}</div>
+              <CardHead title={h.label || 'Someone'}>
+                <RoundIcon icon={QrCode} label={'Show the invite for ' + (h.label || 'them')} onClick={() => setSheet({ mode: 'invite', invite: h })} />
+                <RoundIcon icon={Trash} label={'Cancel the invite for ' + (h.label || 'them')} tone='danger' onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }} />
+              </CardHead>
               <div className='muted'>Has not opened the invite yet. It works until {untilWords(h.expiresAt)}.</div>
-              <div className='pair' style={{ marginTop: 12 }}>
-                <button className='btn secondary' onClick={() => setSheet({ mode: 'invite', invite: h })}>Show invite</button>
-                <button className='btn danger' onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }}>Cancel it</button>
-              </div>
             </>
           )}
           {h.state === 'left' && (
@@ -276,9 +276,10 @@ export function HelperList ({ myName, onNamed, person }) {
           )}
           {h.state === 'expired' && (
             <>
-              <div style={{ fontWeight: 700 }}>{h.label || 'Someone'}</div>
+              <CardHead title={h.label || 'Someone'}>
+                <RoundIcon icon={Trash} label={'Remove the invite for ' + (h.label || 'them')} tone='danger' onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }} />
+              </CardHead>
               <div className='muted'>The invite ran out before they opened it.</div>
-              <button className='btn secondary' style={{ marginBottom: 0 }} onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }}>Remove</button>
             </>
           )}
         </div>

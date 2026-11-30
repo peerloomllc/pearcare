@@ -11,7 +11,7 @@
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
@@ -21,7 +21,7 @@ import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.js
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
 import { setupSteps, stepsFor, stepProgress, startScreen } from '../onboarding.js'
-import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible } from './components.jsx'
+import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible, RoundIcon } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 
 // Where first run got to: a setup step name, or 'welcome', 'tour', 'allset'
@@ -815,7 +815,7 @@ function DidIt ({ title, items, careId, onDone, onOpen }) {
               <span className='name'>{p.name}</span>
               <span className='sub'>{p.schedule.times.length ? p.schedule.times.map(timeWords).join(', ') : 'When noted'}</span>
             </button>
-            <button className='btn secondary inline' data-haptic='success' disabled={busy} onClick={() => note(p)}>{p.type === 'pill' ? 'Gave it' : 'Did it'}</button>
+            <RoundIcon icon={Check} label={(p.type === 'pill' ? 'Gave ' : 'Did ') + p.name + ' just now'} haptic='success' disabled={busy} onClick={() => note(p)} />
           </div>
         ))}
       </div>
@@ -1011,7 +1011,7 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
         {!noTime && times.map((t, i) => (
           <div key={i} className='row' style={{ margin: '10px 0' }}>
             <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => setTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
-            {times.length > 1 && <button className='btn secondary inline' onClick={() => setTimes(times.filter((_, j) => j !== i))}>Remove</button>}
+            {times.length > 1 && <RoundIcon icon={X} label={'Remove ' + timeWords(t)} tone='danger' onClick={() => setTimes(times.filter((_, j) => j !== i))} />}
           </div>
         ))}
         {!noTime && <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>}
@@ -1288,7 +1288,7 @@ function BuiltInReminder ({ type, items, refresh, care }) {
           {times.map((t, i) => (
             <div key={i} className='row' style={{ margin: '10px 0' }}>
               <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => saveTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
-              {times.length > 1 && <button className='btn secondary inline' onClick={() => saveTimes(times.filter((_, j) => j !== i))}>Remove</button>}
+              {times.length > 1 && <RoundIcon icon={X} label={'Remove ' + timeWords(t)} tone='danger' onClick={() => saveTimes(times.filter((_, j) => j !== i))} />}
             </div>
           ))}
           {type === 'move' && <button className='btn secondary' onClick={() => saveTimes([...times, '17:00'])}><Plus size={24} weight='bold' />Add another time</button>}

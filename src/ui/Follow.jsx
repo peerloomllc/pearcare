@@ -5,9 +5,9 @@
 // sees the same cards at the bottom of Today.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, Plus, QrCode } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, Plus, QrCode, Trash } from '@phosphor-icons/react'
 import { call, on } from './ipc.js'
-import { BottomSheet } from './components.jsx'
+import { BottomSheet, RoundIcon } from './components.jsx'
 import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
 import Scanner from './Scanner.jsx'
@@ -74,13 +74,11 @@ function FollowCard ({ f, onRemove, onStop }) {
   const last = lastUpdateWords(f.lastUpdate, { timeWords, dateWords })
   return (
     <section className='note' aria-label={name}>
-      <h2 style={{ margin: 0 }}>{name}</h2>
-      {f.revoked && (
-        <>
-          <p style={{ margin: 0 }}>No longer shared. {name} stopped sharing their day with you.</p>
-          <button className='btn danger' data-haptic='warn' style={{ margin: 0 }} onClick={() => onRemove(f)}>Remove</button>
-        </>
-      )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <h2 style={{ margin: 0, flex: 1, minWidth: 0 }}>{name}</h2>
+        {f.revoked && <RoundIcon icon={Trash} label={'Remove ' + name} tone='danger' onClick={() => onRemove(f)} />}
+      </div>
+      {f.revoked && <p style={{ margin: 0 }}>No longer shared. {name} stopped sharing their day with you.</p>}
       {!f.revoked && !f.joined && (
         <p className='muted' style={{ margin: 0 }}>Waiting for {name === 'Someone' ? 'their' : name + "'s"} phone. This can take a minute while both phones are online.</p>
       )}
