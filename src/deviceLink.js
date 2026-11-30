@@ -84,7 +84,7 @@ const MIRROR_PREFIX = 'personal:'
 // (whom this person helps) were added 2026-11-29 (src/helpers.js).
 // device:{pubkey} (each linked device and its writer keys, src/ownDevices.js)
 // was added 2026-11-29 with device linking.
-const PERSONAL_TYPES = ['profile', 'pref', 'view', 'follow', 'helper', 'helping', 'device']
+const PERSONAL_TYPES = ['profile', 'pref', 'view', 'follow', 'helper', 'helping', 'device', 'seeders']
 
 // A personal row is signed by one of the person's devices and carries v: 1.
 function validPersonalRow (v) {
@@ -100,6 +100,8 @@ function makeRecords () {
     helper: { validate: validPersonalRow },
     helping: { validate: validPersonalRow },
     device: { validate: validPersonalRow },
+    // The seeders this person chose (wire section 9): row 'seeders' = { list }.
+    seeders: { validate: validPersonalRow },
   }
 }
 
@@ -141,6 +143,7 @@ function makeMirror (localDb, ctx) {
 }
 
 let _dlPromise = null
+let _dl = null
 function getDeviceLink (ctx) {
   if (_dlPromise) return _dlPromise
   if (!ctx || !ctx.store || !ctx.swarm || !ctx.localDb) return Promise.reject(new Error('the engine is still starting'))
@@ -179,6 +182,7 @@ function getDeviceLink (ctx) {
       },
     })
     await dl.start()
+    _dl = dl
     _baseKeyHex = baseKeyOf(dl)
     scheduleLegacyCleanup(ctx, dl)
     const rp = await republishMirror(ctx.localDb, dl)
@@ -192,6 +196,10 @@ function getDeviceLink (ctx) {
 }
 
 function isDeviceLinkStarted () { return !!_dlPromise }
+
+// The running device-link, or null. Never starts it (the seeder sweep asks
+// often and must not start device-link before the shell provisions it).
+function currentDeviceLink () { return _dl }
 
 // Device-link 0.2.0 turned fast-forward off, so a device linked from now on
 // applies every personal row. A device linked before that may still lack rows
@@ -298,7 +306,7 @@ function _resetForTest () {
   _baseKeyHex = null
   if (_legacyTimer) { clearInterval(_legacyTimer); _legacyTimer = null }
   _republishAfterLinkOn = true
-  _dlPromise = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {}
+  _dlPromise = null; _dl = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {}
 }
 
 // Write a personal row: into the personal base for the person's other devices,
@@ -422,4 +430,4 @@ async function listPersonal (localDb, prefix) {
   return out
 }
 
-module.exports = { decideLegacyCleanup, cleanupOldPersonal, adoptPersonalRow, republishRecordsOnce, listMirrorRecords, _setRepublishAfterLinkForTest, PERSONAL_TYPES, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }
+module.exports = { currentDeviceLink, decideLegacyCleanup, cleanupOldPersonal, adoptPersonalRow, republishRecordsOnce, listMirrorRecords, _setRepublishAfterLinkForTest, PERSONAL_TYPES, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }

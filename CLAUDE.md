@@ -112,7 +112,11 @@ iPhone invite links open the app when built with `PEARCARE_ASSOCIATED_DOMAINS=1`
   `src/ui/Characters.jsx`): your name, who, their name, tour, stage or voice,
   notifications, alarms, share the care, all set.
 
-Not built yet: seeder, showing the recovery phrase, backup file.
+- Opt-in PeerLoom Seeder (`src/seeders.js`, Settings > Seeder in
+  `src/ui/Seeder.jsx`): personal row `seeders`, profile.seeders for helpers,
+  per-viewer `seeder` on the `view:` row. DECISIONS 2026-11-30.
+
+Not built yet: showing the recovery phrase, backup file.
 
 ## Canonical verify
 
