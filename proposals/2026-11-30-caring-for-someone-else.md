@@ -7,7 +7,7 @@
   meaning of the personal base changes (several `profile:` rows instead of at
   most one), and linking another own phone and admitting it now cover every
   profile. That is pairing behavior.
-- **Status:** draft, waiting for Tim.
+- **Status:** approved by Tim 2026-11-30 (PR #53).
 
 Decided by Tim before the draft (2026-11-30): "Caring for someone else" is the
 first new profile, and one phone may hold more than one profile.
@@ -118,12 +118,8 @@ profile keeps it: the switcher still lists it, its reminders still ring and
 nothing is lost. A full revert of the code would leave that phone's second
 profile invisible (as on an older build) but intact.
 
-## Open questions
+## Decided (Tim, 2026-11-30)
 
-1. **Button wording:** "Gave it" for the carer, or keep "Took it" everywhere?
-   Recommend Gave it.
-2. **Voices for carers:** plain wording first and voices later (as proposed),
-   or write carer voice lines before shipping? Recommend plain first.
-3. **Movement and protein for someone else:** left out of the first version
-   (as proposed), or offered as for "Looking after myself"? Recommend left
-   out.
+1. **Button wording:** "Gave it" for the carer.
+2. **Voices for carers:** plain wording first, carer voice lines later.
+3. **Movement and protein for someone else:** left out of the first version.
