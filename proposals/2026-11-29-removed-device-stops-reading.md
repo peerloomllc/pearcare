@@ -4,7 +4,7 @@
   new care log entries and no new personal rows.
 - **Tier:** T3 (key management and removal semantics, in PearCare and in
   `@peerloom/device-link`).
-- **Status:** draft, 2026-11-29. Approval = Tim merges this file.
+- **Status:** approved by Tim 2026-11-29 (PR #40), with the answers below.
 
 ## Today
 
@@ -92,12 +92,11 @@ Revisit if a lost phone turns out to be the common case.
 writer-revoke-only removal; bases already moved keep working, since following a
 move is unchanged code.
 
-## Open questions
+## Decided (Tim, 2026-11-29)
 
-1. View bases: leave them as above, or re-make shares automatically (viewers
-   would need a new invite)?
-2. Should removal wait for the moves before the sheet closes ("Making a fresh
-   private copy...", as Stop helping does), or run in the background?
-3. A device that is offline during the removal follows the sealed entry later.
-   Keep the old personal base around for 30 days, as the care move does for
-   helpers?
+1. View bases are left as they are. The removal sheet says family's shares are
+   not changed and how to re-make one.
+2. Removal waits for both moves, with "Making a fresh private copy..." on the
+   sheet, as Stop helping does.
+3. The old personal and care bases are kept 30 days for a device that was
+   offline, then closed and forgotten, as after a helper removal.
