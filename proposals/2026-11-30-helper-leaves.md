@@ -4,7 +4,7 @@
   showing them as helping, without the owner doing anything.
 - **Tier:** T2 (two new messages on the existing `pearcare/help/1` channel; no
   care base or personal base row changes).
-- **Status:** draft, 2026-11-30. Approval = Tim merges this file.
+- **Status:** approved by Tim 2026-11-30 (PR #44).
 
 ## Today
 
@@ -47,7 +47,7 @@ on the TCL and the emulator.
 Revert both sides. Bases already moved keep working (the move is the existing
 helper-removal path).
 
-## Open questions
+## Decided (Tim, 2026-11-30)
 
-1. Should the owner's phone move to a fresh care log by itself (as above), or
-   only show "Ben stopped helping" and leave Stop helping to the owner?
+1. The owner's phone moves to a fresh care log by itself when a helper leaves,
+   as Stop helping does.
