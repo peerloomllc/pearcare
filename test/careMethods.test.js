@@ -66,7 +66,7 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
   await call('init', {})
   await call('device:provisionMnemonic', { mnemonic: null })
   assert.deepEqual(await call('care:status', {}), { hasProfile: false, following: 0, helping: 0, profiles: [], active: null })
-  await assert.rejects(call('profile:create', { kind: 'pet' }), /only/)
+  await assert.rejects(call('profile:create', { kind: 'pet' }), /not ready/)
 
   const { profileId, created } = await call('profile:create', { kind: 'self' })
   assert.ok(created && profileId)
@@ -270,4 +270,74 @@ test('on a real care base, an owner admission is honoured and a stranger one is 
   assert.equal(await base.system.has(wA), false, 'stranger cannot admit')
   assert.equal(await base.system.has(wB), true, 'owner can admit')
   assert.equal(base.system.indexers.length, 1, 'a helper writer does not index')
+})
+
+test('one phone, two profiles: own pills plus Mum, each with its own log, shares and helpers', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-two-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  const me = await call('profile:create', { kind: 'self', name: 'Rose' })
+  // Setup stepping back gets the same profile; a second "myself" is refused.
+  assert.equal((await call('profile:create', { kind: 'other' })).created, false)
+  await assert.rejects(call('profile:create', { kind: 'self', add: true }), /already/)
+  const mum = await call('profile:create', { kind: 'other', add: true })
+  assert.equal(mum.created, true)
+  assert.notEqual(mum.profileId, me.profileId)
+
+  // The new profile is shown at once; top-level fields follow it.
+  await call('profile:update', { name: 'Mum', care: mum.profileId })
+  let st = await call('care:status', {})
+  assert.equal(st.profiles.length, 2)
+  assert.deepEqual(st.profiles.map((p) => [p.own, p.kind]), [[true, 'self'], [true, 'other']])
+  assert.equal(st.active.id, mum.profileId)
+  assert.equal(st.profileId, mum.profileId)
+  assert.equal(st.kind, 'other')
+  assert.equal(st.name, 'Mum')
+
+  // Items and logs stay in each profile's own care base.
+  await call('item:add', { type: 'pill', name: 'Vitamin D', schedule: { times: ['08:00'] }, care: me.profileId })
+  await call('item:add', { type: 'pill', name: 'Heart pill', schedule: { times: ['09:00'] }, care: mum.profileId })
+  await call('item:add', { type: 'check', name: 'Call Mum', schedule: { times: ['18:00'] }, care: mum.profileId })
+  assert.deepEqual((await call('item:list', { care: me.profileId })).map((i) => i.name), ['Vitamin D'])
+  assert.deepEqual((await call('item:list', {})).map((i) => i.name).sort(), ['Call Mum', 'Heart pill'])
+
+  // Both ring on this phone, each with its own kind and name.
+  const plan = await call('plan:get', { from: '20261201', days: 1 })
+  assert.deepEqual(plan.items.map((i) => i.name).sort(), ['Call Mum', 'Heart pill', 'Vitamin D'])
+  assert.equal(plan.people[mum.profileId].kind, 'other')
+  assert.equal(plan.people[mum.profileId].name, 'Mum')
+  assert.equal(plan.people[me.profileId].kind, 'self')
+  assert.equal(plan.kind, 'self', 'top-level plan fields stay the first own profile')
+
+  // Voices are per profile.
+  await call('pref:set', { voice: 'snarky', care: me.profileId })
+  assert.equal((await call('pref:get', { care: me.profileId })).voice, 'snarky')
+  assert.notEqual((await call('pref:get', { care: mum.profileId })).voice, 'snarky')
+
+  // A share and a helper invite belong to one profile only.
+  const sh = await call('share:create', { scope: 'pills', date: '20261201', care: mum.profileId })
+  assert.deepEqual((await call('share:list', { care: mum.profileId })).map((x) => x.shareId), [sh.shareId])
+  assert.equal((await call('share:list', { care: me.profileId })).length, 0)
+  const inv = await call('help:create', { label: 'Ben', care: mum.profileId })
+  assert.deepEqual((await call('help:list', { care: mum.profileId })).map((x) => x.inv), [inv.inv])
+  assert.equal((await call('help:list', { care: me.profileId })).length, 0)
+  // Without `care`, an invite is found by its id on whichever profile has it.
+  await call('help:decline', { inv: inv.inv })
+  // Stopping a share finds its profile by the share id.
+  await call('share:revoke', { shareId: sh.shareId })
+  assert.equal((await call('share:list', { care: mum.profileId }))[0].revoked, true)
+
+  // Switching back to "Me" moves the top-level fields with it.
+  await call('care:select', { id: me.profileId })
+  st = await call('care:status', {})
+  assert.equal(st.profileId, me.profileId)
+  assert.equal(st.pref.voice, 'snarky')
 })

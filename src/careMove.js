@@ -146,14 +146,14 @@ async function copyRows (ctx, oldBase, newGroupId, carried) {
   return n
 }
 
-// Start moving the own profile away from care base `from`, leaving out the
+// Start moving the own profile on care base `from` away from it, leaving out the
 // pubkeys in `removed`. Returns when the new base is in use.
 function startMove (ctx, deps, { from, removed = [] }) {
   return serial(ctx, async () => {
-    const own = await profiles.ownProfileRow(ctx)
-    if (!own) throw new Error('no profile yet')
+    const own = await profiles.ownProfileFor(ctx, from)
     let m = await getMarker(ctx, from)
     if (!m) {
+      if (!own) throw new Error('no profile yet')
       if (own.groupId !== from) throw new Error('this is not the current care log')
       m = { from, profileId: own.profileId, removed: [...new Set(removed)], state: 'copying', startedAt: Date.now(), to: null }
       await putMarker(ctx, m)
@@ -357,7 +357,7 @@ async function pointerFor (ctx, groupId) {
 // Returns { answer, inv } to send back, or null to say nothing.
 async function handleRejoin (ctx, groupId, req) {
   if (!mw.validRejoin(req, groupId)) return null
-  const own = await profiles.ownProfileRow(ctx)
+  const own = await profiles.ownProfileFor(ctx, groupId)
   if (!own || own.groupId !== groupId) return null // only the base in use admits anyone
   const base = ctx.bases.get(groupId)
   const me = pubkeyHex(ctx)

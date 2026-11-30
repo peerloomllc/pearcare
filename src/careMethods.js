@@ -1,9 +1,10 @@
 // PearCare IPC method table, plugged into the @peerloom/core engine. The RN shell
 // forwards { id, method, args } from the WebView UI; init is a core builtin.
 //
-// Slice 1: one person, one phone, one profile. The data already has the shape
-// sharing needs later (proposals/2026-11-28-wire-protocol.md): a personal base
-// listing the person's profiles, and one care base per profile with member rows.
+// The personal base lists the person's own profiles (themselves, someone they
+// look after; proposals/2026-11-30-caring-for-someone-else.md), and each
+// profile has its own care base with member rows
+// (proposals/2026-11-28-wire-protocol.md).
 
 const b4a = require('b4a')
 const { signValue } = require('@peerloom/core/records')
@@ -60,9 +61,7 @@ function cleanSchedule (s) {
 
 // --- profile lookup -------------------------------------------------------
 
-// The person's own profile (slice 1 has at most one). Helped profiles are in
-// src/careProfiles.js.
-const currentProfileRow = profiles.ownProfileRow
+// The person's own profiles and helped ones are in src/careProfiles.js.
 
 // The care log a method acts on: the profile with this id (own profileId or a
 // helped care base's group id), or the one the app shows now.
@@ -75,9 +74,10 @@ async function requireCare (ctx, careId) {
   return { row: entry.row, base, groupId: entry.groupId, own: entry.own, entry }
 }
 
-// The person's own care log (sharing is the owner's only).
-async function requireOwnCare (ctx) {
-  const row = await currentProfileRow(ctx)
+// An own profile's care log (sharing is the owner's only): `care` (a
+// profileId), else the one the app shows, else the first.
+async function requireOwnCare (ctx, care) {
+  const row = await profiles.ownTarget(ctx, care)
   if (!row) throw new Error('no profile yet')
   const base = ctx.bases.get(row.groupId)
   if (!base) throw new Error('the care log is not open yet')
@@ -124,6 +124,9 @@ const publicItem = (it) => {
   if (Array.isArray(it.moves) && it.moves.length) out.moves = it.moves
   return out
 }
+
+// Profile kinds setup offers. Child and pet are not built yet.
+const READY_KINDS = ['self', 'other']
 
 async function prefFor (ctx, profileId) {
   const p = await getPersonal(ctx.localDb, 'pref:' + profileId)
@@ -233,19 +236,32 @@ async function refreshShare (ctx, care, share, dates) {
   await noteStuck(ctx, share.shareId, vb)
 }
 
-// Every active share, best effort: a share that fails never blocks the care log.
+// Every active share of every own profile, best effort: a share that fails
+// never blocks the care log.
 async function refreshShares (ctx, dates = [currentYmd()]) {
-  let care
-  try { care = await requireOwnCare(ctx) } catch { return 0 }
-  const shares = (await listShares(ctx, care.row.profileId)).filter((x) => !x.revoked)
   const ds = [...new Set(dates.filter(Boolean))]
   let n = 0
-  for (const share of shares) {
-    try { await refreshShare(ctx, care, share, ds); n++ } catch (e) {
-      try { console.warn('[pearcare] share refresh failed: ' + e.message) } catch {}
+  for (const row of await profiles.ownProfiles(ctx)) {
+    const base = ctx.bases.get(row.groupId)
+    if (!base) continue
+    const care = { row, base, groupId: row.groupId, own: true }
+    const shares = (await listShares(ctx, row.profileId)).filter((x) => !x.revoked)
+    for (const share of shares) {
+      try { await refreshShare(ctx, care, share, ds); n++ } catch (e) {
+        try { console.warn('[pearcare] share refresh failed: ' + e.message) } catch {}
+      }
     }
   }
   return n
+}
+
+// The own profile that holds share `shareId`.
+async function shareOwner (ctx, shareId) {
+  for (const row of await profiles.ownProfiles(ctx)) {
+    const share = (await listShares(ctx, row.profileId)).find((x) => x.shareId === shareId)
+    if (share) return { row, share }
+  }
+  return null
 }
 
 async function publicShare (ctx, share) {
@@ -322,7 +338,9 @@ const methods = {
     helpers.ensure(ctx, refreshShares)
     // Mount, announce and admit the person's own devices (src/ownDevices.js).
     ownDevices.ensure(ctx, refreshShares)
-    const row = await currentProfileRow(ctx)
+    // The top-level profile fields describe the own profile the app shows (or
+    // the first own one when a helped profile is shown).
+    const row = await profiles.ownTarget(ctx).catch(() => null)
     // How many people this phone follows ("Shared with me"). A phone that only
     // follows has no profile and never goes through setup.
     const following = (await follow.activeFollows(ctx)).length
@@ -346,7 +364,7 @@ const methods = {
       name: profile?.name || '',
       ready: !!base,
       pref: await prefFor(ctx, row.profileId),
-      // Whether the own profile rings on this phone (remind:local; on unless
+      // Whether this own profile rings on this phone (remind:local; on unless
       // turned off, also on a linked own device).
       ownRemind: profiles.remindOn(remind, { id: row.profileId, own: true }),
     }
@@ -354,11 +372,16 @@ const methods = {
 
   // Setup step 1. Creates the personal base (silently), the care base for this
   // profile, its bootstrap owner member row and the profile singleton.
-  'profile:create': async ({ kind = 'self', name = '' } = {}, ctx) => {
+  //   kind  'self' | 'other' (child and pet are not ready)
+  //   add   true: another profile next to the ones this phone has ("Look
+  //         after someone else too"), shown at once. Without it, a phone that
+  //         has a profile gets that one back (setup stepping back and forth).
+  'profile:create': async ({ kind = 'self', name = '', add = false } = {}, ctx) => {
     if (!wire.PROFILE_KINDS.includes(kind)) throw new Error('unknown profile kind')
-    if (kind !== 'self') throw new Error('only "Looking after myself" is ready so far')
-    const existing = await currentProfileRow(ctx)
-    if (existing) return { profileId: existing.profileId, created: false }
+    if (!READY_KINDS.includes(kind)) throw new Error('this kind of profile is not ready yet')
+    const all = await profiles.ownProfiles(ctx)
+    if (all.length && !add) return { profileId: all[0].profileId, created: false }
+    if (kind === 'self' && all.some((r) => r.kind === 'self')) throw new Error('This phone already looks after you.')
 
     const g = await ctx.createGroup({ name: 'care' })
     const me = pubkeyHex(ctx)
@@ -378,6 +401,7 @@ const methods = {
       groupKey: g.groupKey,
       createdAt: now,
     }))
+    if (add) await profiles.setActive(ctx, profileId)
     return { profileId, created: true }
   },
 
@@ -390,8 +414,8 @@ const methods = {
     return { ok: true }
   },
 
-  'profile:update': async ({ name } = {}, ctx) => {
-    const { base, groupId } = await requireOwnCare(ctx)
+  'profile:update': async ({ name, care } = {}, ctx) => {
+    const { base, groupId } = await requireOwnCare(ctx, care)
     const cur = await viewGet(base, 'profile')
     if (!cur) throw new Error('profile row missing')
     const { sig, signer, updatedAt, v, ...rest } = cur
@@ -400,15 +424,15 @@ const methods = {
     return { ok: true }
   },
 
-  'pref:get': async (_args, ctx) => {
-    const row = await currentProfileRow(ctx)
+  'pref:get': async ({ care } = {}, ctx) => {
+    const row = await profiles.ownTarget(ctx, care)
     if (!row) return { voice: DEFAULT_VOICE }
     return prefFor(ctx, row.profileId)
   },
 
-  'pref:set': async ({ voice } = {}, ctx) => {
+  'pref:set': async ({ voice, care } = {}, ctx) => {
     if (!VOICE_IDS.includes(voice)) throw new Error('unknown voice')
-    const row = await currentProfileRow(ctx)
+    const row = await profiles.ownTarget(ctx, care)
     if (!row) throw new Error('no profile yet')
     await putPersonal(ctx, 'pref', 'pref:' + row.profileId, signPersonal(ctx, { voice }))
     return { voice }
@@ -509,18 +533,21 @@ const methods = {
     const n = Math.max(1, Math.min(14, Number(days) || 3))
     const entries = await profiles.careEntries(ctx)
     const remind = await profiles.remindMap(ctx)
-    const ownRow = await currentProfileRow(ctx)
+    const ownRow = await profiles.ownProfileRow(ctx)
     const ownVoice = ownRow ? (await prefFor(ctx, ownRow.profileId)).voice : DEFAULT_VOICE
     const out = { items: [], status: {}, voice: ownVoice, kind: ownRow?.kind || 'self', name: '', people: {} }
     let first = true
+    let ownSeen = false
     for (const e of entries) {
       if (!profiles.remindOn(remind, e)) continue
       const base = ctx.bases.get(e.groupId)
       if (!base) continue
       const profile = await viewGet(base, 'profile')
-      const person = { voice: e.own ? ownVoice : DEFAULT_VOICE, kind: profile?.kind || e.kind || 'self', name: profile?.name || '', helped: !e.own }
+      const voice = e.own ? (await prefFor(ctx, e.id)).voice : DEFAULT_VOICE
+      const person = { voice, kind: profile?.kind || e.kind || 'self', name: profile?.name || '', helped: !e.own }
       out.people[e.id] = person
-      if (e.own || first) { out.kind = person.kind; out.name = person.name; out.voice = person.voice }
+      if ((e.own && !ownSeen) || first) { out.kind = person.kind; out.name = person.name; out.voice = person.voice }
+      if (e.own) ownSeen = true
       first = false
       for (const it of await readItems(base)) out.items.push({ ...publicItem(it), care: e.id })
       Object.assign(out.status, await readLogs(base, addDays(fromYmd, -1), addDays(fromYmd, n)))
@@ -530,8 +557,8 @@ const methods = {
 
   // --- viewer shares, owner side -------------------------------------------
 
-  'share:list': async (_args, ctx) => {
-    const row = await currentProfileRow(ctx)
+  'share:list': async ({ care } = {}, ctx) => {
+    const row = await profiles.ownTarget(ctx, care)
     if (!row) return []
     const out = []
     for (const share of await listShares(ctx, row.profileId)) out.push(await publicShare(ctx, share))
@@ -545,11 +572,12 @@ const methods = {
   //           ({ graceMinutes } optional, default 120)
   //   label   who it is for, shown only on the owner's list
   //   date    the screen's local date (yyyymmdd)
-  'share:create': async ({ scope, names = false, alerts = null, label = '', date } = {}, ctx) => {
+  //   care    the own profile (profileId); default the one shown
+  'share:create': async ({ scope, names = false, alerts = null, label = '', date, care: careId } = {}, ctx) => {
     if (!viewWire.SCOPES.includes(scope)) throw new Error('unknown scope')
     const ymd = normYmd(date)
     if (ymd) lastDate = ymd
-    const care = await requireOwnCare(ctx)
+    const care = await requireOwnCare(ctx, careId)
     const me = pubkeyHex(ctx)
     const now = Date.now()
     const g = await ctx.createGroup({ name: 'view' })
@@ -580,21 +608,19 @@ const methods = {
   // same person, scope and alerts, then the old one stopped. Returns the new
   // invite, which the viewer has to open again.
   'share:again': async ({ shareId, date } = {}, ctx) => {
-    const row = await currentProfileRow(ctx)
-    if (!row) throw new Error('no profile yet')
-    const old = (await listShares(ctx, row.profileId)).find((x) => x.shareId === shareId)
-    if (!old) throw new Error('share not found')
-    const made = await methods['share:create']({ scope: old.scope, names: old.names === true, alerts: old.alerts || null, label: old.label || '', date }, ctx)
+    const found = await shareOwner(ctx, shareId)
+    if (!found) throw new Error('share not found')
+    const old = found.share
+    const made = await methods['share:create']({ scope: old.scope, names: old.names === true, alerts: old.alerts || null, label: old.label || '', date, care: found.row.profileId }, ctx)
     await methods['share:revoke']({ shareId }, ctx).catch(() => {})
     await ctx.localDb.del(STUCK + shareId).catch(() => {})
     return made
   },
 
   'share:revoke': async ({ shareId } = {}, ctx) => {
-    const row = await currentProfileRow(ctx)
-    if (!row) throw new Error('no profile yet')
-    const share = (await listShares(ctx, row.profileId)).find((x) => x.shareId === shareId)
-    if (!share) throw new Error('share not found')
+    const found = await shareOwner(ctx, shareId)
+    if (!found) throw new Error('share not found')
+    const { row, share } = found
     if (share.revoked) return { ok: true, already: true }
     const vb = ctx.bases.get(share.shareId)
     if (vb && vb.writable) {

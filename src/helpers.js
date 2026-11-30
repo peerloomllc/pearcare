@@ -195,12 +195,12 @@ async function handleLeft (st, groupId, entry, left) {
   const { ctx } = st
   if (!hw.validLeft(left, groupId)) return
   if (!(await amOwner(ctx, groupId))) return
-  const own = await profiles.ownProfileRow(ctx)
+  const own = await profiles.ownProfileFor(ctx, groupId)
   const base = ctx.bases.get(groupId)
   const member = base ? await profiles.viewGet(base, wire.memberKey(left.pubkey)) : null
   if (own && own.groupId === groupId && member && wire.roleOf(member) === 'helper' && member.removed !== true) {
     const row = (await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':')).find((r) => r.request && r.request.pubkey === left.pubkey && r.state === 'approved')
-    await moveCare(ctx, [left.pubkey])
+    await moveCare(ctx, [left.pubkey], own.profileId)
     if (row) {
       const cur = await getPersonal(ctx.localDb, inviteKey(own.profileId, row.inv))
       await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(cur || row), state: 'left', endedAt: Date.now() }))
@@ -254,7 +254,7 @@ async function checkHelped (st, groupId) {
 
 // The invite row for this care base and inv, on an owner device.
 async function findInvite (ctx, groupId, inv) {
-  const own = await profiles.ownProfileRow(ctx)
+  const own = await profiles.ownProfileFor(ctx, groupId)
   if (!own || own.groupId !== groupId) return null
   return getPersonal(ctx.localDb, inviteKey(own.profileId, inv))
 }
@@ -323,6 +323,10 @@ function watchOwnBase (st, own, refreshShares) {
   })
 }
 
+function watchOwnBases (st) {
+  return profiles.ownProfiles(st.ctx).then((rows) => { for (const own of rows) watchOwnBase(st, own, _refreshShares) }).catch(() => {})
+}
+
 // Start listening for requests (owner) and asking (joiner). Called from
 // care:status at boot and from every help: method. refreshShares comes from
 // careMethods, which requires this file.
@@ -331,12 +335,12 @@ function ensure (ctx, refreshShares) {
   if (refreshShares) _refreshShares = refreshShares
   const st = stateFor(ctx)
   if (!st) return null
-  profiles.ownProfileRow(ctx).then((own) => watchOwnBase(st, own, _refreshShares)).catch(() => {})
+  watchOwnBases(st)
   profiles.helpingRows(ctx).then((rows) => { for (const r of rows) watchHelpedBase(st, r.groupId) }).catch(() => {})
   if (!st.resumed) {
     // Once per start: finish a move the app was killed in the middle of.
     st.resumed = true
-    move.resumeMoves(ctx, deps(st)).then(() => profiles.ownProfileRow(ctx)).then((own) => watchOwnBase(st, own, _refreshShares)).catch(() => {})
+    move.resumeMoves(ctx, deps(st)).then(() => watchOwnBases(st)).catch(() => {})
   }
   return st
 }
@@ -372,18 +376,28 @@ async function publicHelping (ctx, row) {
   }
 }
 
-async function requireOwn (ctx) {
-  const own = await profiles.ownProfileRow(ctx)
+// The own profile a helper method acts on (`care`, else the one shown).
+async function requireOwn (ctx, care) {
+  const own = await profiles.ownTarget(ctx, care)
   if (!own) throw new Error('no profile yet')
   if (!ctx.bases.get(own.groupId)) throw new Error('the care log is not open yet')
   if (!(await amOwner(ctx, own.groupId))) throw new Error('only the person themselves can do this')
   return own
 }
 
-async function inviteRow (ctx, own, inv) {
-  const row = await getPersonal(ctx.localDb, inviteKey(own.profileId, String(inv)))
-  if (!row) throw new Error('invite not found')
-  return row
+// The invite `inv` and the own profile it belongs to. An invite id is unique,
+// so without `care` every own profile is searched.
+async function findOwnInvite (ctx, inv, care) {
+  const list = care ? [await requireOwn(ctx, care)] : await profiles.ownProfiles(ctx)
+  for (const own of list) {
+    const row = await getPersonal(ctx.localDb, inviteKey(own.profileId, String(inv)))
+    if (row) {
+      const ready = care ? own : await requireOwn(ctx, own.profileId)
+      return { own: ready, row }
+    }
+  }
+  if (!list.length) throw new Error('no profile yet')
+  throw new Error('invite not found')
 }
 
 // --- methods --------------------------------------------------------------------
@@ -391,9 +405,10 @@ async function inviteRow (ctx, own, inv) {
 const methods = {
   // Make a helper link for one person.
   //   label  who it is for, shown on the owner's list
-  'help:create': async ({ label = '' } = {}, ctx) => {
+  //   care   the own profile (profileId); default the one shown
+  'help:create': async ({ label = '', care } = {}, ctx) => {
     ensure(ctx)
-    const own = await requireOwn(ctx)
+    const own = await requireOwn(ctx, care)
     const inv = newEntityId()
     const now = Date.now()
     const link = encodeHelpLink({ bootstrap: own.careBaseKey, encryptionKey: own.careEncKey, groupId: own.groupId, groupKey: own.groupKey, inv, owner: pubkeyHex(ctx), ts: now })
@@ -403,9 +418,9 @@ const methods = {
   },
 
   // Invites still open or waiting, and current helpers.
-  'help:list': async (_args, ctx) => {
+  'help:list': async ({ care } = {}, ctx) => {
     ensure(ctx)
-    const own = await profiles.ownProfileRow(ctx)
+    const own = await profiles.ownTarget(ctx, care)
     if (!own) return []
     const rows = await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':')
     rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
@@ -417,10 +432,9 @@ const methods = {
     return out
   },
 
-  'help:approve': async ({ inv } = {}, ctx) => {
+  'help:approve': async ({ inv, care } = {}, ctx) => {
     ensure(ctx)
-    const own = await requireOwn(ctx)
-    const row = await inviteRow(ctx, own, inv)
+    const { own, row } = await findOwnInvite(ctx, inv, care)
     if (row.state === 'approved') return { ok: true, already: true }
     if (row.state !== 'waiting' || !row.request) throw new Error('nobody is waiting on this invite')
     const me = pubkeyHex(ctx)
@@ -441,10 +455,9 @@ const methods = {
   },
 
   // No to a waiting person, or cancel an invite nobody used.
-  'help:decline': async ({ inv } = {}, ctx) => {
+  'help:decline': async ({ inv, care } = {}, ctx) => {
     ensure(ctx)
-    const own = await requireOwn(ctx)
-    const row = await inviteRow(ctx, own, inv)
+    const { own, row } = await findOwnInvite(ctx, inv, care)
     if (row.state === 'approved') throw new Error('they are helping already; use Stop helping')
     if (row.state === 'declined') return { ok: true, already: true }
     await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(row), state: 'declined', endedAt: Date.now() }))
@@ -457,15 +470,14 @@ const methods = {
   // is revoked. Then the profile moves to a fresh care base (src/careMove.js),
   // so they stop receiving new entries too. Returns once the new base is in
   // use; the old one is dropped when everyone who stayed has moved over.
-  'help:remove': async ({ inv } = {}, ctx) => {
+  'help:remove': async ({ inv, care } = {}, ctx) => {
     const st = ensure(ctx)
-    const own = await requireOwn(ctx)
-    const row = await inviteRow(ctx, own, inv)
+    const { own, row } = await findOwnInvite(ctx, inv, care)
     if (row.state !== 'approved' || !row.request) throw new Error('they are not helping')
     // The marker goes down first, then the revoke and the move: a move cut
     // short anywhere finishes on the next start (src/careMove.js).
     const m = await move.startMove(ctx, st ? deps(st) : { refreshShares: _refreshShares }, { from: own.groupId, removed: [row.request.pubkey] })
-    if (st) watchOwnBase(st, await profiles.ownProfileRow(ctx), _refreshShares)
+    if (st) watchOwnBase(st, await profiles.ownProfileById(ctx, own.profileId), _refreshShares)
     return { ok: true, movedTo: m.to?.groupId || null }
   },
 
@@ -477,8 +489,8 @@ const methods = {
     try { parsed = parseHelpLink(link) } catch {
       throw new Error('This is not a PearCare helper link. Check you copied all of it.')
     }
-    const own = await profiles.ownProfileRow(ctx)
-    if (own && own.groupId === parsed.groupId) throw new Error('This is your own helper link. Send it to the person who will help you.')
+    const own = await profiles.ownProfileFor(ctx, parsed.groupId)
+    if (own) throw new Error('This is your own helper link. Send it to the person who will help you.')
     const cur = await getPersonal(ctx.localDb, helpingKey(parsed.groupId))
     const same = cur && !cur.removed && cur.inv === parsed.inv
     if (!same && helpLinkExpired(parsed)) throw new Error('This invite is more than a day old. Ask them for a new one.')
@@ -538,13 +550,14 @@ const methods = {
   },
 }
 
-// Move the profile to a fresh care base with `removed` left out. Used by
-// help:remove above and by removing an own device (src/ownDevices.js).
-async function moveCare (ctx, removed) {
+// Move one own profile (profileId) to a fresh care base with `removed` left
+// out. Used by handleLeft above and by removing an own device
+// (src/ownDevices.js).
+async function moveCare (ctx, removed, profileId) {
   const st = ensure(ctx)
-  const own = await requireOwn(ctx)
+  const own = await requireOwn(ctx, profileId)
   const m = await move.startMove(ctx, st ? deps(st) : { refreshShares: _refreshShares }, { from: own.groupId, removed })
-  if (st) watchOwnBase(st, await profiles.ownProfileRow(ctx), _refreshShares)
+  if (st) watchOwnBase(st, await profiles.ownProfileById(ctx, own.profileId), _refreshShares)
   return m
 }
 

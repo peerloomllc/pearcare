@@ -2,6 +2,21 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-30 - One phone, several own profiles
+Tier: T3 (pairing hands over and admits every profile; proposal
+`proposals/2026-11-30-caring-for-someone-else.md`, approved PR #53)
+Context: the personal base could already hold several `profile:` rows, but
+every owner path (helpers, moves, linking, sharing) used the first one only.
+Choice: every `profile:` row that is not archived is an own profile.
+Methods take `care` (a profileId) and default to the profile shown; invites
+and shares are found by their own id when `care` is left out. Linking sends
+every profile, and an owner device admits linked devices on each care base.
+A move is scoped to the profile that owns the base. `profile:create` takes
+`add: true` for a second profile; a second `self` is refused; `other` is
+accepted, `child` and `pet` are not.
+Consequence: an own device on an older build sees only the first profile
+until it updates. It accepts the extra rows and overwrites nothing.
+
 ## 2026-11-30 - A partly taken pill time says how many
 Tier: T2 (additive optional fields on view base day: entries)
 Context: a share without pill names shows one entry per time ("Morning
