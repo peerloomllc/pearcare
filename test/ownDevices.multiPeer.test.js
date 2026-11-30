@@ -305,9 +305,23 @@ test('a phone linked after two moves opens the current care base and is admitted
 // joined. Here A changes the voice 80 times (a long log, like a phone used for
 // a day) and removes a helper, then B links. Pairing carries only the profile
 // and view rows, so the voice and the helper row have to come through the
-// personal base.
+// personal base. Device-link 0.2.0 opens personal bases with fast-forward off,
+// so B must not fast-forward. Run with PearCare's own republishAfterLink on and
+// off: off shows the library fix alone is enough.
 test('a phone linked to a long personal base gets the newest of every personal row', async (t) => {
+  await longPersonalBase(t, { afterLink: true })
+})
+
+// Also: a device that missed rows (an old phone that fast-forwarded before
+// 0.2.0, here rows deleted from B's mirror) gets them back when the other
+// device runs republishRecordsOnce.
+test('without republishAfterLink, device-link alone gets a linked phone every row, and republishRecordsOnce repairs one that missed some', async (t) => {
+  await longPersonalBase(t, { afterLink: false, repair: true })
+})
+
+async function longPersonalBase (t, { afterLink, repair = false }) {
   const phones = { A: freshPhone(), B: freshPhone(), H: freshPhone() }
+  for (const k of Object.keys(phones)) phones[k].deviceLink._setRepublishAfterLinkForTest(afterLink)
   const testnet = await createTestnet(3)
   const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
   const P = {}
@@ -353,5 +367,24 @@ test('a phone linked to a long personal base gets the newest of every personal r
   await waitFor('B has the newest voice', async () => (await B.call('care:status', {})).pref?.voice === 'snarky', 30000)
   await waitFor('B knows Ben was removed', async () => (await benState(B)) === 'removed', 30000)
   const dlB = await phones.B.deviceLink.getDeviceLink(B.engine)
-  assert.ok(forwarded.has(hex(dlB.personalBase.key)), 'B fast-forwarded the personal base')
-})
+  assert.ok(!forwarded.has(hex(dlB.personalBase.key)), 'B did not fast-forward the personal base')
+  if (!repair) return
+
+  // B loses the voice and the helper row. A's start already ran the one-time
+  // republish, so clear its mark and run it again the way a fresh start would.
+  const dlA = await phones.A.deviceLink.getDeviceLink(A.engine)
+  assert.equal(hex(dlA.personalBase.key), hex(dlB.personalBase.key))
+  const mark = 'personalMeta:recordsRepublished:' + hex(dlA.personalBase.key)
+  assert.ok((await A.engine.localDb.get(mark).catch(() => null))?.value, 'A ran the republish at start')
+  await B.engine.localDb.del('personal:pref:' + profileId)
+  await B.engine.localDb.del('personal:helper:' + profileId + ':' + w.inv)
+  assert.equal(await benState(B), undefined)
+  await A.engine.localDb.del(mark)
+  const out = await phones.A.deviceLink.republishRecordsOnce(A.engine, dlA)
+  assert.equal(out.ok, true)
+  assert.ok(out.republished >= 3, 'A put its rows in again: ' + out.republished)
+  await waitFor('B has the voice again', async () => (await B.call('care:status', {})).pref?.voice === 'snarky', 30000)
+  await waitFor('B has the helper row again', async () => (await benState(B)) === 'removed', 30000)
+  const again = await phones.A.deviceLink.republishRecordsOnce(A.engine, dlA)
+  assert.equal(again.already, true)
+}
