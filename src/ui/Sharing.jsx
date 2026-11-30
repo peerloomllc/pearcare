@@ -35,15 +35,16 @@ export function QrImage ({ text, size = 220 }) {
   )
 }
 
-function sendInvite (link) {
-  const text = 'I would like you to see my day in PearCare. Open this link on your phone: ' + link
+function sendInvite (link, person) {
+  const whose = person ? person + "'s day" : 'my day'
+  const text = 'I would like you to see ' + whose + ' in PearCare. Open this link on your phone: ' + link
   return call('shell:share', { text, title: 'PearCare invite' }).catch(() => {})
 }
 
 // While the invite is on screen, watch for the person joining: then say so and
 // close by itself (found on the TCL 2026-11-29: the QR stayed up after the
 // family member had joined).
-function Invite ({ share, onDone }) {
+function Invite ({ share, onDone, person }) {
   const who = share.label || 'them'
   const [joined, setJoined] = useState(false)
   useEffect(() => {
@@ -79,13 +80,13 @@ function Invite ({ share, onDone }) {
     <>
       <p style={{ textAlign: 'center' }}>Ask {who} to scan this with their phone camera, or send them the link.</p>
       <QrImage text={share.link} />
-      <button className='btn' onClick={() => sendInvite(share.link)}>Send the invite</button>
+      <button className='btn' onClick={() => sendInvite(share.link, person)}>Send the invite</button>
       <button className='btn plain' data-haptic='success' onClick={onDone}>Done</button>
     </>
   )
 }
 
-function NewShare ({ myName, onNamed, onMade }) {
+function NewShare ({ myName, onNamed, onMade, person }) {
   const [label, setLabel] = useState('')
   // Without a first name the family member's card says "Someone", so ask for
   // it here when the person skipped it in setup. Saved to the profile.
@@ -137,14 +138,17 @@ function NewShare ({ myName, onNamed, onMade }) {
         <Toggle on={alerts} onChange={setAlerts} label='Tell them if a pill is not marked' />
       </div>
       {alerts && <p className='muted'>Their phone tells them if a pill is still not marked 2 hours after its time.</p>}
-      <p className='muted'>They never see your plan, notes or weight, and they cannot change anything.</p>
+      <p className='muted'>They never see {person ? 'the' : 'your'} plan, notes or weight, and they cannot change anything.</p>
       {msg && <p className='banner'>{msg}</p>}
       <button className='btn' data-haptic='success' disabled={busy} onClick={make}>Make the invite</button>
     </>
   )
 }
 
-export default function Sharing ({ myName = '', onNamed }) {
+// `person`: the name of someone this person looks after (kind 'other'), so
+// the words are about them; undefined for one's own profile.
+export default function Sharing ({ myName = '', onNamed, person }) {
+  const whose = person !== undefined ? (person ? person + "'s" : 'their') + ' day' : 'my day'
   const [shares, setShares] = useState([])
   const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', share }
   const [stopping, setStopping] = useState(null)
@@ -168,7 +172,7 @@ export default function Sharing ({ myName = '', onNamed }) {
 
   return (
     <>
-      <p className='muted'>Family can see if you took your pills. They cannot change anything.</p>
+      <p className='muted'>{person !== undefined ? 'Family can see if ' + (person ? person + "'s" : 'their') + ' pills were given. They cannot change anything.' : 'Family can see if you took your pills. They cannot change anything.'}</p>
       {active.map((s) => (
         <div className='card' key={s.shareId}>
           <div style={{ fontWeight: 700 }}>{s.label || 'Someone'}</div>
@@ -187,11 +191,11 @@ export default function Sharing ({ myName = '', onNamed }) {
           </div>
         </div>
       ))}
-      <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone see my day</button>
+      <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone see {whose}</button>
 
-      <BottomSheet open={!!sheet} onClose={() => { setSheet(null); refresh() }} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.share.label || 'them') : 'Let someone see my day'}>
-        {sheet?.mode === 'new' && <NewShare myName={myName} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: 'invite', share: made }) }} />}
-        {sheet?.mode === 'invite' && <Invite share={sheet.share} onDone={() => { setSheet(null); refresh() }} />}
+      <BottomSheet open={!!sheet} onClose={() => { setSheet(null); refresh() }} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.share.label || 'them') : 'Let someone see ' + whose}>
+        {sheet?.mode === 'new' && <NewShare myName={myName} person={person} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: 'invite', share: made }) }} />}
+        {sheet?.mode === 'invite' && <Invite share={sheet.share} person={person} onDone={() => { setSheet(null); refresh() }} />}
       </BottomSheet>
 
       <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop sharing with ' + (stopping?.label || 'them') + '?'}>

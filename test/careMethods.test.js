@@ -343,6 +343,21 @@ test('one phone, two profiles: own pills plus Mum, each with its own log, shares
   await call('share:revoke', { shareId: sh.shareId })
   assert.equal((await call('share:list', { care: mum.profileId }))[0].revoked, true)
 
+  // Stop looking after Mum: gone from the list and from the reminders; "Me"
+  // is shown. The last profile cannot go.
+  const sh2 = await call('share:create', { scope: 'pills', date: '20261201', care: mum.profileId })
+  await call('care:select', { id: mum.profileId })
+  await call('profile:archive', { care: mum.profileId })
+  st = await call('care:status', {})
+  assert.deepEqual(st.profiles.map((p) => p.id), [me.profileId])
+  assert.equal(st.active.id, me.profileId)
+  assert.deepEqual((await call('plan:get', { from: '20261201', days: 1 })).items.map((i) => i.name), ['Vitamin D'])
+  const mumRow = (await engine.localDb.get('personal:profile:' + mum.profileId)).value
+  assert.equal(mumRow.archived, true)
+  const shares = (await deviceLink.listPersonal(engine.localDb, 'view:' + mum.profileId + ':')).filter((x) => x.shareId === sh2.shareId)
+  assert.equal(shares[0].revoked, true)
+  await assert.rejects(call('profile:archive', { care: me.profileId }), /only profile/)
+
   // Switching back to "Me" moves the top-level fields with it.
   await call('care:select', { id: me.profileId })
   st = await call('care:status', {})

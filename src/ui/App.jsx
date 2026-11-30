@@ -223,7 +223,7 @@ export default function App () {
   // Top-level screens: scrolling content over the tab bar.
   let body
   const join = () => setScreen({ name: 'join', back: screen })
-  if (screen.name === 'settings') body = <Settings status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} />
+  if (screen.name === 'settings') body = <Settings key={status?.profileId || 'none'} status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} />
   else if (screen.name === 'about') body = <About onTour={() => setTour('again')} />
   else if (home === 'shared') {
     body = <SharedWithMe onAdd={join} onSetUp={() => { store.set(SETUP_KEY, 'tour'); setScreen({ name: 'welcome' }); setTour('first') }} />
@@ -916,6 +916,8 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
     <div className='screen'>
       <h1>Settings</h1>
 
+      {own && <People status={status} reload={reload} />}
+
       {own && !forOther && <>
       <h2>Voice</h2>
       <button className='choice' onClick={() => setVoiceSheet(true)} aria-label={'Voice: ' + current.label + '. Change'}>
@@ -955,11 +957,11 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
       </>}
 
       <h2>Sharing</h2>
-      {own && <Sharing myName={status?.name} onNamed={reload} />}
+      {own && <Sharing myName={status?.name} person={forOther ? (status?.name || '') : undefined} onNamed={reload} />}
 
       {own && <>
       <h2>Helpers</h2>
-      <HelperList myName={status?.name} onNamed={reload} />
+      <HelperList myName={status?.name} person={forOther ? (status?.name || '') : undefined} onNamed={reload} />
       </>}
 
       <PeopleIHelp onChange={reload} />
@@ -983,6 +985,83 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
         {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => { pickVoice(v.id); setVoiceSheet(false) }} />)}
       </BottomSheet>
     </div>
+  )
+}
+
+// The people this phone looks after (its own profiles). The settings below
+// are for the one picked here, the same choice as "Whose day" on Today.
+// "Look after someone else too" adds one; "Stop looking after" archives one
+// (proposals/2026-11-30-caring-for-someone-else.md).
+const personLabel = (p) => (p.kind === 'other' ? (p.name || 'Someone') : 'Me')
+
+function People ({ status, reload }) {
+  const own = (status?.profiles || []).filter((p) => p.own)
+  const cur = own.find((p) => p.id === status?.profileId) || own[0]
+  const hasSelf = own.some((p) => p.kind === 'self')
+  const [adding, setAdding] = useState(false)
+  const [kind, setKind] = useState('other')
+  const [name, setName] = useState('')
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const pick = async (id) => { await call('care:select', { id }).catch(() => {}); reload() }
+  const startAdd = () => { setKind(hasSelf ? 'other' : 'self'); setName(''); setMsg(''); setAdding(true) }
+  const add = async () => {
+    if (kind === 'other' && !name.trim()) return setMsg('Please type their first name.')
+    setBusy(true); setMsg('')
+    try {
+      const r = await call('profile:create', { kind, add: true })
+      if (name.trim()) await call('profile:update', { name, care: r.profileId })
+      await reload()
+      call('shell:reminders:sync', {}).catch(() => {})
+      setAdding(false)
+    } catch (e) { setMsg(e.message) }
+    setBusy(false)
+  }
+  const stop = async () => {
+    setBusy(true)
+    await call('profile:archive', { care: cur.id }).catch((e) => setMsg(e.message))
+    await reload()
+    call('shell:reminders:sync', {}).catch(() => {})
+    setBusy(false); setStopping(false)
+  }
+  const stopWho = cur ? (cur.kind === 'other' ? (cur.name || 'them') : 'myself') : ''
+  return (
+    <>
+      {own.length > 1 && (
+        <>
+          <h2>Settings for</h2>
+          <ThemePicker label='Settings for' value={cur?.id} onChange={pick} choices={own.map((p) => [p.id, personLabel(p)])} />
+        </>
+      )}
+      <button className='btn secondary' onClick={startAdd}><Plus size={24} weight='bold' />{hasSelf ? 'Look after someone else too' : 'Add someone to look after'}</button>
+      {own.length > 1 && cur && <button className='btn plain' data-haptic='warn' onClick={() => { setMsg(''); setStopping(true) }}>{'Stop looking after ' + stopWho}</button>}
+
+      <BottomSheet open={adding} onClose={() => { if (!busy) setAdding(false) }} title='Who is this for?'>
+        {!hasSelf && [['self', 'Looking after myself'], ['other', 'Caring for someone else']].map(([k, label]) => (
+          <button key={k} className={'choice' + (kind === k ? ' on' : '')} aria-pressed={kind === k} onClick={() => setKind(k)}>
+            <span className='body'>{label}</span>
+            {kind === k && <Check size={28} weight='bold' color={c.primary} />}
+          </button>
+        ))}
+        {kind === 'other' && (
+          <>
+            <label htmlFor='newname'>Their first name</label>
+            <input id='newname' type='text' value={name} autoComplete='off' placeholder='For example: Mum' onChange={(e) => setName(e.target.value)} />
+          </>
+        )}
+        {msg && <p className='banner'>{msg}</p>}
+        <button className='btn' data-haptic='success' disabled={busy} onClick={add}>{busy ? 'Getting things ready...' : 'Add'}</button>
+        <button className='btn secondary' disabled={busy} onClick={() => setAdding(false)}>Cancel</button>
+      </BottomSheet>
+
+      <BottomSheet open={stopping} onClose={() => { if (!busy) setStopping(false) }} title={'Stop looking after ' + stopWho + '?'}>
+        <p style={{ textAlign: 'center' }}>{cur?.kind === 'other' ? 'Their' : 'Your'} reminders stop on this phone and your other phones. Family who can see {cur?.kind === 'other' ? 'their' : 'your'} day stop getting updates, and helpers can no longer change anything.</p>
+        {msg && <p className='banner'>{msg}</p>}
+        <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={stop}>Yes, stop</button>
+        <button className='btn secondary' disabled={busy} onClick={() => setStopping(false)}>No, keep it</button>
+      </BottomSheet>
+    </>
   )
 }
 
