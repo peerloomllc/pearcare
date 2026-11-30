@@ -174,6 +174,13 @@ export default function Sharing ({ myName = '', onNamed }) {
           <div style={{ fontWeight: 700 }}>{s.label || 'Someone'}</div>
           <div className='muted'>{scopeWords(s)}</div>
           <div className='muted'>{s.viewer ? 'Has joined' : 'Has not joined yet'}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
+          {s.stuck && (
+            <>
+              <p className='banner' style={{ marginTop: 12 }}>{(s.label || 'Their') + (s.label ? "'s" : '')} view is not updating. A phone that was removed or cleared left it waiting.</p>
+              <button className='btn' onClick={async () => { const made = await call('share:again', { shareId: s.shareId, date: todayYmd() }).catch(() => null); refresh(); if (made) setSheet({ mode: 'invite', share: made }) }}>Share again</button>
+              <p className='muted' style={{ textAlign: 'center' }}>Makes a new link for {s.label || 'them'} to open.</p>
+            </>
+          )}
           <div className='pair' style={{ marginTop: 12 }}>
             <button className='btn secondary' onClick={() => setSheet({ mode: 'invite', share: s })}>Invite again</button>
             <button className='btn danger' onClick={() => setStopping(s)}>Stop sharing</button>
