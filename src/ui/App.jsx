@@ -468,7 +468,10 @@ function Today ({ status, open, reload, onSetUp }) {
   useEffect(() => {
     const check = () => call('device:list', {}).then((l) => setRemovedHere(Array.isArray(l) && l.some((d) => d.self && d.removed))).catch(() => {})
     check()
-    return on('app:active', check)
+    // Also when the base changes, so a phone removed while open says so
+    // straight away instead of at its next open.
+    const offs = ['app:active', 'care:changed', 'group:updated'].map((ev) => on(ev, check))
+    return () => offs.forEach((f) => f())
   }, [])
 
   const refresh = useCallback(async () => {
@@ -496,9 +499,18 @@ function Today ({ status, open, reload, onSetUp }) {
     return () => { offs.forEach((f) => f()); clearInterval(t) }
   }, [refresh, day])
 
+  // Why a tap did not stick, shown above the list until the next tap.
+  const [markMsg, setMarkMsg] = useState(null)
   const mark = async (o, st) => {
+    // A removed phone cannot save; bring the banner that says so into view.
+    if (removedHere && !helped) {
+      document.getElementById('removed-banner')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+    setMarkMsg(null)
     setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
-    await call('log:mark', { date: o.date, itemId: o.itemId, slot: o.slot, status: st, care: careId }).catch(() => {})
+    const ok = await call('log:mark', { date: o.date, itemId: o.itemId, slot: o.slot, status: st, care: careId }).then(() => true).catch(() => false)
+    if (!ok) setMarkMsg('PearCare could not save that. Try again in a moment.')
     refresh()
   }
 
@@ -554,10 +566,11 @@ function Today ({ status, open, reload, onSetUp }) {
       <MyHelpCards onChange={reload} activeId={helped ? active.id : null} />
 
       {removedHere && (
-        <div className='banner'>
-          This phone was removed from your PearCare on another device. Changes made here are no longer shared.
+        <div className='banner' id='removed-banner'>
+          This phone was removed from your PearCare on another device, so it cannot change anything. Use your other phone.
         </div>
       )}
+      {markMsg && <div className='banner'>{markMsg}</div>}
       {ringsHere && !notifOk && (
         <div className='banner'>
           Reminders are turned off, so PearCare cannot remind you.
