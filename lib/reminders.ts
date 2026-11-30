@@ -36,6 +36,12 @@ export async function setupNotifications () {
     { identifier: 'took', buttonTitle: 'Took it', options: { opensAppToForeground: false } },
     { identifier: 'later', buttonTitle: 'Later', options: { opensAppToForeground: false } },
   ]).catch(() => {})
+  // A pill for someone this person looks after (kind 'other'): they give it.
+  // Same action ids, so the native tap handlers need nothing new.
+  await Notifications.setNotificationCategoryAsync('give', [
+    { identifier: 'took', buttonTitle: 'Gave it', options: { opensAppToForeground: false } },
+    { identifier: 'later', buttonTitle: 'Later', options: { opensAppToForeground: false } },
+  ]).catch(() => {})
   await Notifications.setNotificationCategoryAsync('nudge', [
     { identifier: 'took', buttonTitle: 'Done', options: { opensAppToForeground: false } },
     { identifier: 'later', buttonTitle: 'Later', options: { opensAppToForeground: false } },
@@ -75,12 +81,13 @@ export async function openExactAlarmSettings (): Promise<boolean> {
 }
 
 // Items carry `care` (their profile); plan.people has each profile's voice,
-// kind and name. A helped person's reminder is worded for the helper.
+// kind and name. A helped person's reminder, and one for someone this person
+// looks after (kind 'other'), is worded for the carer: plain, with the name.
 function contentFor (o: any, plan: any) {
   const who = (o.care && plan.people && plan.people[o.care]) || plan
   let title: string
   let body: string
-  if (who.helped) {
+  if (who.helped || who.kind === 'other') {
     ;({ title, body } = voices.helperReminder({ type: o.type, person: who.name, pill: o.name }))
   } else {
     body = voices.lineFor({ kind: who.kind, type: o.type, voice: who.voice, vars: { pill: o.name, person: who.name, moves: o.moves }, seed: o.id })
@@ -90,7 +97,7 @@ function contentFor (o: any, plan: any) {
     title,
     body,
     sound: 'default',
-    categoryIdentifier: o.type === 'pill' ? 'pill' : 'nudge',
+    categoryIdentifier: o.type === 'pill' ? (who.kind === 'other' ? 'give' : 'pill') : 'nudge',
     data: { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at },
   }
 }

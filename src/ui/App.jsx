@@ -20,7 +20,7 @@ import YourDevices, { nameSelfOnce } from './Devices.jsx'
 import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
-import { setupSteps, stepProgress, startScreen } from '../onboarding.js'
+import { setupSteps, stepsFor, stepProgress, startScreen } from '../onboarding.js'
 import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 
@@ -216,9 +216,9 @@ export default function App () {
     )
   }
   if (screen.name === 'allset') {
-    return <AllSet name={status?.name} onAddPill={() => finish({ name: 'edit', item: null })} onLater={() => finish({ name: 'today' })} />
+    return <AllSet name={status?.name} other={status?.kind === 'other'} onAddPill={() => finish({ name: 'edit', item: null })} onLater={() => finish({ name: 'today' })} />
   }
-  if (screen.name === 'edit') return <EditPill item={screen.item} done={() => setScreen({ name: 'today' })} />
+  if (screen.name === 'edit') return <EditPill item={screen.item} type={screen.type} done={() => setScreen({ name: 'today' })} />
 
   // Top-level screens: scrolling content over the tab bar.
   let body
@@ -245,7 +245,7 @@ const KINDS = [
   { kind: 'self', label: 'Looking after myself', ready: true },
   { kind: 'child', label: 'Caring for a child' },
   { kind: 'pet', label: 'Caring for a pet' },
-  { kind: 'other', label: 'Caring for someone else' },
+  { kind: 'other', label: 'Caring for someone else', ready: true },
 ]
 
 // One voice as a choice: label, sample line, a tick when picked (so the choice
@@ -286,7 +286,10 @@ function StepPage ({ step, steps, title, children, back, next, nextLabel, nextDi
 function Setup ({ step, steps, status, go, reload }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const [kind, setKind] = useState('self')
+  const [kind, setKind] = useState(status?.kind || 'self')
+  // Someone else's profile has no voice step (src/onboarding.js).
+  const other = status?.kind === 'other'
+  const later = stepsFor(steps, status?.kind)
   const [name, setName] = useState(status?.name || '')
   // No voice is pre-picked in setup: the default (Plain) is last in the list
   // and sat half under the footer. Next waits for a pick; Skip keeps Plain.
@@ -301,11 +304,15 @@ function Setup ({ step, steps, status, go, reload }) {
   if (step === 'who') {
     const create = async () => {
       setBusy(true); setMsg('')
-      try { await call('profile:create', { kind }); await reload(); go('name') } catch (e) { setMsg(e.message) }
+      try {
+        // Back in setup with a profile made: change who it is for instead.
+        if (status?.hasProfile) { if (kind !== status.kind) await call('profile:update', { kind }) } else await call('profile:create', { kind })
+        await reload(); go('name')
+      } catch (e) { setMsg(e.message) }
       setBusy(false)
     }
     return (
-      <StepPage step='who' steps={steps} title='Who is this for?' back={status?.hasProfile ? null : () => go('welcome')} next={create} nextDisabled={busy || !kind}>
+      <StepPage step='who' steps={stepsFor(steps, kind)} title='Who is this for?' back={status?.hasProfile ? null : () => go('welcome')} next={create} nextDisabled={busy || !kind}>
         {KINDS.map((k) => (
           <button
             key={k.kind}
@@ -327,11 +334,31 @@ function Setup ({ step, steps, status, go, reload }) {
     )
   }
 
+  if (step === 'name' && other) {
+    const first = name.trim()
+    return (
+      <StepPage
+        step='name' steps={later} title='What is their name?'
+        back={() => go('who')}
+        next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go('notify') }}
+        nextDisabled={!first}
+      >
+        <p className='muted'>Their reminders and their day in PearCare use it.</p>
+        <label htmlFor='name'>Their first name</label>
+        <input id='name' type='text' value={name} autoComplete='off' placeholder='For example: Mum' onChange={(e) => setName(e.target.value)} />
+        <section className='preview' aria-label='Preview'>
+          <span className='tag'>Preview</span>
+          <p className='voice'>"{helperReminder({ type: 'pill', person: first, pill: 'heart pill' }).body}"</p>
+        </section>
+      </StepPage>
+    )
+  }
+
   if (step === 'name') {
     const first = name.trim()
     return (
       <StepPage
-        step='name' steps={steps} title='What should we call you?'
+        step='name' steps={later} title='What should we call you?'
         back={() => go('who')}
         next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go('voice') }}
         skip={() => go('voice')}
@@ -352,7 +379,7 @@ function Setup ({ step, steps, status, go, reload }) {
   if (step === 'voice') {
     return (
       <StepPage
-        step='voice' steps={steps} title='Who should remind you?'
+        step='voice' steps={later} title='Who should remind you?'
         back={() => go('name')}
         next={async () => { await call('pref:set', { voice }).catch(() => {}); await reload(); go('notify') }}
         nextDisabled={!voice}
@@ -364,9 +391,9 @@ function Setup ({ step, steps, status, go, reload }) {
     )
   }
 
-  if (step === 'notify') return <NotifyStep steps={steps} back={() => go('voice')} next={afterNotifications} />
+  if (step === 'notify') return <NotifyStep steps={later} back={() => go(other ? 'name' : 'voice')} next={afterNotifications} />
 
-  if (step === 'alarms') return <AlarmsStep steps={steps} go={go} />
+  if (step === 'alarms') return <AlarmsStep steps={later} go={go} />
   return <FinishSetup go={go} />
 }
 
@@ -429,14 +456,18 @@ function AlarmsStep ({ steps, go }) {
 
 // --- today ----------------------------------------------------------------------
 
+// A pill for someone looked after (kind 'other') is given, not taken.
+const pillWords = (give) => (give ? { act: 'Gave it', done: 'Given' } : { act: 'Took it', done: 'Taken' })
+
 const titleOf = (o) => (o.type === 'pill' ? o.name : o.type === 'move' ? 'Time to move' : o.type === 'eat' ? 'Protein check' : o.name)
 
 // The same line the notification uses (same seed), so the note and the
 // reminder say the same thing.
-// For someone this person helps, the plain helper wording instead (no voice).
+// For someone this person helps or looks after, the plain carer wording
+// instead (no voice).
 const voiceLine = (o, status) => {
   const a = status?.active
-  if (a && !a.own) return helperReminder({ type: o.type, person: a.name, pill: o.name }).body
+  if (a && (!a.own || a.kind === 'other')) return helperReminder({ type: o.type, person: a.name, pill: o.name }).body
   return lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name, moves: o.moves }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
 }
 
@@ -448,7 +479,7 @@ function ProfileSwitch ({ status, reload }) {
   const pick = async (id) => { await call('care:select', { id }).catch(() => {}); reload() }
   return (
     <div style={{ marginBottom: 16 }}>
-      <ThemePicker label='Whose day' value={status.active?.id} onChange={pick} choices={list.map((p) => [p.id, p.own ? 'Me' : (p.name || 'Someone')])} />
+      <ThemePicker label='Whose day' value={status.active?.id} onChange={pick} choices={list.map((p) => [p.id, p.own && p.kind !== 'other' ? 'Me' : (p.name || 'Someone')])} />
     </div>
   )
 }
@@ -456,9 +487,13 @@ function ProfileSwitch ({ status, reload }) {
 function Today ({ status, open, reload, onSetUp }) {
   const active = status?.active || null
   const helped = !!(active && !active.own)
+  // Someone this person looks after (kind 'other'): worded for the carer.
+  const forOther = !!(active && active.own && active.kind === 'other')
+  const give = !!(active && active.kind === 'other')
   const careId = active?.id || null
   const [list, setList] = useState(null)
   const [pills, setPills] = useState([])
+  const [checks, setChecks] = useState([])
   const [notifOk, setNotifOk] = useState(true)
   const [alarmOk, setAlarmOk] = useState(true)
   const [day, setDay] = useState(todayYmd())
@@ -494,6 +529,7 @@ function Today ({ status, open, reload, onSetUp }) {
       call('share:refresh', { date: d }).catch(() => {})
       setList(occ)
       setPills(items.filter((i) => i.type === 'pill'))
+      setChecks(items.filter((i) => i.type === 'check'))
     } catch (e) { setList([]) }
     const n = await call('shell:notifications:status', {}).catch(() => ({ granted: true }))
     setNotifOk(!!n.granted)
@@ -548,7 +584,7 @@ function Today ({ status, open, reload, onSetUp }) {
 
   const header = (
     <header style={{ padding: '0 4px', marginBottom: 16 }}>
-      <span className='kicker'>{todayDate()}{helped ? ' \u00b7 Helping ' + (active.name || 'someone') : ''}</span>
+      <span className='kicker'>{todayDate()}{helped ? ' \u00b7 Helping ' + (active.name || 'someone') : forOther ? ' \u00b7 Looking after ' + (active.name || 'someone') : ''}</span>
       <h1 style={{ margin: 0 }}>{todayWeekday()}</h1>
     </header>
   )
@@ -606,7 +642,7 @@ function Today ({ status, open, reload, onSetUp }) {
       {list && list.length === 0 && (
         <section className='note'>
           <p className='voice'>Nothing due today yet.</p>
-          <span className='due'>{helped ? 'You can add their pills below.' : 'Add your first pill below.'}</span>
+          <span className='due'>{helped || forOther ? 'You can add their pills below.' : 'Add your first pill below.'}</span>
         </section>
       )}
       {list && list.length > 0 && !next && waiting.length === 0 && (
@@ -620,22 +656,23 @@ function Today ({ status, open, reload, onSetUp }) {
           <span className='due'>{titleOf(waiting[0])} at {timeWords(waiting[0].time)}</span>
         </section>
       )}
-      {next && <NoteCard o={next} status={status} mark={mark} later={later} />}
+      {next && <NoteCard o={next} status={status} give={give} mark={mark} later={later} />}
 
       {list && list.length > 0 && (
         <>
           <h2>Today's list</h2>
           <div className='card flush'>
-            {list.map((o) => <OccurrenceRow key={o.itemId + o.slot} o={o} onOpen={() => setSheetFor({ itemId: o.itemId, slot: o.slot })} />)}
+            {list.map((o) => <OccurrenceRow key={o.itemId + o.slot} o={o} give={give} onOpen={() => setSheetFor({ itemId: o.itemId, slot: o.slot })} />)}
           </div>
         </>
       )}
 
       <button className='btn secondary' onClick={() => open({ name: 'edit', item: null })}><Plus size={24} weight='bold' />Add a pill</button>
+      {forOther && <button className='btn secondary' onClick={() => open({ name: 'edit', item: null, type: 'check' })}><Plus size={24} weight='bold' />Add a check-in</button>}
 
       {pills.length > 0 && (
         <>
-          <h2>{helped ? (active.name ? active.name + "'s pills" : 'Their pills') : 'My pills'}</h2>
+          <h2>{helped || forOther ? (active.name ? active.name + "'s pills" : 'Their pills') : 'My pills'}</h2>
           <div className='card flush'>
             {pills.map((p) => (
               <button key={p.itemId} className='list-row' onClick={() => open({ name: 'edit', item: p })}>
@@ -651,9 +688,27 @@ function Today ({ status, open, reload, onSetUp }) {
         </>
       )}
 
+      {checks.length > 0 && (
+        <>
+          <h2>Check-ins</h2>
+          <div className='card flush'>
+            {checks.map((p) => (
+              <button key={p.itemId} className='list-row' onClick={() => open({ name: 'edit', item: p, type: 'check' })}>
+                <span className='label'>
+                  <span className='name'>{p.name}</span>
+                  {p.detail && <span className='sub'>{p.detail}</span>}
+                </span>
+                <span className='when'>{p.schedule.times.map(timeWords).join(', ')}</span>
+                <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
       {status?.following > 0 && <SharedSection />}
 
-      <OccurrenceSheet o={sheetO} status={status} mark={mark} onClose={() => setSheetFor(null)} />
+      <OccurrenceSheet o={sheetO} status={status} give={give} mark={mark} onClose={() => setSheetFor(null)} />
     </div>
   )
 }
@@ -691,8 +746,9 @@ function clockWords (ms) {
 }
 
 // The note on the fridge: the voice line and the two answers.
-function NoteCard ({ o, status, mark, later }) {
+function NoteCard ({ o, status, give, mark, later }) {
   const isPill = o.type === 'pill'
+  const words = pillWords(give)
   const line = voiceLine(o, status)
   const due = [titleOf(o) + ' at ' + timeWords(o.time), isPill ? o.detail : null].filter(Boolean).join(' \u00b7 ')
   return (
@@ -700,7 +756,7 @@ function NoteCard ({ o, status, mark, later }) {
       <p className='voice'>{line || titleOf(o)}</p>
       <span className='due'>{due}</span>
       <div className='acts'>
-        <button className='btn' data-haptic='success' onClick={() => mark(o, 'done')}>{isPill ? 'Took it' : 'Done'}</button>
+        <button className='btn' data-haptic='success' onClick={() => mark(o, 'done')}>{isPill ? words.act : 'Done'}</button>
         <button className='btn secondary later' onClick={() => later(o)}>Later</button>
       </div>
     </section>
@@ -709,11 +765,11 @@ function NoteCard ({ o, status, mark, later }) {
 
 // One row of Today's list. Done is a ticked box and a line through the text,
 // skipped a dash and the word, so neither relies on color.
-function OccurrenceRow ({ o, onOpen }) {
+function OccurrenceRow ({ o, give, onOpen }) {
   const done = o.status === 'done'
   const skipped = o.status === 'skipped'
   const Icon = done ? CheckSquare : skipped ? MinusSquare : Square
-  const state = done ? (o.type === 'pill' ? 'Taken' : 'Done') : skipped ? 'Skipped' : 'To do'
+  const state = done ? (o.type === 'pill' ? pillWords(give).done : 'Done') : skipped ? 'Skipped' : 'To do'
   return (
     <button className={'list-row' + (done ? ' done' : skipped ? ' skipped' : '')} onClick={onOpen} aria-label={titleOf(o) + ', ' + timeWords(o.time) + ', ' + state}>
       <Icon size={30} weight='regular' color={done ? c.primary : c.text.secondary} style={{ flexShrink: 0 }} />
@@ -727,12 +783,13 @@ function OccurrenceRow ({ o, onOpen }) {
 }
 
 // Tap a row: mark it, skip it or undo, the same choices the old cards had.
-function OccurrenceSheet ({ o, status, mark, onClose }) {
+function OccurrenceSheet ({ o, status, give, mark, onClose }) {
   const last = useRef(o)
   if (o) last.current = o
   const x = o || last.current
   if (!x) return null
   const isPill = x.type === 'pill'
+  const words = pillWords(give)
   const line = voiceLine(x, status)
   const act = (st) => { mark(x, st); onClose() }
   return (
@@ -740,11 +797,11 @@ function OccurrenceSheet ({ o, status, mark, onClose }) {
       <p className='muted' style={{ textAlign: 'center' }}>{timeWords(x.time)}</p>
       {isPill && x.detail && <p className='muted' style={{ textAlign: 'center' }}>{x.detail}</p>}
       {line && <p style={{ textAlign: 'center' }}>{line}</p>}
-      {x.status === 'done' && <p style={{ fontWeight: 700, color: c.success }}><CheckSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{isPill ? 'Taken' : 'Done'}</p>}
+      {x.status === 'done' && <p style={{ fontWeight: 700, color: c.success }}><CheckSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{isPill ? words.done : 'Done'}</p>}
       {x.status === 'skipped' && <p className='muted' style={{ fontWeight: 700 }}><MinusSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />Skipped</p>}
       {!x.status && (
         <>
-          <button className='btn' data-haptic='success' onClick={() => act('done')}>{isPill ? 'Took it' : 'Done'}</button>
+          <button className='btn' data-haptic='success' onClick={() => act('done')}>{isPill ? words.act : 'Done'}</button>
           <button className='btn secondary' onClick={() => act('skipped')}>Skip this one</button>
         </>
       )}
@@ -753,9 +810,18 @@ function OccurrenceSheet ({ o, status, mark, onClose }) {
   )
 }
 
-// --- add / edit a pill ---------------------------------------------------------
+// --- add / edit a pill or a check-in --------------------------------------------
 
-function EditPill ({ item, done }) {
+// A check-in ('check') is something to do at set times for someone looked
+// after, such as "Call Mum".
+const EDIT_WORDS = {
+  pill: { add: 'Add a pill', change: 'Change a pill', name: 'Name of the pill', when: 'When to take it', ask: 'Please type the name of the pill.', del: 'Delete this pill', placeholder: '' },
+  check: { add: 'Add a check-in', change: 'Change a check-in', name: 'What to do', when: 'When', ask: 'Please type what to do.', del: 'Delete this check-in', placeholder: 'For example: Call Mum' },
+}
+
+function EditPill ({ item, type: kind, done }) {
+  const type = item?.type || kind || 'pill'
+  const w = EDIT_WORDS[type] || EDIT_WORDS.pill
   const [name, setName] = useState(item?.name || '')
   const [detail, setDetail] = useState(item?.detail || '')
   const [times, setTimes] = useState(item?.schedule?.times?.length ? item.schedule.times : ['08:00'])
@@ -764,24 +830,24 @@ function EditPill ({ item, done }) {
 
   const save = async () => {
     const t = times.filter(Boolean)
-    if (!name.trim()) return setMsg('Please type the name of the pill.')
+    if (!name.trim()) return setMsg(w.ask)
     if (!t.length) return setMsg('Please add at least one time.')
     try {
       if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule: { times: t } })
-      else await call('item:add', { type: 'pill', name, detail, schedule: { times: t } })
+      else await call('item:add', { type, name, detail, schedule: { times: t } })
         done()
     } catch (e) { setMsg(e.message) }
   }
 
   return (
     <>
-      <TopBar title={item ? 'Change a pill' : 'Add a pill'} onBack={done} />
+      <TopBar title={item ? w.change : w.add} onBack={done} />
       <div className='screen' style={{ paddingTop: 8 }}>
-        <label htmlFor='pname'>Name of the pill</label>
-        <input id='pname' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
+        <label htmlFor='pname'>{w.name}</label>
+        <input id='pname' type='text' value={name} autoComplete='off' placeholder={w.placeholder || undefined} onChange={(e) => setName(e.target.value)} />
         <label htmlFor='pnote'>Note (optional)</label>
         <input id='pnote' type='text' value={detail} autoComplete='off' placeholder='For example: with food' onChange={(e) => setDetail(e.target.value)} />
-        <label>When to take it</label>
+        <label>{w.when}</label>
         {times.map((t, i) => (
           <div key={i} className='row' style={{ margin: '10px 0' }}>
             <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => setTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
@@ -792,7 +858,7 @@ function EditPill ({ item, done }) {
         {msg && <p className='banner'>{msg}</p>}
         <button className='btn' data-haptic='success' onClick={save}>Save</button>
         <button className='btn plain' onClick={done}>Cancel</button>
-        {item && <button className='btn danger' data-haptic='warn' onClick={() => setConfirmDelete(true)}>Delete this pill</button>}
+        {item && <button className='btn danger' data-haptic='warn' onClick={() => setConfirmDelete(true)}>{w.del}</button>}
       </div>
       {item && (
         <BottomSheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title={'Delete ' + item.name + '?'}>
@@ -841,12 +907,14 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   const current = VOICES.find((v) => v.id === voice) || VOICES[0]
   // Someone who only follows other people has no reminders of their own.
   const own = !!status?.hasProfile
+  // Someone this person looks after: no voice, movement or eating for now.
+  const forOther = own && status?.kind === 'other'
 
   return (
     <div className='screen'>
       <h1>Settings</h1>
 
-      {own && <>
+      {own && !forOther && <>
       <h2>Voice</h2>
       <button className='choice' onClick={() => setVoiceSheet(true)} aria-label={'Voice: ' + current.label + '. Change'}>
         <span className='body'>
@@ -896,7 +964,7 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
       <button className={own ? 'btn plain' : 'btn secondary'} onClick={onFollow}>Someone sent me a PearCare link</button>
 
       {own && <>
-      <h2>Your name</h2>
+      <h2>{forOther ? 'Their name' : 'Your name'}</h2>
       <input type='text' aria-label='First name' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
       <button className='btn secondary' onClick={async () => { await call('profile:update', { name }).catch(() => {}); reload() }}>Save name</button>
       </>}
