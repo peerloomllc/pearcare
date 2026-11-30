@@ -70,3 +70,9 @@ test('caring for someone else has no voice step', () => {
   assert.deepStrictEqual(stepsFor(four, undefined), four)
   assert.deepStrictEqual(stepProgress('notify', stepsFor(four, 'other')), { n: 3, m: 3 })
 })
+
+test('a child gets a stage step after the name', () => {
+  const four = setupSteps({ platform: 'ios' })
+  assert.deepStrictEqual(stepsFor(four, 'child'), ['who', 'name', 'stage', 'notify'])
+  assert.deepStrictEqual(stepsFor(four, 'pet'), ['who', 'name', 'notify'])
+})

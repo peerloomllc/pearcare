@@ -127,7 +127,7 @@ const publicItem = (it) => {
 }
 
 // Profile kinds setup offers. Child and pet are not built yet.
-const READY_KINDS = ['self', 'other', 'pet']
+const READY_KINDS = ['self', 'other', 'pet', 'child']
 
 async function prefFor (ctx, profileId) {
   const p = await getPersonal(ctx.localDb, 'pref:' + profileId)
@@ -360,7 +360,7 @@ const methods = {
     const act = await profiles.activeEntry(ctx, entries)
     const remind = await profiles.remindMap(ctx)
     const list = entries.map((e) => ({ id: e.id, own: e.own, name: e.name, kind: e.kind }))
-    const active = act ? { id: act.id, own: act.own, name: act.name, kind: act.kind, ready: !!act.base, remind: profiles.remindOn(remind, act) } : null
+    const active = act ? { id: act.id, own: act.own, name: act.name, kind: act.kind, stage: act.stage || null, ready: !!act.base, remind: profiles.remindOn(remind, act) } : null
     if (!row) return { hasProfile: false, following, helping, profiles: list, active }
     const base = ctx.bases.get(row.groupId)
     const profile = base ? await viewGet(base, 'profile') : null
@@ -373,6 +373,7 @@ const methods = {
       profileId: row.profileId,
       kind: row.kind,
       name: profile?.name || '',
+      stage: profile?.stage || null,
       ready: !!base,
       pref: await prefFor(ctx, row.profileId),
       // Whether this own profile rings on this phone (remind:local; on unless
@@ -383,7 +384,7 @@ const methods = {
 
   // Setup step 1. Creates the personal base (silently), the care base for this
   // profile, its bootstrap owner member row and the profile singleton.
-  //   kind  'self' | 'other' | 'pet' (child is not ready)
+  //   kind  'self' | 'other' | 'pet' | 'child'
   //   add   true: another profile next to the ones this phone has ("Look
   //         after someone else too"), shown at once. Without it, a phone that
   //         has a profile gets that one back (setup stepping back and forth).
@@ -455,13 +456,18 @@ const methods = {
 
   // Change the name, or (setup only: no items yet) who the profile is for, when
   // someone steps back in setup and picks another answer.
-  'profile:update': async ({ name, kind, care } = {}, ctx) => {
+  //   stage  a child's 'baby' | 'older' (quick picks only)
+  'profile:update': async ({ name, kind, stage, care } = {}, ctx) => {
     const { base, groupId, row } = await requireOwnCare(ctx, care)
     const cur = await viewGet(base, 'profile')
     if (!cur) throw new Error('profile row missing')
     const { sig, signer, updatedAt, v, ...rest } = cur
     const next = { ...rest }
     if (name !== undefined) next.name = cleanText(name, 80)
+    if (stage !== undefined) {
+      if (!wire.PROFILE_STAGES.includes(stage)) throw new Error('unknown stage')
+      next.stage = stage
+    }
     if (kind !== undefined && kind !== cur.kind) {
       if (!READY_KINDS.includes(kind)) throw new Error('this kind of profile is not ready yet')
       if ((await readItems(base)).length) throw new Error('This profile already has reminders.')
