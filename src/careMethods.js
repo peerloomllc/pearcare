@@ -196,6 +196,24 @@ const metaChanged = (cur, next) => !cur ||
 
 // Bring one share's view base up to date for the given dates. Writes only what
 // changed, and only from a device that can write to that base.
+// A share whose view base cannot flush a write (it references entries from a
+// device that was wiped before they arrived; DECISIONS 2026-11-30, the Autobase
+// append patch) stops updating its viewer. After a write, Autobase still holding
+// one of ours means it is waiting; a local note says since when, and after a
+// minute the share shows as stuck with "Share again".
+const STUCK = 'local:shareStuck:'
+const STUCK_AFTER_MS = 60 * 1000
+function pendingWrites (base) { return base && Array.isArray(base._appending) ? base._appending.length : 0 }
+async function noteStuck (ctx, shareId, base) {
+  const cur = (await ctx.localDb.get(STUCK + shareId).catch(() => null))?.value
+  if (pendingWrites(base) > 0) { if (!cur) await ctx.localDb.put(STUCK + shareId, { since: Date.now() }) }
+  else if (cur) await ctx.localDb.del(STUCK + shareId).catch(() => {})
+}
+async function isStuck (ctx, shareId, now = Date.now()) {
+  const cur = (await ctx.localDb.get(STUCK + shareId).catch(() => null))?.value
+  return !!(cur && now - cur.since >= STUCK_AFTER_MS)
+}
+
 async function refreshShare (ctx, care, share, dates) {
   if (share.revoked) return
   const vb = ctx.bases.get(share.shareId)
@@ -212,6 +230,7 @@ async function refreshShare (ctx, care, share, dates) {
     if (!existing && !entries.length) continue
     await putCare(ctx, share.shareId, viewWire.dayKey(date), { date, entries })
   }
+  await noteStuck(ctx, share.shareId, vb)
 }
 
 // Every active share, best effort: a share that fails never blocks the care log.
@@ -247,6 +266,7 @@ async function publicShare (ctx, share) {
     createdAt: share.createdAt,
     revoked: !!share.revoked,
     revokedAt: share.revokedAt || null,
+    stuck: !share.revoked && await isStuck(ctx, share.shareId),
     link: share.revoked ? null : share.link,
     viewer,
   }
@@ -556,6 +576,20 @@ const methods = {
   // Stop sharing with one viewer (wire section 8): mark the share:meta ended so
   // a viewer still connected sees it, mark it revoked in the personal base, stop
   // announcing and close the base. A new share is a new base and key.
+  // "Share again" for a share that stopped updating: a fresh share with the
+  // same person, scope and alerts, then the old one stopped. Returns the new
+  // invite, which the viewer has to open again.
+  'share:again': async ({ shareId, date } = {}, ctx) => {
+    const row = await currentProfileRow(ctx)
+    if (!row) throw new Error('no profile yet')
+    const old = (await listShares(ctx, row.profileId)).find((x) => x.shareId === shareId)
+    if (!old) throw new Error('share not found')
+    const made = await methods['share:create']({ scope: old.scope, names: old.names === true, alerts: old.alerts || null, label: old.label || '', date }, ctx)
+    await methods['share:revoke']({ shareId }, ctx).catch(() => {})
+    await ctx.localDb.del(STUCK + shareId).catch(() => {})
+    return made
+  },
+
   'share:revoke': async ({ shareId } = {}, ctx) => {
     const row = await currentProfileRow(ctx)
     if (!row) throw new Error('no profile yet')

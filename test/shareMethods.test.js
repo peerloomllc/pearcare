@@ -146,5 +146,20 @@ test('owner shares a day per scope, keeps it current and stops sharing', async (
   // The ended share:meta was written before the base closed (reopened here by hand).
   const { base: reopened } = await d.engine.joinGroup({ inviteKey: toInviteKey(parsed) })
   assert.equal((await get(reopened, 'share:meta')).revoked, true)
+
+  // A share that flushes normally is never stuck; "Share again" makes a fresh
+  // share with the same person and settings and stops the old one.
+  list = await d.call('share:list', {})
+  assert.equal(list.find((s) => s.shareId === named.shareId).stuck, false)
+  const again = await d.call('share:again', { shareId: named.shareId, date: DATE })
+  assert.notEqual(again.shareId, named.shareId)
+  assert.equal(again.label, 'Ben')
+  assert.equal(again.scope, 'daily')
+  list = await d.call('share:list', {})
+  assert.equal(list.find((s) => s.shareId === named.shareId).revoked, true)
+  const fresh = list.find((s) => s.shareId === again.shareId)
+  assert.deepEqual([fresh.revoked, fresh.names, fresh.stuck], [false, true, false])
+  assert.equal((await get(d.engine.bases.get(again.shareId), 'day:' + DATE)).entries[0].status, 'skipped', 'the new share is filled at once')
+
   await stop(d.engine)
 })
