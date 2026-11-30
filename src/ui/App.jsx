@@ -11,7 +11,7 @@
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
@@ -21,7 +21,7 @@ import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.js
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
 import { setupSteps, stepsFor, stepProgress, startScreen } from '../onboarding.js'
-import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar } from './components.jsx'
+import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 
 // Where first run got to: a setup step name, or 'welcome', 'tour', 'allset'
@@ -90,6 +90,15 @@ export default function App () {
     return () => document.removeEventListener('click', onTap, true)
   }, [])
   const [status, setStatus] = useState(null)
+  // No size picked yet: follow the phone's first profile (defaultTextSize).
+  useEffect(() => {
+    if (!status) return
+    call('shell:textSize:get', {}).then((r) => {
+      if (r?.stored) return
+      const want = defaultTextSize(status)
+      if (r?.size !== want) { markTextSize(want); call('shell:textSize:set', { size: want, auto: true }).catch(() => {}) }
+    }).catch(() => {})
+  }, [status])
   const [error, setError] = useState(null)
   const [screen, setScreen] = useState({ name: 'loading' })
   const [themeMode, setThemeMode] = useTheme()
@@ -1015,14 +1024,23 @@ const BUILT_IN = {
 // The page knows the text size so CSS can adapt the layout (theme.js).
 function markTextSize (size) { try { document.documentElement.dataset.textsize = String(size) } catch {} }
 
-const TEXT_SIZE_CHOICES = [[100, 'Normal'], [120, 'Large'], [140, 'Larger']]
+const TEXT_SIZE_CHOICES = [[80, 'Small'], [100, 'Medium'], [120, 'Large'], [140, 'Larger']]
+
+// The text size before the person picks one: larger for someone looking after
+// themselves (the first own profile is 'self'), the suite's usual size for
+// everyone else, including a phone that only follows or helps others.
+function defaultTextSize (status) {
+  const first = (status?.profiles || []).find((p) => p.own)
+  return first && first.kind === 'self' ? 100 : 80
+}
+
+const SETTINGS_OPEN_KEY = 'pearcare:settingsOpen'
 
 function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
   const [items, setItems] = useState([])
   const [notifOk, setNotifOk] = useState(null)
   const [alarm, setAlarm] = useState(null)
-  const [name, setName] = useState(status?.name || '')
   const [voiceSheet, setVoiceSheet] = useState(false)
 
   // Settings change the person's own plan, whichever profile Today shows.
@@ -1044,34 +1062,46 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   // Someone this person looks after: no voice, movement or eating for now.
   const forOther = own && !!status?.kind && status.kind !== 'self'
 
+  // One section open at a time, remembered on this phone (as in PearList).
+  const [openKey, setOpenKey] = useState(() => { try { return localStorage.getItem(SETTINGS_OPEN_KEY) || null } catch { return null } })
+  const sec = (key) => ({ open: openKey === key, onToggle: () => { const next = openKey === key ? null : key; setOpenKey(next); try { next ? localStorage.setItem(SETTINGS_OPEN_KEY, next) : localStorage.removeItem(SETTINGS_OPEN_KEY) } catch {} } })
+  const person = forOther ? (status?.name || '') : undefined
+
   return (
     <div className='screen'>
       <h1>Settings</h1>
 
-      {own && <People status={status} reload={reload} />}
+      {own && <People status={status} reload={reload} part='head' />}
 
-      {own && !forOther && <>
-      <h2>Voice</h2>
-      <button className='choice' onClick={() => setVoiceSheet(true)} aria-label={'Voice: ' + current.label + '. Change'}>
-        <span className='body'>
-          {current.label}
-          <span className='sub'>"{current.sample}"</span>
-        </span>
-        <CaretRight size={24} color={c.text.secondary} />
-      </button>
+      {own && !forOther && (
+        <Collapsible title='Reminders' icon={BellRinging} {...sec('reminders')}>
+          <label>Voice</label>
+          <button className='choice' onClick={() => setVoiceSheet(true)} aria-label={'Voice: ' + current.label + '. Change'}>
+            <span className='body'>
+              {current.label}
+              <span className='sub'>"{current.sample}"</span>
+            </span>
+            <CaretRight size={24} color={c.text.secondary} />
+          </button>
+          <label>Movement</label>
+          <p className='muted'>Short, easy prompts, such as "{MOVES[0]}".</p>
+          <BuiltInReminder type='move' items={items} refresh={refresh} care={ownId} />
+          <label>Eating</label>
+          <p className='muted'>"{EAT_PROMPT}"</p>
+          <BuiltInReminder type='eat' items={items} refresh={refresh} care={ownId} />
+        </Collapsible>
+      )}
 
-      <h2>Movement</h2>
-      <p className='muted'>Short, easy prompts, such as "{MOVES[0]}".</p>
-      <BuiltInReminder type='move' items={items} refresh={refresh} care={ownId} />
+      {own && (
+        <Collapsible title='Family' icon={UsersThree} {...sec('family')}>
+          <label>Can see {forOther ? (person ? person + "'s" : 'their') + ' day' : 'your day'}</label>
+          <Sharing myName={status?.name} person={person} onNamed={reload} />
+          <label>Can help</label>
+          <HelperList myName={status?.name} person={person} onNamed={reload} />
+        </Collapsible>
+      )}
 
-      <h2>Eating</h2>
-      <p className='muted'>"{EAT_PROMPT}"</p>
-      <BuiltInReminder type='eat' items={items} refresh={refresh} care={ownId} />
-
-      </>}
-
-      <h2>{own ? 'Reminders' : 'Notifications'}</h2>
-      <div className='card'>
+      <Collapsible title='Notifications' icon={Bell} {...sec('notify')}>
         <div className='setting-row'><span>{own ? 'Reminders' : 'Notifications'}</span><b>{notifOk === null ? '...' : notifOk ? 'On' : 'Off'}</b></div>
         {notifOk === false && <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>{own ? 'Turn reminders on' : 'Turn notifications on'}</button>}
         {own && alarm && alarm.applies && (
@@ -1081,45 +1111,28 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
             <button className='btn secondary' onClick={() => call('shell:alarms:open', {}).catch(() => {})}>{alarm.allowed ? 'Open the alarms setting' : 'Turn it on'}</button>
           </>
         )}
-      </div>
+      </Collapsible>
 
-      {own && <>
-      <h2>Your devices</h2>
-      <YourDevices status={status} reload={reload} />
-      </>}
+      <Collapsible title='Appearance' icon={TextAa} {...sec('look')}>
+        <label>Text size</label>
+        <ThemePicker label='Text size' value={textSize} onChange={pickTextSize} choices={TEXT_SIZE_CHOICES} />
+        <label>Light or dark</label>
+        <ThemePicker value={themeMode} onChange={setThemeMode} />
+        <p className='muted'>Phone matches the light or dark setting on this phone.</p>
+      </Collapsible>
 
-      <h2>Sharing</h2>
-      {own && <Sharing myName={status?.name} person={forOther ? (status?.name || '') : undefined} onNamed={reload} />}
+      <Collapsible title='People I help' icon={HandHeart} {...sec('helping')}>
+        <PeopleIHelp onChange={reload} />
+        <button className='btn secondary' onClick={onFollow}>Someone sent me a PearCare link</button>
+      </Collapsible>
 
-      {own && <>
-      <h2>Helpers</h2>
-      <HelperList myName={status?.name} person={forOther ? (status?.name || '') : undefined} onNamed={reload} />
-      </>}
-
-      <PeopleIHelp onChange={reload} />
-      <button className={own ? 'btn plain' : 'btn secondary'} onClick={onFollow}>Someone sent me a PearCare link</button>
-
-      {own && <>
-      {status?.kind === 'child' && (
-        <>
-          <h2>Baby or older child</h2>
-          <p className='muted'>It picks the quick choices when you add a task.</p>
-          <ThemePicker label='Baby or older child' value={status?.stage || 'older'} onChange={async (v) => { await call('profile:update', { stage: v }).catch(() => {}); reload() }} choices={STAGES} />
-        </>
+      {own && (
+        <Collapsible title='Your devices' icon={DeviceMobile} {...sec('devices')}>
+          <YourDevices status={status} reload={reload} />
+        </Collapsible>
       )}
 
-      <h2>{forOther ? 'Their name' : 'Your name'}</h2>
-      <input type='text' aria-label='First name' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
-      <button className='btn secondary' onClick={async () => { await call('profile:update', { name }).catch(() => {}); reload() }}>Save name</button>
-      </>}
-
-      <h2>Text size</h2>
-      <p className='muted'>Makes the words in PearCare bigger.</p>
-      <ThemePicker label='Text size' value={textSize} onChange={pickTextSize} choices={TEXT_SIZE_CHOICES} />
-
-      <h2>Light or dark</h2>
-      <p className='muted'>Phone matches the light or dark setting on this phone.</p>
-      <ThemePicker value={themeMode} onChange={setThemeMode} />
+      {own && <People status={status} reload={reload} part='foot' />}
 
       <BottomSheet open={voiceSheet} onClose={() => setVoiceSheet(false)} title='Who should remind you?'>
         {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => { pickVoice(v.id); setVoiceSheet(false) }} />)}
@@ -1134,7 +1147,20 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
 // (proposals/2026-11-30-caring-for-someone-else.md).
 const personLabel = (p) => (p.kind !== 'self' ? (p.name || 'Someone') : 'Me')
 
-function People ({ status, reload }) {
+// The shown person's name, saved when the field is left (no Save button).
+function PersonName ({ status, reload }) {
+  const [name, setName] = useState(status?.name || '')
+  const save = async () => { if (name.trim() !== (status?.name || '')) { await call('profile:update', { name }).catch(() => {}); reload() } }
+  const other = !!status?.kind && status.kind !== 'self'
+  return (
+    <>
+      <label htmlFor='person-name'>{other ? nameWords(status.kind).label : 'Your first name'}</label>
+      <input id='person-name' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur() }} />
+    </>
+  )
+}
+
+function People ({ status, reload, part }) {
   const own = (status?.profiles || []).filter((p) => p.own)
   const cur = own.find((p) => p.id === status?.profileId) || own[0]
   const hasSelf = own.some((p) => p.kind === 'self')
@@ -1167,16 +1193,26 @@ function People ({ status, reload }) {
     setBusy(false); setStopping(false)
   }
   const stopWho = cur ? (cur.kind !== 'self' ? (cur.name || 'them') : 'myself') : ''
+  // Top of Settings: whose settings these are, their name and (a child) stage.
+  if (part === 'head') {
+    return (
+      <>
+        {own.length > 1 && <ThemePicker label='Settings for' value={cur?.id} onChange={pick} choices={own.map((p) => [p.id, personLabel(p)])} />}
+        <PersonName key={cur?.id} status={status} reload={reload} />
+        {status?.kind === 'child' && (
+          <>
+            <label>Baby or older child</label>
+            <ThemePicker label='Baby or older child' value={status?.stage || 'older'} onChange={async (v) => { await call('profile:update', { stage: v }).catch(() => {}); reload() }} choices={STAGES} />
+            <p className='muted'>It picks the quick choices when you add a task.</p>
+          </>
+        )}
+      </>
+    )
+  }
   return (
     <>
-      {own.length > 1 && (
-        <>
-          <h2>Settings for</h2>
-          <ThemePicker label='Settings for' value={cur?.id} onChange={pick} choices={own.map((p) => [p.id, personLabel(p)])} />
-        </>
-      )}
       <button className='btn secondary' onClick={startAdd}><Plus size={24} weight='bold' />{hasSelf ? 'Look after someone else too' : 'Add someone to look after'}</button>
-      {own.length > 1 && cur && <button className='btn plain' data-haptic='warn' onClick={() => { setMsg(''); setStopping(true) }}>{'Stop looking after ' + stopWho}</button>}
+      {own.length > 1 && cur && <button className='btn danger' data-haptic='warn' onClick={() => { setMsg(''); setStopping(true) }}>{'Stop looking after ' + stopWho}</button>}
 
       <BottomSheet open={adding} onClose={() => { if (!busy) setAdding(false) }} title='Who is this for?'>
         {[...(hasSelf ? [] : [['self', 'Looking after myself']]), ['other', 'Caring for someone else'], ['pet', 'Caring for a pet'], ['child', 'Caring for a child']].map(([k, label]) => (

@@ -2,7 +2,7 @@
 // for PearCare: tap targets at least 48px, text at least 17px.
 
 import { useEffect, useRef, useState } from 'react'
-import { House, Users, GearSix, Info, X, CaretLeft } from '@phosphor-icons/react'
+import { House, Users, GearSix, Info, X, CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { colors as c, spacing as sp, radius as r, SERIF } from './theme.js'
 
 export function IconButton ({ children, label, style, ...rest }) {
@@ -150,6 +150,27 @@ export function ThemePicker ({ value, onChange, choices = THEME_CHOICES, label =
             style={{ flex: '1 1 0', minWidth: 0, padding: '6px 8px', minHeight: 52, borderRadius: r.lg, border: 'none', background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.primary, fontSize: 19, fontWeight: on ? 700 : 500, cursor: 'pointer' }}>{text}</button>
         )
       })}
+    </div>
+  )
+}
+
+// The suite's accordion card (PearList, PearCal, PearCircle): icon, title and a
+// caret that turns when open, with a max-height body. `maxHeight` is only the
+// animation's open bound; Settings sections grow with their content (devices,
+// shares), so the default is generous.
+export function Collapsible ({ title, icon: Icon, open, onToggle, maxHeight = 6000, children }) {
+  return (
+    <div style={{ background: c.surface.card, border: `1px solid ${c.border}`, borderRadius: r.lg, overflow: 'hidden', margin: '0 0 12px' }}>
+      <button onClick={onToggle} aria-expanded={!!open} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '16px 18px', minHeight: 60, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 20, fontWeight: 600, textAlign: 'left' }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+          {Icon ? <Icon size={26} weight='regular' color={c.text.secondary} style={{ flexShrink: 0 }} /> : null}
+          <span>{title}</span>
+        </span>
+        <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0, transition: 'transform 0.3s', transform: open ? 'rotate(90deg)' : 'rotate(0deg)' }} />
+      </button>
+      <div style={{ maxHeight: open ? maxHeight : 0, overflow: 'hidden', transition: 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)' }}>
+        <div style={{ padding: '0 18px 16px' }}>{children}</div>
+      </div>
     </div>
   )
 }
