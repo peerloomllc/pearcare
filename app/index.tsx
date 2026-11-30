@@ -177,6 +177,18 @@ async function startWorklet (): Promise<string | null> {
   return _initError
 }
 
+// Throw the worklet away and start a clean one, after "Set this phone up
+// again" (shell:erase): its corestore is closed and its files are gone.
+async function restartWorklet (): Promise<string | null> {
+  try { _worklet?.terminate() } catch {}
+  _worklet = null
+  _workletStarted = false
+  _initError = null
+  _initDone = false
+  _pending.clear()
+  return startWorklet()
+}
+
 const escapeHtml = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c])
 function errorHtml (err: string) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /></head><body style="margin:0;background:${BG};color:#2a2620;font:20px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:32px 24px"><h2 style="font-size:26px;margin:0 0 12px">PearCare could not start</h2><p>Your information is still on this phone. Close the app completely and open it again. If it keeps happening, send us the text below.</p><pre style="white-space:pre-wrap;word-break:break-word;background:#eee;border-radius:12px;padding:12px;font:13px/1.5 ui-monospace,monospace">${escapeHtml(err)}</pre></body></html>`
@@ -464,6 +476,31 @@ export default function Shell () {
           const granted = await requestNotifications()
           if (granted) syncReminders(call).catch(() => {})
           return reply(id, { granted })
+        }
+        // "Set this phone up again": everything PearCare holds on this phone
+        // goes, so it can be linked again with a new identity. The worklet
+        // clears its database first (data:erase), then the files, the recovery
+        // phrase, the shell's own settings and every reminder go, and a fresh
+        // worklet and screen start on the welcome page.
+        case 'shell:erase': {
+          try { await NativeModules.KeepConnected?.stop() } catch {}
+          const w = await callRaw('data:erase', {})
+          const erased = !(w && w.error)
+          let filesGone = false
+          try { await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true }); filesGone = true } catch {}
+          try { await SecureStore.deleteItemAsync(MNEMONIC_STORE_KEY) } catch {}
+          try { await AsyncStorage.clear() } catch {}
+          try { await Notifications.cancelAllScheduledNotificationsAsync() } catch {}
+          try { await Notifications.dismissAllNotificationsAsync() } catch {}
+          reply(id, { ok: erased, filesGone, reason: w?.error || null })
+          if (erased) {
+            const err = await restartWorklet()
+            if (!err) { rediscoverNow(); keepRediscovering(true) }
+            webViewLoaded.current = false
+            setHtml(err ? errorHtml(err) : await loadUiHtml(PAPER[themeRef.current], 100))
+            setWebViewGen((g) => g + 1)
+          }
+          return
         }
         case 'shell:keepConnected:get':
           return reply(id, await keepConnectedInfo(call))

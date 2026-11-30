@@ -260,6 +260,26 @@ const methods = {
   // Look for the other phones again now (src/rediscover.js).
   'swarm:rediscover': async (_args, ctx) => rediscover(ctx),
   // The shell keeps the swarm up in the background while it stays connected.
+  // "Set this phone up again" (a device removed by mistake): forget everything
+  // this phone holds so it can be linked again with a new identity. Every base
+  // is closed and forgotten, the personal base is stopped and every
+  // device-local key is deleted; the shell then deletes the files and the
+  // recovery phrase and starts a fresh worklet (shell:erase in app/index.tsx).
+  // The database goes first: it is what the app reads at start, so a failed
+  // file delete still leaves a phone that starts as a fresh install.
+  'data:erase': async (_args, ctx) => {
+    try { const dl = await getDeviceLink(ctx); await dl.stop() } catch {}
+    let groups = 0
+    const joined = []
+    try { for await (const { value } of ctx.localDb.createReadStream({ gt: 'groups:joined:', lt: 'groups:joined:~' })) if (value && value.groupId) joined.push(value.groupId) } catch {}
+    for (const g of joined) { await ctx.destroyGroup(g).catch(() => {}); groups++ }
+    const keys = []
+    try { for await (const { key } of ctx.localDb.createReadStream()) keys.push(key) } catch {}
+    for (const k of keys) await ctx.localDb.del(k).catch(() => {})
+    await ctx.engine.close().catch(() => {})
+    return { ok: true, groups, keys: keys.length }
+  },
+
   'swarm:keepAwake': async ({ on } = {}) => {
     const v = require('./swarmAwake').set(on)
     try { console.warn('[pearcare trace] swarm:keepAwake ' + JSON.stringify({ on: v })) } catch {}
