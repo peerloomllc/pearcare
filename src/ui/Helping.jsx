@@ -241,7 +241,7 @@ export function HelperList ({ myName, onNamed, person }) {
   }
   return (
     <>
-      <p className='muted'>Helpers see everything and can change it, such as marking your pills taken.</p>
+      <p className='muted'>{person !== undefined ? 'Helpers see everything and can change it, such as marking a task done for ' + (person || 'them') + '.' : 'Helpers see everything and can change it, such as marking your pills taken.'}</p>
       {(list || []).map((h) => (
         <div className='card' key={h.inv}>
           {h.state === 'waiting' && (

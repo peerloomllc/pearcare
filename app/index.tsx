@@ -43,10 +43,15 @@ const phoneTheme = (): Theme => (Appearance.getColorScheme() === 'dark' ? 'dark'
 // scales the WebView's text with textZoom; iOS with -webkit-text-size-adjust.
 // Both scale text only, so boxes and buttons grow to fit it.
 const TEXT_SIZE_KEY = 'pearcare:textSize'
-const TEXT_SIZES = [100, 120, 140]
+// The default by profile, kept only so the next start paints at that size.
+const TEXT_SIZE_AUTO_KEY = 'pearcare:textSizeAuto'
+// 80 is the size of the suite's other apps; 100 up is for an older person
+// looking after themselves. Until the person picks one, the UI applies a
+// default by profile without storing it (shell:textSize:set with auto).
+const TEXT_SIZES = [80, 100, 120, 140]
 const cleanTextSize = (n: any) => (TEXT_SIZES.includes(Number(n)) ? Number(n) : 100)
 async function loadTextSize (): Promise<number> {
-  try { return cleanTextSize(await AsyncStorage.getItem(TEXT_SIZE_KEY)) } catch { return 100 }
+  try { return cleanTextSize((await AsyncStorage.getItem(TEXT_SIZE_KEY)) ?? (await AsyncStorage.getItem(TEXT_SIZE_AUTO_KEY))) } catch { return 100 }
 }
 async function loadShellTheme (): Promise<Theme> {
   try {
@@ -435,11 +440,11 @@ export default function Shell () {
           } catch { return reply(id, { granted: false }) }
         }
         case 'shell:textSize:get':
-          return reply(id, { size: await loadTextSize() })
+          return reply(id, { size: await loadTextSize(), stored: !!(await AsyncStorage.getItem(TEXT_SIZE_KEY).catch(() => null)) })
         case 'shell:textSize:set': {
           const size = cleanTextSize(args?.size)
           setTextSize(size)
-          AsyncStorage.setItem(TEXT_SIZE_KEY, String(size)).catch(() => {})
+          AsyncStorage.setItem(args?.auto ? TEXT_SIZE_AUTO_KEY : TEXT_SIZE_KEY, String(size)).catch(() => {})
           if (Platform.OS === 'ios') webViewRef.current?.injectJavaScript(`document.body.style.webkitTextSizeAdjust='${size}%'; true;`)
           return reply(id, { size })
         }
