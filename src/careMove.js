@@ -171,6 +171,40 @@ async function runMove (ctx, deps, m) {
   return m
 }
 
+// Care bases this phone made for this move after `creatingSince` that nothing
+// points at: the move was killed between createGroup and saving the keys in
+// the marker. The newest is adopted; any older ones (killed more than once)
+// are closed and forgotten.
+async function adoptOrphan (ctx, m) {
+  if (!m.creatingSince) return null
+  const used = new Set([m.from])
+  const own = await getPersonal(ctx.localDb, 'profile:' + m.profileId)
+  if (own) { used.add(own.groupId); if (own.movedFrom) used.add(own.movedFrom) }
+  for await (const { key, value } of ctx.localDb.createReadStream({ gt: 'personal:helping:', lt: 'personal:helping:~' })) {
+    if (value && value.groupId) used.add(value.groupId)
+    used.add(String(key).slice('personal:helping:'.length))
+  }
+  for await (const { value } of ctx.localDb.createReadStream({ gt: MARKER, lt: MARKER + '~' })) {
+    if (value && value.from) used.add(value.from)
+    if (value && value.to) used.add(value.to.groupId)
+  }
+  const found = []
+  for await (const { value } of ctx.localDb.createReadStream({ gt: 'groups:joined:', lt: 'groups:joined:~' })) {
+    if (!value || value.name !== 'care' || used.has(value.groupId)) continue
+    if (!(value.joinedAt >= m.creatingSince)) continue
+    found.push(value)
+  }
+  if (!found.length) return null
+  found.sort((a, b) => b.joinedAt - a.joinedAt)
+  for (const extra of found.slice(1)) {
+    try { await ctx.destroyGroup(extra.groupId) } catch {}
+    await ctx.localDb.del('groups:joined:' + extra.groupId).catch(() => {})
+  }
+  const g = found[0]
+  if (!ctx.bases.get(g.groupId)) return null
+  return { groupId: g.groupId, groupKey: g.groupKey, bootstrap: g.bootstrap, encryptionKey: g.encryptionKey }
+}
+
 async function copyPhase (ctx, deps, m) {
   const own = await getPersonal(ctx.localDb, 'profile:' + m.profileId)
   if (!own) throw new Error('no profile yet')
@@ -180,8 +214,17 @@ async function copyPhase (ctx, deps, m) {
   if (oldBase && !switched) await revokeRemoved(ctx, m)
   step('revoked')
   if (!m.to) {
-    const g = await ctx.createGroup({ name: 'care' })
-    m = { ...m, to: { groupId: g.groupId, groupKey: g.groupKey, bootstrap: g.bootstrap, encryptionKey: g.encryptionKey } }
+    // A killed app can leave a base made here whose keys never reached the
+    // marker. Adopt it rather than making another.
+    const orphan = await adoptOrphan(ctx, m)
+    if (orphan) {
+      m = { ...m, to: orphan }
+    } else {
+      if (!m.creatingSince) { m = { ...m, creatingSince: Date.now() }; await putMarker(ctx, m) }
+      const g = await ctx.createGroup({ name: 'care' })
+      step('base-made')
+      m = { ...m, to: { groupId: g.groupId, groupKey: g.groupKey, bootstrap: g.bootstrap, encryptionKey: g.encryptionKey } }
+    }
     await putMarker(ctx, m)
   }
   step('created')
