@@ -38,6 +38,23 @@ const RESEND_MS = 10_000
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 const inviteKey = (profileId, inv) => 'helper:' + profileId + ':' + inv
 const helpingKey = (groupId) => 'helping:' + groupId
+// A helper who tapped Leave keeps the care base, hidden, until an owner device
+// answers 'leftOk' or 30 days pass (proposals/2026-11-30-helper-leaves.md).
+const LEAVING = 'local:helpLeaving:'
+const LEAVING_MAX_MS = 30 * 24 * 60 * 60 * 1000
+async function leavingRows (ctx) {
+  const out = []
+  for await (const { key, value } of ctx.localDb.createReadStream({ gt: LEAVING, lt: LEAVING + '~' })) out.push({ groupId: String(key).slice(LEAVING.length), at: value?.at || 0 })
+  return out
+}
+async function dropLeaving (ctx, groupId) {
+  await ctx.localDb.del(LEAVING + groupId).catch(() => {})
+  await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
+  await ctx.destroyGroup(groupId).catch(() => {})
+}
+async function sweepLeaving (ctx, now = Date.now()) {
+  for (const r of await leavingRows(ctx)) if (now - r.at >= LEAVING_MAX_MS) await dropLeaving(ctx, r.groupId)
+}
 const cleanLabel = (s) => String(s == null ? '' : s).trim().slice(0, 40)
 
 function signPersonal (ctx, value) {
@@ -68,6 +85,7 @@ function stateFor (ctx) {
   if (st) return st
   st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new Set(), helped: new Set(), refresh: null }
   states.set(swarm, st)
+  sweepLeaving(ctx).catch(() => {})
   const onConn = (conn) => attachConn(st, conn)
   if (typeof swarm.on === 'function') swarm.on('connection', onConn)
   for (const conn of swarm.connections || []) attachConn(st, conn)
@@ -80,6 +98,9 @@ function attachConn (st, conn) {
   try { mux.pair({ protocol: hw.PROTOCOL }, (id) => openChannel(st, conn, b4a.toString(id))) } catch {}
   // Requests this phone may still be waiting on (sendRequest checks).
   profiles.helpingRows(st.ctx).then((rows) => {
+    for (const r of rows) openChannel(st, conn, r.groupId)
+  }).catch(() => {})
+  leavingRows(st.ctx).then((rows) => {
     for (const r of rows) openChannel(st, conn, r.groupId)
   }).catch(() => {})
 }
@@ -121,6 +142,10 @@ function openChannel (st, conn, groupId) {
 // Joiner: send our request if this care base has one still waiting.
 async function sendRequest (st, groupId, entry) {
   const { ctx } = st
+  // Left on this phone: say so until an owner device answers.
+  if (await ctx.localDb.get(LEAVING + groupId).catch(() => null)) {
+    return entry.send({ t: 'left', left: hw.signLeft({ groupId }, ctx.identity, pubkeyHex(ctx)) })
+  }
   const row = await profiles.helpingRow(ctx, groupId)
   if (!row) return false
   const base = ctx.bases.get(groupId)
@@ -153,6 +178,36 @@ async function onMessage (st, groupId, entry, m) {
     return st.queue
   }
   if (m.t === 'moved') return move.followMove(st.ctx, deps(st), groupId, m.row)
+  if (m.t === 'left') {
+    st.queue = st.queue.then(() => handleLeft(st, groupId, entry, m.left)).catch(() => {})
+    return st.queue
+  }
+  if (m.t === 'leftOk' && m.groupId === groupId) {
+    if (await st.ctx.localDb.get(LEAVING + groupId).catch(() => null)) await dropLeaving(st.ctx, groupId)
+  }
+}
+
+// Owner: a helper left on their own phone. Same as Stop helping (their writer
+// revoked, a fresh care base they cannot read), then the invite shows "left".
+// Answered 'leftOk' once handled, or straight away if they are no longer a
+// helper here, so their phone can drop its copy.
+async function handleLeft (st, groupId, entry, left) {
+  const { ctx } = st
+  if (!hw.validLeft(left, groupId)) return
+  if (!(await amOwner(ctx, groupId))) return
+  const own = await profiles.ownProfileRow(ctx)
+  const base = ctx.bases.get(groupId)
+  const member = base ? await profiles.viewGet(base, wire.memberKey(left.pubkey)) : null
+  if (own && own.groupId === groupId && member && wire.roleOf(member) === 'helper' && member.removed !== true) {
+    const row = (await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':')).find((r) => r.request && r.request.pubkey === left.pubkey && r.state === 'approved')
+    await moveCare(ctx, [left.pubkey])
+    if (row) {
+      const cur = await getPersonal(ctx.localDb, inviteKey(own.profileId, row.inv))
+      await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(cur || row), state: 'left', endedAt: Date.now() }))
+    }
+    ctx.emit('help:changed', { groupId })
+  }
+  entry.send({ t: 'leftOk', groupId })
 }
 
 // What src/careMove.js needs from this file.
@@ -462,8 +517,14 @@ const methods = {
     const row = await profiles.helpingRow(ctx, String(groupId))
     if (!row) return { ok: true, already: true }
     await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
-    await ctx.localDb.del('groups:joined:' + row.groupId).catch(() => {})
-    await ctx.destroyGroup(row.groupId).catch(() => {})
+    // Tell the owner (proposals/2026-11-30-helper-leaves.md): keep the base,
+    // hidden, until an owner device answers, then drop it.
+    await ctx.localDb.put(LEAVING + row.groupId, { at: Date.now() })
+    const st = ensure(ctx)
+    if (st) {
+      for (const conn of ctx.swarm?.connections || []) openChannel(st, conn, row.groupId)
+      for (const e of st.channels.get(row.groupId) || []) sendRequest(st, row.groupId, e).catch(() => {})
+    }
     return { ok: true }
   },
 

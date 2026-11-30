@@ -136,3 +136,17 @@ test('a reminder on a helper phone names the person and uses no voice', () => {
     assert.ok(!/\u2014/.test(r.title + r.body), 'no em dashes')
   }
 })
+
+test('signLeft / validLeft: signed by the helper, bound to the base', () => {
+  const sodium = require('sodium-universal')
+  const pk = Buffer.alloc(32); const sk = Buffer.alloc(64)
+  sodium.crypto_sign_keypair(pk, sk)
+  const pub = pk.toString('hex')
+  const hwm = require('../src/helpWire')
+  const left = hwm.signLeft({ groupId: 'g1' }, { secretKey: sk }, pub)
+  assert.equal(hwm.validLeft(left, 'g1'), true)
+  assert.equal(hwm.validLeft(left, 'g2'), false, 'another base')
+  assert.equal(hwm.validLeft({ ...left, pubkey: '0'.repeat(64) }, 'g1'), false, 'not their signature')
+  assert.equal(hwm.validLeft({ ...left, ts: Date.now() + 3600000 }, 'g1'), false, 'from the future')
+  assert.equal(hwm.inviteView({ state: 'left' }), 'left')
+})

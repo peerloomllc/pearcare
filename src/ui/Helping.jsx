@@ -266,6 +266,13 @@ export function HelperList ({ myName, onNamed }) {
               </div>
             </>
           )}
+          {h.state === 'left' && (
+            <>
+              <div style={{ fontWeight: 700 }}>{nameOf(h)} stopped helping</div>
+              <div className='muted'>They left on their phone. Your care log moved to a fresh private copy, so they see nothing new.</div>
+              <button className='btn secondary' style={{ marginBottom: 0 }} onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }}>OK</button>
+            </>
+          )}
           {h.state === 'expired' && (
             <>
               <div style={{ fontWeight: 700 }}>{h.label || 'Someone'}</div>

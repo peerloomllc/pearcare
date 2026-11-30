@@ -39,7 +39,9 @@ const ANSWERS = ['waiting', 'approved', 'declined', 'expired', 'used', 'gone']
 //   approved  the joiner was admitted as a helper
 //   declined  the owner said no, or cancelled an unused invite
 //   removed   the helper was approved and later removed
-const INVITE_STATES = ['open', 'waiting', 'approved', 'declined', 'removed']
+//   left      the helper left on their own phone (proposals/2026-11-30-helper-
+//             leaves.md); shown as "stopped helping" until dismissed
+const INVITE_STATES = ['open', 'waiting', 'approved', 'declined', 'removed', 'left']
 
 const isHex32 = (s) => typeof s === 'string' && /^[0-9a-f]{32}$/.test(s)
 const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
@@ -58,6 +60,20 @@ function validRequest (req, groupId, now = Date.now()) {
     typeof req.displayName === 'string' && req.displayName.length <= 80 &&
     typeof req.ts === 'number' && req.ts <= now + FUTURE_TOLERANCE_MS &&
     verifyValue(req))
+}
+
+// A helper leaving on their own phone tells the owner over the help channel:
+//   left    { type: 'helpLeft', groupId, pubkey, ts, v: 1, sig }  signed by the helper
+//   leftOk  { t: 'leftOk', groupId }  from an owner device, so the helper can drop the base
+function signLeft ({ groupId, ts = Date.now() }, identity, pubkeyHex) {
+  return signValue({ type: 'helpLeft', groupId, pubkey: pubkeyHex, ts, v: 1 }, identity.secretKey)
+}
+function validLeft (left, groupId, now = Date.now()) {
+  return !!(left && typeof left === 'object' &&
+    left.type === 'helpLeft' && left.v === 1 &&
+    left.groupId === groupId && isHex64(left.pubkey) &&
+    typeof left.ts === 'number' && left.ts <= now + FUTURE_TOLERANCE_MS &&
+    verifyValue(left))
 }
 
 function signAnswer ({ groupId, inv, state, ts = Date.now() }, identity, pubkeyHex) {
@@ -107,6 +123,7 @@ function inviteView (invite, now = Date.now()) {
   if (invite.state === 'open') return now <= invite.expiresAt ? 'open' : 'expired'
   if (invite.state === 'waiting') return 'waiting'
   if (invite.state === 'approved') return 'helping'
+  if (invite.state === 'left') return 'left'
   return 'ended'
 }
 
@@ -138,6 +155,8 @@ module.exports = {
   INVITE_STATES,
   signRequest,
   validRequest,
+  signLeft,
+  validLeft,
   signAnswer,
   validAnswer,
   decideRequest,
