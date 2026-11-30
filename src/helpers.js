@@ -477,4 +477,14 @@ const methods = {
   },
 }
 
-module.exports = { methods, ensure, openChannel }
+// Move the profile to a fresh care base with `removed` left out. Used by
+// help:remove above and by removing an own device (src/ownDevices.js).
+async function moveCare (ctx, removed) {
+  const st = ensure(ctx)
+  const own = await requireOwn(ctx)
+  const m = await move.startMove(ctx, st ? deps(st) : { refreshShares: _refreshShares }, { from: own.groupId, removed })
+  if (st) watchOwnBase(st, await profiles.ownProfileRow(ctx), _refreshShares)
+  return m
+}
+
+module.exports = { methods, ensure, openChannel, moveCare }

@@ -125,13 +125,22 @@ export default function YourDevices ({ status, reload }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [note, setNote] = useState('')
   const rings = status?.ownRemind !== false
 
   const remove = async () => {
     const d = removing
     setBusy(true)
     setMsg('')
-    try { await call('device:remove', { pubkey: d.pubkey }); setRemoving(null) } catch (e) { setMsg(e.message) }
+    try {
+      const res = await call('device:remove', { pubkey: d.pubkey })
+      setRemoving(null)
+      // Removed, but the others could not move to a fresh copy (one of them runs
+      // an older PearCare): it still receives new entries until they can.
+      setNote(res && res.personal && !res.personalMoved
+        ? 'Removed. It can no longer change anything, but it can still receive new entries until your other devices have the newest PearCare. Update them, then remove it again.'
+        : '')
+    } catch (e) { setMsg(e.message) }
     setBusy(false)
     refresh()
   }
@@ -167,6 +176,7 @@ export default function YourDevices ({ status, reload }) {
         <Toggle on={rings} onChange={setRing} label='Ring on this phone' />
       </div>
       {!rings && <p className='muted'>Your other devices still ring. Marking a pill on any of them marks it on all.</p>}
+      {note && <p className='banner'>{note}</p>}
       <button className='btn secondary' onClick={() => setLinking(true)}>Link another phone or tablet</button>
 
       <BottomSheet open={linking} onClose={() => { setLinking(false); refresh() }} title='Link another phone or tablet'>
@@ -179,10 +189,10 @@ export default function YourDevices ({ status, reload }) {
       </BottomSheet>
 
       <BottomSheet open={!!removing} onClose={() => { if (!busy) setRemoving(null) }} title={removing && removing.name ? 'Remove ' + removing.name + '?' : 'Remove this device?'}>
-        <p style={{ textAlign: 'center' }}>It can no longer change anything. It keeps what is already on it, and while PearCare is still on it, it can still receive new entries.</p>
-        <p className='muted' style={{ textAlign: 'center' }}>To link it again later, clear PearCare's data on it first.</p>
+        <p style={{ textAlign: 'center' }}>It can no longer change anything or see anything new. It keeps what is already on it. PearCare moves your care log to a fresh private copy.</p>
+        <p className='muted' style={{ textAlign: 'center' }}>Family's shares are not changed. To close one to that phone, stop it and share again in Sharing. To link the phone again later, clear PearCare's data on it first.</p>
         {msg && <p className='banner'>{msg}</p>}
-        <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={remove}>{busy ? 'Removing...' : 'Yes, remove it'}</button>
+        <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={remove}>{busy ? 'Making a fresh private copy...' : 'Yes, remove it'}</button>
         <button className='btn secondary' disabled={busy} onClick={() => setRemoving(null)}>No, keep it</button>
       </BottomSheet>
     </>

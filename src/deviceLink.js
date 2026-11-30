@@ -156,6 +156,12 @@ function getDeviceLink (ctx) {
       keystore: makeKeystore(),
       records: makeRecords(),
       mirror: makeMirror(ctx.localDb, ctx),
+      // Removing an own device moves the others to a fresh personal base and
+      // carries every personal row across (proposals/2026-11-29-removed-device-
+      // stops-reading.md). PearCare's personal bases are encrypted from the
+      // start, so the move onto an encrypted base is never wanted.
+      listRecords: () => listMirrorRecords(ctx.localDb),
+      moveLegacyBases: false,
       channel: PAIR_CHANNEL,
       platform: '',
       // This device's core identity key on its roster row, so "Remove this

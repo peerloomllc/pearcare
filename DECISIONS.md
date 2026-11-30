@@ -2,6 +2,27 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - Removing an own device moves the personal and care bases
+Tier: T3 (proposals/2026-11-29-removed-device-stops-reading.md, approved PR #40)
+Context: a removed own device kept the care base key and the personal base key,
+so it read every new entry and every new personal row (including the row naming
+a fresh care base).
+Choice: device:remove calls device-link `removeDevice(writerKey, { move: true })`
+(device-link 0.3.0): with other devices left they all move to a fresh personal
+base sealed to them; with none left it rotates as before. Only then PearCare
+runs the existing care move (`helpers.moveCare`, the helper-removal path) with
+the removed device left out, so the new care keys go only into the profile row
+on the new personal base. PearCare now passes `listRecords` to device-link (the
+move copies every personal row) and `moveLegacyBases: false` (its bases are
+encrypted from the start). The sheet waits ("Making a fresh private copy...")
+and says family's shares are not changed. If another own device runs an older
+build (no `moveOnRemove1`), nothing moves and Settings says the removed phone can
+still receive new entries until the others are updated.
+Alternatives and open questions: see the proposal. View bases are not rotated.
+Consequences: the old personal and care bases are kept for a device that was
+offline (care base: 30 days, as after a helper removal; personal base: until
+deleteLegacyCopy, a later cleanup).
+
 ## 2026-11-29 - Stay connected in the background (Android), off by default
 Tier: T1 (no wire change; a device-local switch and an Android service)
 Context: react-native-bare-kit suspends the worklet whenever the app goes to the

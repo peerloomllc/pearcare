@@ -388,3 +388,96 @@ async function longPersonalBase (t, { afterLink, repair = false }) {
   const again = await phones.A.deviceLink.republishRecordsOnce(A.engine, dlA)
   assert.equal(again.already, true)
 }
+
+// proposals/2026-11-29-removed-device-stops-reading.md: with three own devices,
+// removing one moves the other two to a fresh personal base and then a fresh care
+// base, and the removed one gets neither.
+test('removing one of three own devices: the others move, the removed one reads nothing new', async (t) => {
+  const phones = { A: freshPhone(), B: freshPhone(), C: freshPhone() }
+  const testnet = await createTestnet(3)
+  const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
+  const P = {}
+  for (const k of Object.keys(phones)) P[k] = makeEngine(tmpDir(), mkSwarm, phones[k].methods)
+  const { A, B, C } = P
+  t.after(async () => {
+    for (const k of Object.keys(phones)) {
+      try { const d = await phones[k].deviceLink.getDeviceLink(P[k].engine); await d.stop() } catch {}
+      phones[k].deviceLink._resetForTest()
+    }
+    for (const k of Object.keys(P)) { try { await P[k].engine.close() } catch {} }
+    try { await testnet.destroy() } catch {}
+    for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }) } catch {} }
+  })
+  for (const p of [A, B, C]) {
+    await p.call('init', {})
+    await p.call('device:provisionMnemonic', { mnemonic: null })
+  }
+  const pk = (p) => hex(p.engine.identity.publicKey)
+
+  await A.call('profile:create', { kind: 'self', name: 'Rose' })
+  const { itemId } = await A.call('item:add', { type: 'pill', name: 'Heart pill', schedule: { times: ['08:00', '20:00'] } })
+  const profileId = (await A.call('care:status', {})).profileId
+  const groupOf = async (p) => (await p.engine.localDb.get('personal:profile:' + profileId))?.value?.groupId
+  const oldGroup = await groupOf(A)
+
+  for (const p of [B, C]) {
+    const pairing = await A.call('device:startPairing', {})
+    await p.call('device:consumePairLink', { url: pairing.url })
+    await waitFor('linked phone shows Rose', async () => { const s = await p.call('care:status', {}); return s.hasProfile && s.ready })
+    await waitFor('linked phone writes the care base', () => p.engine.bases.get(oldGroup)?.writable === true)
+  }
+  const dl = async (k) => phones[k].deviceLink.getDeviceLink(P[k].engine)
+  const personalKey = async (k) => hex((await dl(k)).personalBase.key)
+  await waitFor('A lists both phones', async () => (await A.call('device:list', {})).filter((d) => !d.self).length === 2)
+  await waitFor('A has both phones on the roster', async () => {
+    const rows = await (await dl('A')).listLinkedDevices()
+    return rows.some((r) => r.appPubkey === pk(B)) && rows.some((r) => r.appPubkey === pk(C))
+  })
+  const oldPersonal = await personalKey('A')
+
+  const res = await A.call('device:remove', { pubkey: pk(C) })
+  assert.equal(res.personal, true, 'C revoked on the personal base: ' + JSON.stringify(res))
+  assert.equal(res.personalMoved, true, 'the personal base moved: ' + JSON.stringify(res))
+  assert.equal(res.careMoved, true, 'the care base moved: ' + JSON.stringify(res))
+  const newPersonal = await personalKey('A')
+  assert.notEqual(newPersonal, oldPersonal)
+  const newGroup = await groupOf(A)
+  assert.ok(newGroup && newGroup !== oldGroup, 'A uses a new care base')
+
+  // B follows both moves and can write the new care base.
+  await waitFor('B on the new personal base', async () => (await personalKey('B')) === newPersonal)
+  try {
+    await waitFor('B points at the new care base', async () => (await groupOf(B)) === newGroup, 30000)
+  } catch (e) {
+    const dB = await dl('B')
+    const dA = await dl('A')
+    const info = {
+      bGroup: await groupOf(B), oldGroup, newGroup,
+      bWritable: dB.personalBase.writable, bLen: dB.personalBase.length, bViewLen: dB.personalBase.view.core.length,
+      aLen: dA.personalBase.length, aLocal: dA.personalBase.local.length,
+      bIndexers: dB.personalBase.system.indexers.length,
+      bConns: B.engine.swarm.connections.size, aConns: A.engine.swarm.connections.size,
+    }
+    const profileOps = []
+    for (let i = 0; i < dA.personalBase.local.length; i++) {
+      const blk = await dA.personalBase.local.get(i, { wait: false }).catch(() => null)
+      const v = blk && blk.node && blk.node.value
+      if (!v) continue
+      try { const op = JSON.parse(b4a.toString(v)); if (op && op.key && String(op.key).startsWith('profile:')) profileOps.push([i, op.value && op.value.groupId && op.value.groupId.slice(0, 6), op.value && op.value.updatedAt]) } catch {}
+    }
+    info.aProfileOps = profileOps
+    info.aMirror = ((await A.engine.localDb.get('personal:profile:' + profileId))?.value || {}).updatedAt
+    info.bMirror = ((await B.engine.localDb.get('personal:profile:' + profileId))?.value || {}).updatedAt
+    throw new Error(e.message + ' ' + JSON.stringify(info))
+  }
+  await waitFor('B can write the new care base', () => B.engine.bases.get(newGroup)?.writable === true)
+  await B.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'done' })
+  await waitFor('A sees what B marked', async () => (await A.call('today:get', { date: DATE })).find((o) => o.slot === '0800')?.status === 'done')
+
+  // C stays on the old personal base and never learns the new care base.
+  assert.equal(await personalKey('C'), oldPersonal, 'C is still on the old personal base')
+  await A.call('log:mark', { date: DATE, itemId, slot: '2000', status: 'done' })
+  await new Promise((r) => setTimeout(r, 4000))
+  assert.notEqual(await groupOf(C), newGroup, 'C never sees the new profile row')
+  assert.equal(C.engine.bases.get(newGroup), undefined, 'C never opens the new care base')
+})
