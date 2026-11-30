@@ -154,6 +154,11 @@ export default function About ({ onTour }) {
           <p>Know someone who would like simple, private reminders? Tell them about PearCare.</p>
           <button className='btn secondary' onClick={share}>Share PearCare</button>
         </Section>
+
+        <Section id='contact' title='Contact' open={open} toggle={toggle}>
+          <p>Questions, ideas or something not working? Write to us.</p>
+          <button className='btn secondary' onClick={() => openUrl('mailto:peerloomllc@proton.me?subject=%5BPearCare%5D%20Feedback')}>Email us</button>
+        </Section>
       </div>
 
       <p className='muted small' style={{ textAlign: 'center', marginTop: 24 }}>Version {APP_VERSION}</p>

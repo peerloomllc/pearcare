@@ -712,8 +712,6 @@ function Today ({ status, open, reload, onSetUp }) {
       )}
       {next && <NoteCard o={next} status={status} give={give} mark={mark} later={later} />}
 
-      {forOther && (pills.length + checks.length) > 0 && <DidIt items={[...checks, ...pills]} careId={careId} onDone={refresh} />}
-
       {list && list.length > 0 && (
         <>
           <h2>Today's list</h2>
@@ -723,10 +721,22 @@ function Today ({ status, open, reload, onSetUp }) {
         </>
       )}
 
-      <button className='btn secondary' onClick={() => open({ name: 'edit', item: null })}><Plus size={24} weight='bold' />{pet ? 'Add a medicine' : 'Add a pill'}</button>
-      {forOther && <button className='btn secondary' onClick={() => open({ name: 'edit', item: null, type: 'check' })}><Plus size={24} weight='bold' />Add a task</button>}
+      {forOther
+        ? (
+          <div className='pair'>
+            <button className='btn secondary' aria-label={pet ? 'Add a medicine' : 'Add a pill'} onClick={() => open({ name: 'edit', item: null })}><Plus size={24} weight='bold' />{pet ? 'Medicine' : 'Pill'}</button>
+            <button className='btn secondary' aria-label='Add a task' onClick={() => open({ name: 'edit', item: null, type: 'check' })}><Plus size={24} weight='bold' />Task</button>
+          </div>
+          )
+        : <button className='btn secondary' onClick={() => open({ name: 'edit', item: null })}><Plus size={24} weight='bold' />Add a pill</button>}
 
-      {pills.length > 0 && (
+      {/* Someone looked after: one list of medicines and tasks, each with its
+          own Did it (or Gave it) button; the row opens it to change. */}
+      {forOther && (pills.length + checks.length) > 0 && (
+        <DidIt title={(pet ? 'Medicines' : 'Pills') + ' and tasks'} items={[...checks, ...pills]} careId={careId} onDone={refresh} onOpen={(p) => open({ name: 'edit', item: p, type: p.type })} />
+      )}
+
+      {!forOther && pills.length > 0 && (
         <>
           <h2>{(helped || forOther ? (active.name ? active.name + "'s " : 'Their ') : 'My ') + (pet ? 'medicines' : 'pills')}</h2>
           <div className='card flush'>
@@ -744,7 +754,7 @@ function Today ({ status, open, reload, onSetUp }) {
         </>
       )}
 
-      {checks.length > 0 && (
+      {!forOther && checks.length > 0 && (
         <>
           <h2>Tasks</h2>
           <div className='card flush'>
@@ -772,7 +782,7 @@ function Today ({ status, open, reload, onSetUp }) {
 // "Did it just now?": one button per task and medicine of someone looked
 // after. A tap notes it now (log:did); near a set time it counts for that
 // time. The answer shows with Undo until the next tap.
-function DidIt ({ items, careId, onDone }) {
+function DidIt ({ title, items, careId, onDone, onOpen }) {
   const [last, setLast] = useState(null) // { item, slot, date, time }
   const [busy, setBusy] = useState(false)
   const note = async (item) => {
@@ -791,16 +801,24 @@ function DidIt ({ items, careId, onDone }) {
   }
   return (
     <>
-      <h2>Did it just now?</h2>
-      <div className='pair' style={{ flexWrap: 'wrap' }}>
-        {items.map((it) => <button key={it.itemId} className='btn secondary inline' data-haptic='success' disabled={busy} onClick={() => note(it)}>{it.name}</button>)}
-      </div>
+      <h2>{title}</h2>
       {last && (
         <div className='banner' role='status'>
           {last.item.name} noted at {timeWords(last.time)}.
           <button className='btn secondary' style={{ marginTop: 12, marginBottom: 0 }} onClick={undo}>Undo</button>
         </div>
       )}
+      <div className='card flush'>
+        {items.map((p) => (
+          <div key={p.itemId} className='list-row' style={{ cursor: 'default', gap: 8 }}>
+            <button className='label' onClick={() => onOpen(p)} style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', color: 'inherit', font: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }} aria-label={p.name + '. Change'}>
+              <span className='name'>{p.name}</span>
+              <span className='sub'>{p.schedule.times.length ? p.schedule.times.map(timeWords).join(', ') : 'When noted'}</span>
+            </button>
+            <button className='btn secondary inline' data-haptic='success' disabled={busy} onClick={() => note(p)}>{p.type === 'pill' ? 'Gave it' : 'Did it'}</button>
+          </div>
+        ))}
+      </div>
     </>
   )
 }
