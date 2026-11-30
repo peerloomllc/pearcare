@@ -31,6 +31,14 @@ function mark (name, extra) {
   try { console.warn('[pearcare trace] ' + name + (extra ? ' ' + JSON.stringify(extra) : '')) } catch {}
 }
 
+// Autobase 7.28.x spins for ever on an append it cannot flush (a base that
+// references entries from a writer this device never downloaded). Fixed here
+// before any base opens; see src/autobaseAppendPatch.js.
+try {
+  const fixed = require('./autobaseAppendPatch').applyAppendSpinFix(require('autobase'), require('autobase/node_modules/compact-encoding'), require('b4a'))
+  mark('autobase:appendSpinFix', { applied: fixed })
+} catch (e) { mark('autobase:appendSpinFix', { applied: false, err: (e && e.message) || String(e) }) }
+
 const engine = createGroupEngine({
   mark,
   appId: 'pearcare',

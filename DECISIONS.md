@@ -2,6 +2,31 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-30 - Patch Autobase's append loop at worklet start
+Tier: T2 (runtime patch of a pinned dependency; no wire change)
+Context: PearCare on the TCL froze at start: Today stayed "Loading...", one
+thread at 100% CPU. Reproduced on a copy of its store: share:refresh appends
+share:meta to a view base whose log references 85 entries from a writer this
+device never downloaded (a wiped emulator's old identity). Autobase 7.28.1
+`_appendBatch` re-runs `_bump()` until the append is flushed, with a safety
+break only when the local writer is idle. The new node waits on the missing
+entries, the writer is never idle, and every `_bump` settles in microtasks, so
+the event loop never got a turn (100,000 drains in 15 s). 7.28.2 does not
+change this code.
+Choice: src/autobaseAppendPatch.js replaces `Autobase.prototype._appendBatch`
+in src/bare.js before any base opens, with Autobase's own code except the flush
+loop: a round with no progress yields (backing off to 200 ms) and after 32 such
+rounds the call returns with the node still queued, as the existing safety break
+does. Applied only if the installed `_appendBatch` still has the loop it fixes
+(trace `autobase:appendSpinFix`). Covers device-link's personal base too.
+Alternatives: patch-package (PearCare has none; a runtime patch is what
+PearOffice does for hypercore); wait for an upstream fix (the phone stays frozen
+meanwhile); detect the frozen worklet in the shell (cannot fix the cause).
+Consequences: a write to such a base returns after about 5 s and stays queued;
+the share it belongs to stops updating for the viewer until its missing data
+arrives (it never will for a wiped device). Recheck on every Autobase upgrade,
+and drop the patch once upstream fixes the loop.
+
 ## 2026-11-29 - Removing an own device moves the personal and care bases
 Tier: T3 (proposals/2026-11-29-removed-device-stops-reading.md, approved PR #40)
 Context: a removed own device kept the care base key and the personal base key,
