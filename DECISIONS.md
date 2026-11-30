@@ -2,6 +2,18 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-30 - Noting things as they happen uses log rows keyed by the minute
+Tier: T3 (wire amendment; proposal `proposals/2026-11-30-pet-profile.md`,
+approved PR #58)
+Context: pet care is mostly tasks done when they happen, sometimes several a
+day ("fed at 7:15 and 18:02"). The `x` slot allows one per item per day.
+Choice: an unscheduled entry is `log:{date}:{itemId}:{hhmm}` with the minute
+it happened and `adhoc: true`. A "Did it" within 60 minutes of an open set
+time marks that time instead. Only rows with `adhoc` (or slot `x`) count as
+noted entries: a row at a time the schedule no longer has is an old answer.
+Consequence: older builds accept the rows (same key pattern) and do not show
+them. Two notes in one minute are one entry.
+
 ## 2026-11-30 - One phone, several own profiles
 Tier: T3 (pairing hands over and admits every profile; proposal
 `proposals/2026-11-30-caring-for-someone-else.md`, approved PR #53)

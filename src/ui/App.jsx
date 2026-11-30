@@ -218,7 +218,7 @@ export default function App () {
   if (screen.name === 'allset') {
     return <AllSet name={status?.name} other={!!status?.kind && status.kind !== 'self'} pet={status?.kind === 'pet'} onAddPill={() => finish({ name: 'edit', item: null, type: status?.kind === 'pet' ? 'check' : undefined })} onLater={() => finish({ name: 'today' })} />
   }
-  if (screen.name === 'edit') return <EditPill item={screen.item} type={screen.type} pet={status?.active?.kind === 'pet'} done={() => setScreen({ name: 'today' })} />
+  if (screen.name === 'edit') return <EditPill item={screen.item} type={screen.type} pet={status?.active?.kind === 'pet'} carer={!!status?.active?.kind && status.active.kind !== 'self'} done={() => setScreen({ name: 'today' })} />
 
   // Top-level screens: scrolling content over the tab bar.
   let body
@@ -662,6 +662,8 @@ function Today ({ status, open, reload, onSetUp }) {
       )}
       {next && <NoteCard o={next} status={status} give={give} mark={mark} later={later} />}
 
+      {forOther && (pills.length + checks.length) > 0 && <DidIt items={[...checks, ...pills]} careId={careId} onDone={refresh} />}
+
       {list && list.length > 0 && (
         <>
           <h2>Today's list</h2>
@@ -684,7 +686,7 @@ function Today ({ status, open, reload, onSetUp }) {
                   <span className='name'>{p.name}</span>
                   {p.detail && <span className='sub'>{p.detail}</span>}
                 </span>
-                <span className='when'>{p.schedule.times.map(timeWords).join(', ')}</span>
+                <span className='when'>{p.schedule.times.length ? p.schedule.times.map(timeWords).join(', ') : 'When noted'}</span>
                 <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
               </button>
             ))}
@@ -702,7 +704,7 @@ function Today ({ status, open, reload, onSetUp }) {
                   <span className='name'>{p.name}</span>
                   {p.detail && <span className='sub'>{p.detail}</span>}
                 </span>
-                <span className='when'>{p.schedule.times.map(timeWords).join(', ')}</span>
+                <span className='when'>{p.schedule.times.length ? p.schedule.times.map(timeWords).join(', ') : 'When noted'}</span>
                 <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
               </button>
             ))}
@@ -714,6 +716,42 @@ function Today ({ status, open, reload, onSetUp }) {
 
       <OccurrenceSheet o={sheetO} status={status} give={give} mark={mark} onClose={() => setSheetFor(null)} />
     </div>
+  )
+}
+
+// "Did it just now?": one button per task and medicine of someone looked
+// after. A tap notes it now (log:did); near a set time it counts for that
+// time. The answer shows with Undo until the next tap.
+function DidIt ({ items, careId, onDone }) {
+  const [last, setLast] = useState(null) // { item, slot, date, time }
+  const [busy, setBusy] = useState(false)
+  const note = async (item) => {
+    setBusy(true)
+    const date = todayYmd()
+    const time = nowTime()
+    const r = await call('log:did', { itemId: item.itemId, date, time, care: careId }).catch(() => null)
+    setBusy(false)
+    if (r && r.ok) { setLast({ item, slot: r.slot, date, time }); onDone() }
+  }
+  const undo = async () => {
+    const l = last
+    setLast(null)
+    await call('log:mark', { date: l.date, itemId: l.item.itemId, slot: l.slot, status: null, care: careId }).catch(() => {})
+    onDone()
+  }
+  return (
+    <>
+      <h2>Did it just now?</h2>
+      <div className='pair' style={{ flexWrap: 'wrap' }}>
+        {items.map((it) => <button key={it.itemId} className='btn secondary inline' data-haptic='success' disabled={busy} onClick={() => note(it)}>{it.name}</button>)}
+      </div>
+      {last && (
+        <div className='banner' role='status'>
+          {last.item.name} noted at {timeWords(last.time)}.
+          <button className='btn secondary' style={{ marginTop: 12, marginBottom: 0 }} onClick={undo}>Undo</button>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -827,19 +865,56 @@ const EDIT_WORDS = {
 // Quick picks when adding a task for a pet: one tap fills the name.
 const PET_TASKS = ['Feed', 'Walk', 'Brush', 'Vet visit']
 
-function EditPill ({ item, type: kind, pet, done }) {
+// 'HH:MM' now, on the phone's clock.
+const nowTime = () => { const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) }
+// "Today", "Yesterday" or "Mon, Nov 29" for a yyyymmdd date.
+function dayWords (ymd) {
+  if (ymd === todayYmd()) return 'Today'
+  const d = new Date(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8)))
+  const y = new Date(); y.setDate(y.getDate() - 1)
+  if (d.toDateString() === y.toDateString()) return 'Yesterday'
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+}
+
+// The last two weeks of one item, newest first (item:history).
+function History ({ item }) {
+  const [list, setList] = useState(null)
+  useEffect(() => { call('item:history', { itemId: item.itemId, date: todayYmd() }).then(setList).catch(() => setList([])) }, [item.itemId])
+  if (!list) return null
+  return (
+    <>
+      <h2>Last two weeks</h2>
+      {list.length === 0 && <p className='muted'>Nothing yet.</p>}
+      {list.length > 0 && (
+        <div className='card flush'>
+          {list.map((h) => (
+            <div key={h.date + h.slot} className='list-row'>
+              <span className='label'><span className='name'>{dayWords(h.date)}</span>{h.adhoc && <span className='sub'>Noted when it happened</span>}</span>
+              <span className='when'>{h.slot === 'x' ? '' : timeWords(h.slot.slice(0, 2) + ':' + h.slot.slice(2))}{h.status === 'skipped' ? ' (skipped)' : ''}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+function EditPill ({ item, type: kind, pet, carer, done }) {
   const type = item?.type || kind || 'pill'
   const w = (pet && type === 'pill' ? EDIT_WORDS.medicine : EDIT_WORDS[type]) || EDIT_WORDS.pill
   const [name, setName] = useState(item?.name || '')
   const [detail, setDetail] = useState(item?.detail || '')
   const [times, setTimes] = useState(item?.schedule?.times?.length ? item.schedule.times : ['08:00'])
+  // For someone looked after: a task or medicine may have no set time and
+  // only be noted when it happens (Did it on Today).
+  const [noTime, setNoTime] = useState(!!item && !(item.schedule?.times?.length))
   const [msg, setMsg] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const save = async () => {
-    const t = times.filter(Boolean)
+    const t = noTime ? [] : times.filter(Boolean)
     if (!name.trim()) return setMsg(w.ask)
-    if (!t.length) return setMsg('Please add at least one time.')
+    if (!t.length && !noTime) return setMsg('Please add at least one time.')
     try {
       if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule: { times: t } })
       else await call('item:add', { type, name, detail, schedule: { times: t } })
@@ -861,17 +936,24 @@ function EditPill ({ item, type: kind, pet, done }) {
         <label htmlFor='pnote'>Note (optional)</label>
         <input id='pnote' type='text' value={detail} autoComplete='off' placeholder='For example: with food' onChange={(e) => setDetail(e.target.value)} />
         <label>{w.when}</label>
-        {times.map((t, i) => (
+        {carer && (
+          <div className='toggle-row'>
+            <span>No set time, I will note it when it happens</span>
+            <Toggle on={noTime} onChange={() => setNoTime(!noTime)} label='No set time' />
+          </div>
+        )}
+        {!noTime && times.map((t, i) => (
           <div key={i} className='row' style={{ margin: '10px 0' }}>
             <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => setTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
             {times.length > 1 && <button className='btn secondary inline' onClick={() => setTimes(times.filter((_, j) => j !== i))}>Remove</button>}
           </div>
         ))}
-        <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>
+        {!noTime && <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>}
         {msg && <p className='banner'>{msg}</p>}
         <button className='btn' data-haptic='success' onClick={save}>Save</button>
         <button className='btn plain' onClick={done}>Cancel</button>
         {item && <button className='btn danger' data-haptic='warn' onClick={() => setConfirmDelete(true)}>{w.del}</button>}
+        {item && carer && <History item={item} />}
       </div>
       {item && (
         <BottomSheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title={'Delete ' + item.name + '?'}>

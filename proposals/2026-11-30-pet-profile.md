@@ -57,8 +57,9 @@ child care are mostly tasks, worded "Done" / "Did it".
 - `log:` slot: `hhmm` is now either a scheduled time or the time an
   unscheduled entry happened. The key pattern is unchanged (`\d{4}|x`).
 - `log:` rows may carry `adhoc: true` (optional, additive), set on an
-  unscheduled entry. Readers use it only to tell the two apart; a row
-  without it whose slot is not in the schedule is treated the same way.
+  unscheduled entry. Readers use it to tell the two apart. A row without it
+  whose slot is not in the schedule is an old answer to a time that was
+  changed, not a noted entry (amended while building, 2026-11-30).
 - No change to `item:`, `profile`, members or helpers. View bases get the
   new `tasks:{yyyymmdd}` row (section 4).
 
