@@ -391,7 +391,7 @@ function Setup ({ step, steps, status, go, reload }) {
     )
   }
 
-  if (step === 'notify') return <NotifyStep steps={later} back={() => go(other ? 'name' : 'voice')} next={afterNotifications} />
+  if (step === 'notify') return <NotifyStep steps={later} person={other ? (status?.name || '') : undefined} back={() => go(other ? 'name' : 'voice')} next={afterNotifications} />
 
   if (step === 'alarms') return <AlarmsStep steps={later} go={go} />
   return <FinishSetup go={go} />
@@ -402,7 +402,7 @@ function FinishSetup ({ go }) {
   return null
 }
 
-function NotifyStep ({ steps, back, next }) {
+function NotifyStep ({ steps, back, next, person }) {
   const [asked, setAsked] = useState(false)
   const moved = useRef(false)
   const go = () => { if (moved.current) return; moved.current = true; next() }
@@ -421,7 +421,9 @@ function NotifyStep ({ steps, back, next }) {
       nextLabel={<><Bell size={26} />Allow</>}
       skip={go} skipLabel='Not now'
     >
-      <p>PearCare reminds you when it is time for a pill, a little movement or some protein. Your phone will ask if that is OK.</p>
+      <p>{person !== undefined
+        ? 'PearCare reminds you when it is time for ' + (person ? person + "'s" : 'their') + ' pills and check-ins. Your phone will ask if that is OK.'
+        : 'PearCare reminds you when it is time for a pill, a little movement or some protein. Your phone will ask if that is OK.'}</p>
     </StepPage>
   )
 }
