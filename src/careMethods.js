@@ -414,12 +414,24 @@ const methods = {
     return { ok: true }
   },
 
-  'profile:update': async ({ name, care } = {}, ctx) => {
-    const { base, groupId } = await requireOwnCare(ctx, care)
+  // Change the name, or (setup only: no items yet) who the profile is for, when
+  // someone steps back in setup and picks another answer.
+  'profile:update': async ({ name, kind, care } = {}, ctx) => {
+    const { base, groupId, row } = await requireOwnCare(ctx, care)
     const cur = await viewGet(base, 'profile')
     if (!cur) throw new Error('profile row missing')
     const { sig, signer, updatedAt, v, ...rest } = cur
-    await putCare(ctx, groupId, 'profile', { ...rest, name: cleanText(name, 80) })
+    const next = { ...rest }
+    if (name !== undefined) next.name = cleanText(name, 80)
+    if (kind !== undefined && kind !== cur.kind) {
+      if (!READY_KINDS.includes(kind)) throw new Error('this kind of profile is not ready yet')
+      if ((await readItems(base)).length) throw new Error('This profile already has reminders.')
+      if (kind === 'self' && (await profiles.ownProfiles(ctx)).some((r) => r.kind === 'self' && r.profileId !== row.profileId)) throw new Error('This phone already looks after you.')
+      next.kind = kind
+      const { sig: _s, pubkey, updatedAt: _u, v: _v, ...keep } = row
+      await putPersonal(ctx, 'profile', 'profile:' + row.profileId, signPersonal(ctx, { ...keep, kind }))
+    }
+    await putCare(ctx, groupId, 'profile', next)
     await refreshShares(ctx)
     return { ok: true }
   },

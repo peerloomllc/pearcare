@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert')
-const { setupSteps, stepProgress, startScreen } = require('../src/onboarding.js')
+const { setupSteps, stepsFor, stepProgress, startScreen } = require('../src/onboarding.js')
 
 test('alarms step only on Android when exact alarms are not allowed', () => {
   assert.deepStrictEqual(setupSteps({ platform: 'android', alarms: { applies: true, allowed: false } }), ['who', 'name', 'voice', 'notify', 'alarms'])
@@ -61,4 +61,12 @@ test('a helper with no profile of their own opens on Today', () => {
   assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'follow', following: 1, helping: 1 }), { name: 'today' })
   // Part way through setting up their own reminders: back to setup.
   assert.deepStrictEqual(startScreen({ hasProfile: false, stored: 'who', helping: 1 }), { name: 'setup', step: 'who' })
+})
+
+test('caring for someone else has no voice step', () => {
+  const four = setupSteps({ platform: 'ios' })
+  assert.deepStrictEqual(stepsFor(four, 'other'), ['who', 'name', 'notify'])
+  assert.deepStrictEqual(stepsFor(four, 'self'), four)
+  assert.deepStrictEqual(stepsFor(four, undefined), four)
+  assert.deepStrictEqual(stepProgress('notify', stepsFor(four, 'other')), { n: 3, m: 3 })
 })

@@ -287,6 +287,13 @@ test('one phone, two profiles: own pills plus Mum, each with its own log, shares
   const me = await call('profile:create', { kind: 'self', name: 'Rose' })
   // Setup stepping back gets the same profile; a second "myself" is refused.
   assert.equal((await call('profile:create', { kind: 'other' })).created, false)
+  // Stepping back in setup and picking another answer changes the kind, until
+  // the profile has reminders.
+  await call('profile:update', { kind: 'other' })
+  assert.equal((await call('care:status', {})).kind, 'other')
+  await call('profile:update', { kind: 'self' })
+  assert.equal((await call('care:status', {})).kind, 'self')
+  await assert.rejects(call('profile:update', { kind: 'pet' }), /not ready/)
   await assert.rejects(call('profile:create', { kind: 'self', add: true }), /already/)
   const mum = await call('profile:create', { kind: 'other', add: true })
   assert.equal(mum.created, true)
@@ -307,6 +314,7 @@ test('one phone, two profiles: own pills plus Mum, each with its own log, shares
   await call('item:add', { type: 'pill', name: 'Heart pill', schedule: { times: ['09:00'] }, care: mum.profileId })
   await call('item:add', { type: 'check', name: 'Call Mum', schedule: { times: ['18:00'] }, care: mum.profileId })
   assert.deepEqual((await call('item:list', { care: me.profileId })).map((i) => i.name), ['Vitamin D'])
+  await assert.rejects(call('profile:update', { kind: 'other', care: me.profileId }), /already has reminders/)
   assert.deepEqual((await call('item:list', {})).map((i) => i.name).sort(), ['Call Mum', 'Heart pill'])
 
   // Both ring on this phone, each with its own kind and name.

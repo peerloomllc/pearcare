@@ -18,6 +18,13 @@ function setupSteps ({ platform, alarms } = {}) {
   return needsAlarms ? SETUP_STEPS.slice() : BASE_STEPS.slice()
 }
 
+// The steps for one kind of profile. Caring for someone else has no voice
+// step: their reminders use plain wording for now
+// (proposals/2026-11-30-caring-for-someone-else.md).
+function stepsFor (steps, kind) {
+  return kind === 'other' ? steps.filter((s) => s !== 'voice') : steps
+}
+
 // { n, m } for "n of m". A step missing from the list (alarms turned out to be
 // needed after all) is counted as one more at the end.
 function stepProgress (step, steps) {
@@ -46,4 +53,4 @@ function startScreen ({ hasProfile, stored, following = 0, helping = 0 }) {
   return { name: 'today' }
 }
 
-module.exports = { SETUP_STEPS, setupSteps, stepProgress, startScreen }
+module.exports = { SETUP_STEPS, setupSteps, stepsFor, stepProgress, startScreen }
