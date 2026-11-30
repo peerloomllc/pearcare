@@ -25,9 +25,13 @@ module.exports = function withAndroidDebugStandalone (config) {
 
     // 1. .debug applicationId suffix on the debug buildType. Anchor on the debug
     // buildType (not the signingConfigs debug block, which opens with storeFile).
+    // PEARCARE_DEBUG_SUFFIX (for example ".fresh") installs a second copy next
+    // to the usual one, with its own data and permissions: a first-run test on
+    // a phone whose normal copy holds real test data.
+    const suffix = /^\.[a-z][a-z0-9]*$/.test(process.env.PEARCARE_DEBUG_SUFFIX || '') ? process.env.PEARCARE_DEBUG_SUFFIX : '.debug'
     const anchor = /( {4}buildTypes \{\n {8}debug \{\n)/
-    if (anchor.test(contents) && !contents.includes('applicationIdSuffix ".debug"')) {
-      contents = contents.replace(anchor, '$1            applicationIdSuffix ".debug"\n')
+    if (anchor.test(contents) && !contents.includes('applicationIdSuffix "')) {
+      contents = contents.replace(anchor, '$1            applicationIdSuffix "' + suffix + '"\n')
     }
 
     // 2. Embed the JS bundle in debug too (no Metro): debuggableVariants = [].
