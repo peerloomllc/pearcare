@@ -69,9 +69,12 @@ function useTheme () {
 export default function App () {
   // Own devices name themselves after their model (Settings > Your devices).
   useEffect(() => {
+    // Also every 30 s, so a save that went nowhere (made before linking) is
+    // retried; nameSelfOnce does nothing once the name shows.
     const t = setTimeout(() => { nameSelfOnce().catch(() => {}) }, 4000)
-    const offs = ['app:active', 'care:changed'].map((ev) => on(ev, () => { nameSelfOnce().catch(() => {}) }))
-    return () => { clearTimeout(t); offs.forEach((f) => f()) }
+    const iv = setInterval(() => { nameSelfOnce().catch(() => {}) }, 30000)
+    const offs = ['app:active', 'care:changed', 'paired'].map((ev) => on(ev, () => { nameSelfOnce().catch(() => {}) }))
+    return () => { clearTimeout(t); clearInterval(iv); offs.forEach((f) => f()) }
   }, [])
   useEffect(() => { call('shell:textSize:get', {}).then((r) => markTextSize(r?.size || 100)).catch(() => {}) }, [])
   // Global haptics, as in PearList: one listener buzzes on every tap of a

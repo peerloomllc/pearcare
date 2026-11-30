@@ -16,21 +16,27 @@ const dayWords = (ms) => { const d = new Date(ms); return d.getDate() + ' ' + MO
 // when it was linked, so two unnamed devices can still be told apart.
 const nameOf = (d) => d.name || (d.self ? 'This phone' : (d.linkedAt ? 'Phone or tablet linked ' + dayWords(d.linkedAt) : 'Another phone or tablet'))
 
-// Give this device its model as a name if it has none, once per start.
+// Give this device its model as a name if it has none. Done only once the list
+// shows the name: a phone on the welcome screen is in the list too (as itself),
+// and a name saved then goes to a personal base that linking replaces, so a
+// newly linked phone stayed unnamed until a restart. A save is retried at most
+// every 30 s while the name has not shown up.
 let _named = false
-// A phone that is not linked yet (welcome screen) is not in the list, so it
-// tries again on every open until it has a name.
+let _savedAt = 0
+let _busy = false
 export async function nameSelfOnce () {
-  if (_named) return
-  const list = await call('device:list', {}).catch(() => null)
-  const me = Array.isArray(list) ? list.find((d) => d.self) : null
-  if (!me) return
-  if (me.name || me.removed) { _named = true; return }
-  const r = await call('shell:deviceModel', {}).catch(() => null)
-  if (r && r.model) {
-    const ok = await call('device:setNickname', { nickname: r.model }).then(() => true).catch(() => false)
-    if (ok) _named = true
-  }
+  if (_named || _busy || Date.now() - _savedAt < 30000) return
+  _busy = true
+  try {
+    const list = await call('device:list', {}).catch(() => null)
+    const me = Array.isArray(list) ? list.find((d) => d.self) : null
+    if (!me) return
+    if (me.name || me.removed) { _named = true; return }
+    const r = await call('shell:deviceModel', {}).catch(() => null)
+    if (!r || !r.model) return
+    const res = await call('device:setNickname', { nickname: r.model }).catch(() => null)
+    if (res?.ok) _savedAt = Date.now()
+  } finally { _busy = false }
 }
 const minutesLeft = (ms) => Math.max(0, Math.ceil((ms - Date.now()) / 60000))
 
