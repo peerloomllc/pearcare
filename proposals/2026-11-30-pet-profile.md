@@ -5,7 +5,7 @@
   ("walked Rex at 3:40"), with a short history.
 - **Tier:** T3 (wire amendment: a new use of the `log:` slot and one optional
   field). Older builds accept every new row, so no peer has to update.
-- **Status:** draft, waiting for Tim.
+- **Status:** approved by Tim 2026-11-30 (PR #58).
 
 Decided by Tim before the draft (2026-11-30): pet before child, and the first
 version also notes things as they happen. Not everything is a pill: pet and
@@ -59,13 +59,22 @@ child care are mostly tasks, worded "Done" / "Did it".
 - `log:` rows may carry `adhoc: true` (optional, additive), set on an
   unscheduled entry. Readers use it only to tell the two apart; a row
   without it whose slot is not in the schedule is treated the same way.
-- No change to `item:`, `profile`, members, helpers or view bases.
+- No change to `item:`, `profile`, members or helpers. View bases get the
+  new `tasks:{yyyymmdd}` row (section 4).
 
 ### 4. Who sees what
 
 - Helpers (a pet sitter) see and write everything, as they do now.
-- Viewers ("Can see") get the scheduled times only, as now. Noted entries are
-  not in the view base in this version.
+- Viewers ("Can see") with the whole-day scope (`daily`) also see tasks and
+  noted entries (Tim, 2026-11-30). They go in a new view base row,
+  `tasks:{yyyymmdd}`, `{ date, entries: [{ label, type: 'check'|'pill', slot,
+  status, at?, adhoc? }], updatedAt, v: 1, signer, sig }`, written by owner
+  devices like `day:`. Labels follow the share's `names` choice ("Task" or
+  "Medicine" without names). The `day:` row stays exactly as it is.
+- Why a separate row: an older viewer's apply rules accept only `pill`,
+  `move` and `eat` entries in `day:`, so one task there would make it reject
+  the whole day. An older viewer rejects the unknown `tasks:` key and keeps
+  seeing the day as before.
 
 ## Compat
 
@@ -95,11 +104,8 @@ child care are mostly tasks, worded "Done" / "Did it".
 Hide "Caring for a pet" and the Did it button. Rows already written stay
 valid and keep showing in the history of a build that has it.
 
-## Open questions
+## Decided (Tim, 2026-11-30)
 
-1. **The 60-minute window:** a "Did it" near a set time counts for that time
-   (as proposed), or always a separate entry? Recommend the window.
-2. **Viewers:** noted entries stay out of shares for now (as proposed), or
-   shown to people who can see the whole day? Recommend out for now.
-3. **Quick picks for a pet:** Feed, Walk, Brush, Vet visit (as proposed), or
-   just a name box? Recommend the quick picks.
+1. **The 60-minute window:** a Did it near a set time counts for that time.
+2. **Viewers:** whole-day viewers see tasks and noted entries (section 4).
+3. **Quick picks for a pet:** Feed, Walk, Brush, Vet visit.
