@@ -54,6 +54,16 @@ const engine = createGroupEngine({
 
 engine.start()
 
+// Opt-in seeder (src/seeders.js, wire protocol section 9). Started once the
+// engine has its swarm, which arrives with `init`. It stays idle until the
+// person pairs a seeder or a share or care base they follow lists one.
+const seedingTimer = setInterval(() => {
+  if (!engine.swarm || !engine.localDb) return
+  clearInterval(seedingTimer)
+  try { require('./seeders').getSeeding(engine).start() } catch {}
+}, 1000)
+if (typeof seedingTimer.unref === 'function') seedingTimer.unref()
+
 // The shell's bare-kit suspends this worklet when PearCare goes to the
 // background and resumes it on return. Without telling the swarm, the DHT and
 // its connections sat frozen and the TCL took about 2 minutes after reopening

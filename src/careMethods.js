@@ -16,10 +16,11 @@ const { encodeSeeLink } = require('./shareLink')
 const { occurrencesOnDate, addDays, ymdOf } = require('./schedule')
 const { decideDid, adhocEntries } = require('./didIt')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
-const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic } = require('./deviceLink')
+const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic, currentDeviceLink } = require('./deviceLink')
 const follow = require('./follow')
 const profiles = require('./careProfiles')
 const helpers = require('./helpers')
+const seeders = require('./seeders')
 const ownDevices = require('./ownDevices')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
@@ -193,7 +194,7 @@ function cleanAlerts (a) {
 
 // The share:meta a share should have now. Only the fields that change are
 // compared on refresh (name, owners), so an unchanged share writes nothing.
-async function metaFor (care, share) {
+async function metaFor (ctx, care, share) {
   const profile = await viewGet(care.base, 'profile')
   const meta = {
     ownerName: profile?.name || '',
@@ -204,10 +205,16 @@ async function metaFor (care, share) {
   }
   if (share.scope === 'daily' && share.names === true) meta.names = true
   if (share.alerts) meta.alerts = share.alerts
+  // The viewer fetches from these seeders when the owner turned it on.
+  if (share.seeder === true) {
+    const list = await seeders.ownSeeders(ctx.localDb)
+    if (list.length) meta.seeders = list
+  }
   return meta
 }
 
 const metaChanged = (cur, next) => !cur ||
+  JSON.stringify(cur.seeders || []) !== JSON.stringify(next.seeders || []) ||
   cur.ownerName !== next.ownerName ||
   JSON.stringify(cur.owners) !== JSON.stringify(next.owners) ||
   JSON.stringify(cur.alerts || null) !== JSON.stringify(next.alerts || null)
@@ -238,7 +245,7 @@ async function refreshShare (ctx, care, share, dates) {
   if (!vb || !vb.writable) return
   const cur = await viewGet(vb, viewWire.META_KEY)
   if (cur?.revoked) return
-  const next = await metaFor(care, share)
+  const next = await metaFor(ctx, care, share)
   if (metaChanged(cur, next)) await putCare(ctx, share.shareId, viewWire.META_KEY, next)
   const items = await readItems(care.base)
   for (const date of dates) {
@@ -309,8 +316,62 @@ async function publicShare (ctx, share) {
     revokedAt: share.revokedAt || null,
     stuck: !share.revoked && await isStuck(ctx, share.shareId),
     link: share.revoked ? null : share.link,
+    seeder: share.seeder === true,
     viewer,
   }
+}
+
+// --- seeder helpers ----------------------------------------------------------
+
+const APP_LABEL = 'PearCare'
+
+// Replace the person's seeder list (personal row `seeders`, synced to all own
+// devices), then name it on every own care base's profile row and in every
+// share that has the seeder on.
+async function setOwnSeeders (ctx, keys) {
+  const list = seeders.cleanKeys(keys)
+  await putPersonal(ctx, 'seeders', 'seeders', signPersonal(ctx, { list }))
+  await refreshSeederProfiles(ctx)
+  await refreshShares(ctx)
+}
+
+// profile.seeders on each own care base this device can write, so helpers'
+// phones fetch from the same seeders. Written only when it differs.
+async function refreshSeederProfiles (ctx) {
+  const list = await seeders.ownSeeders(ctx.localDb)
+  for (const own of await profiles.ownProfiles(ctx)) {
+    const base = ctx.bases.get(own.groupId)
+    if (!base || !base.writable) continue
+    const cur = await viewGet(base, 'profile').catch(() => null)
+    if (!cur) continue
+    if (JSON.stringify(seeders.cleanKeys(cur.seeders)) === JSON.stringify(list)) continue
+    const { sig, signer, updatedAt, v, seeders: _old, ...rest } = cur
+    await putCare(ctx, own.groupId, 'profile', list.length ? { ...rest, seeders: list } : rest).catch(() => {})
+  }
+}
+
+// What this person backs up to their seeders: the personal base, each own care
+// base and the shares with the seeder on (bootstrap keys, hex).
+async function seededBootstraps (ctx) {
+  const out = []
+  const dl = currentDeviceLink()
+  if (dl && dl.personalBase && dl.personalBase.key) out.push(b4a.toString(dl.personalBase.key, 'hex'))
+  for (const own of await profiles.ownProfiles(ctx)) {
+    const base = ctx.bases.get(own.groupId)
+    if (base) out.push(b4a.toString(base.key, 'hex'))
+    for (const sh of await listShares(ctx, own.profileId)) {
+      const vb = sh.seeder === true && !sh.revoked ? ctx.bases.get(sh.shareId) : null
+      if (vb) out.push(b4a.toString(vb.key, 'hex'))
+    }
+  }
+  return [...new Set(out)]
+}
+
+// Ask every seeder this phone is paired with to drop one base after its 7-day
+// wait. In the background.
+async function dropEverywhere (ctx, bootstrap) {
+  const s = seeders.getSeeding(ctx.engine)
+  for (const p of await s.paired()) s.drop(p.seederKey, bootstrap).catch(() => {})
 }
 
 // --- methods --------------------------------------------------------------
@@ -430,6 +491,8 @@ const methods = {
       createdAt: now,
     }))
     if (add) await profiles.setActive(ctx, profileId)
+    // Seeders already chosen back this profile up too; helpers learn them here.
+    if ((await seeders.ownSeeders(ctx.localDb)).length) await refreshSeederProfiles(ctx).catch(() => {})
     return { profileId, created: true }
   },
 
@@ -766,6 +829,7 @@ const methods = {
     }
     const { sig, pubkey, updatedAt, v, ...keep } = share
     await putPersonal(ctx, 'view', viewRowKey(row.profileId, share.shareId), signPersonal(ctx, { ...keep, revoked: true, revokedAt: Date.now() }))
+    if (share.seeder === true && vb) await dropEverywhere(ctx, b4a.toString(vb.key, 'hex')).catch(() => {})
     await ctx.localDb.del('groups:joined:' + share.shareId).catch(() => {})
     await ctx.destroyGroup(share.shareId).catch(() => {})
     return { ok: true }
@@ -779,6 +843,65 @@ const methods = {
     if (ymd) lastDate = ymd
     const d = currentYmd()
     return { shares: await refreshShares(ctx, [d, addDays(d, -1)]) }
+  },
+
+  // --- opt-in seeder (wire protocol section 9, src/seeders.js) ------------
+  // Seeders paired on this phone plus any another own device added. `inUse`:
+  // the personal base and care bases back up to it.
+  'seeder:list': async (_args, ctx) => {
+    const s = seeders.getSeeding(ctx.engine)
+    const paired = new Map((await s.paired()).map((p) => [p.seederKey, p]))
+    const own = await seeders.ownSeeders(ctx.localDb)
+    const keys = [...new Set([...paired.keys(), ...own])]
+    return keys.map((k) => ({ seederKey: k, paired: paired.has(k), pairedAt: paired.get(k)?.pairedAt || null, inUse: own.includes(k) }))
+  },
+
+  // Pair with a seeder from its link, then back up the personal base and every
+  // own care base to it on all own devices. showName sends "PearCare" so the
+  // seeder's dashboard can show the app; off sends no name.
+  'seeder:pair': async ({ link, showName = false } = {}, ctx) => {
+    if (typeof link !== 'string' || !link.trim()) throw new Error('Paste the link the seeder shows')
+    const s = seeders.getSeeding(ctx.engine)
+    s.start()
+    const { seederKey } = await s.pair(link.trim(), { app: showName === true ? APP_LABEL : null })
+    await setOwnSeeders(ctx, [...(await seeders.ownSeeders(ctx.localDb)), seederKey])
+    s.sweep().catch(() => {})
+    return { seederKey }
+  },
+
+  // Stop using a seeder: off the list (every own device stops), off each care
+  // base's profile and every share, then ask it to drop what it holds after its
+  // 7-day wait (in the background).
+  'seeder:stop': async ({ seederKey } = {}, ctx) => {
+    if (typeof seederKey !== 'string' || !/^[0-9a-f]{64}$/.test(seederKey)) throw new Error('seederKey required')
+    const s = seeders.getSeeding(ctx.engine)
+    const wasPaired = (await s.paired()).some((p) => p.seederKey === seederKey)
+    const bootstraps = await seededBootstraps(ctx)
+    await setOwnSeeders(ctx, (await seeders.ownSeeders(ctx.localDb)).filter((k) => k !== seederKey))
+    if (wasPaired) {
+      for (const b of bootstraps) s.drop(seederKey, b).catch(() => {})
+      await s.forget(seederKey)
+    } else s.sweep().catch(() => {})
+    return { stopped: true, dropping: wasPaired ? bootstraps.length : 0 }
+  },
+
+  // The seeder for one viewer's share (default off). On lists the seeders in
+  // that share's share:meta so the viewer fetches from them; off removes them
+  // and asks the seeders to drop the share after the 7-day wait.
+  'seeder:share:set': async ({ shareId, on } = {}, ctx) => {
+    const found = await shareOwner(ctx, shareId)
+    if (!found) throw new Error('share not found')
+    const { row, share } = found
+    if (share.revoked) throw new Error('this share has ended')
+    const { sig, pubkey, updatedAt, v, ...keep } = share
+    const next = { ...keep, seeder: !!on }
+    if (!on) delete next.seeder
+    await putPersonal(ctx, 'view', viewRowKey(row.profileId, share.shareId), signPersonal(ctx, next))
+    await refreshShares(ctx)
+    const vb = ctx.bases.get(share.shareId)
+    if (!on && vb) await dropEverywhere(ctx, b4a.toString(vb.key, 'hex'))
+    seeders.getSeeding(ctx.engine).sweep().catch(() => {})
+    return { shareId, seeder: !!on }
   },
 
   // Two-week donation nudge (suite pattern). Device-local, never replicated.

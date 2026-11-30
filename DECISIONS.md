@@ -2,6 +2,25 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-30 - Opt-in PeerLoom Seeder, ported from PearPetal
+Tier: T2 (builds wire protocol section 9 as approved; two additive fields)
+Context: section 9 planned the seeder from the start; nothing was built.
+Choice: core's seeding module (`src/seeders.js`, PearPetal's shape). The
+person's list is the personal row `seeders` ({ list }). Every own device
+backs up the personal base and each own care base to it. Owner devices also
+put the list on each care base's `profile` row (`seeders`), so a helper's
+phone fetches from the same seeders; a view base uses it only when turned on
+for that viewer (`seeder: true` on the personal `view:` row, keys in
+`share:meta.seeders`). An archived profile's care base is no longer backed
+up. Stop using asks for drops 7 days out. The name switch sends "PearCare",
+on by default (as PearPetal).
+Dependencies: blind-peering 2.10.1 with npm overrides pinning
+blind-peer-muxer 1.7.0 and blind-push 1.0.2 (PearPetal's versions). The
+newest blind-push needs hypercore 11.40.4, which would have pulled hypercore
+from 11.33.5 to 11.40.5 under every app path; that upgrade is its own task.
+Consequence: older builds keep the extra fields (profile and share:meta rules
+check only their own fields) and do not use them.
+
 ## 2026-11-30 - Noting things as they happen uses log rows keyed by the minute
 Tier: T3 (wire amendment; proposal `proposals/2026-11-30-pet-profile.md`,
 approved PR #58)

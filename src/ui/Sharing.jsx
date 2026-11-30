@@ -7,6 +7,7 @@ import QRCode from 'qrcode'
 import { call, on, haptic } from './ipc.js'
 import { Check, QrCode, Trash } from '@phosphor-icons/react'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
+import { useSeeders } from './Seeder.jsx'
 import { radius as r } from './theme.js'
 
 const pad2 = (n) => String(n).padStart(2, '0')
@@ -152,6 +153,9 @@ export default function Sharing ({ myName = '', onNamed, person }) {
   const [shares, setShares] = useState([])
   const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', share }
   const [stopping, setStopping] = useState(null)
+  const [seederList] = useSeeders()
+  const hasSeeder = (seederList || []).some((x) => x.inUse)
+  const setSeeder = async (s, onOff) => { await call('seeder:share:set', { shareId: s.shareId, on: onOff }).catch(() => {}); refresh() }
 
   const refresh = useCallback(async () => {
     setShares(await call('share:list', {}).catch(() => []))
@@ -181,6 +185,12 @@ export default function Sharing ({ myName = '', onNamed, person }) {
           </CardHead>
           <div className='muted'>{scopeWords(s)}</div>
           <div className='muted'>{s.viewer ? 'Has joined' : 'Has not joined yet'}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
+          {hasSeeder && (
+            <div className='toggle-row'>
+              <span>Updates through your seeder, even when your phone is off</span>
+              <Toggle on={!!s.seeder} onChange={() => setSeeder(s, !s.seeder)} label={'Use the seeder for ' + (s.label || 'them')} />
+            </div>
+          )}
           {s.stuck && (
             <>
               <p className='banner' style={{ marginTop: 12 }}>{(s.label || 'Their') + (s.label ? "'s" : '')} view is not updating. A phone that was removed or cleared left it waiting.</p>

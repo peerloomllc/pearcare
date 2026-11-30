@@ -11,11 +11,12 @@
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import Sharing from './Sharing.jsx'
+import SeederSection from './Seeder.jsx'
 import YourDevices, { nameSelfOnce } from './Devices.jsx'
 import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
@@ -1237,6 +1238,12 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
       {own && (
         <Collapsible title='Your devices' icon={DeviceMobile} {...sec('devices')}>
           <YourDevices status={status} reload={reload} />
+        </Collapsible>
+      )}
+
+      {own && (
+        <Collapsible title='Seeder' icon={HardDrives} {...sec('seeder')}>
+          <SeederSection />
         </Collapsible>
       )}
 
