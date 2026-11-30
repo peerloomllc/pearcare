@@ -131,6 +131,8 @@ function makeMirror (localDb, ctx) {
     if (!PERSONAL_TYPES.includes(type)) return
     if (value == null) { await localDb.del(MIRROR_PREFIX + key).catch(() => {}); return }
     const changed = await mirrorPut(localDb, key, value).catch(() => false)
+    // It came from the personal base, so the base holds it.
+    await markPut(localDb, _baseKeyHex, key, value)
     if (changed && _mirrorHook && ctx) {
       const t = setTimeout(() => { try { Promise.resolve(_mirrorHook(ctx, type, key, value)).catch(() => {}) } catch {} }, 0)
       if (t && typeof t.unref === 'function') t.unref()
@@ -171,7 +173,9 @@ function getDeviceLink (ctx) {
       },
     })
     await dl.start()
-    await republishMirror(ctx.localDb, dl)
+    _baseKeyHex = baseKeyOf(dl)
+    const rp = await republishMirror(ctx.localDb, dl)
+    try { console.warn('[pearcare trace] personal:republish ' + JSON.stringify(rp)) } catch {}
     // Fire and forget: it waits until this device is a writer.
     if (dl.personalBase) republishRecordsOnce(ctx, dl).catch(() => {})
     return dl
@@ -250,7 +254,7 @@ function republishAfterLink (ctx, data) {
         return
       }
     }
-    await republishMirror(ctx.localDb, dl).catch(() => {})
+    await republishMirror(ctx.localDb, dl, { all: true }).catch(() => {})
   }
   const t = setTimeout(tick, 0)
   if (t && typeof t.unref === 'function') t.unref()
@@ -284,6 +288,7 @@ function scheduleRepublish (ctx) {
 function _resetForTest () {
   if (_retry && _retry.timer) clearTimeout(_retry.timer)
   _retry = null
+  _baseKeyHex = null
   _republishAfterLinkOn = true
   _dlPromise = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {}
 }
@@ -305,21 +310,53 @@ async function putPersonal (ctx, type, key, value) {
     return value
   }
   await dl.enable()
-  if (!(await dl.putRecord(type, key, value))) {
+  if (await dl.putRecord(type, key, value)) await markPut(ctx.localDb, baseKeyOf(dl), key, value)
+  else {
     try { console.warn('[pearcare] personal base did not take ' + type + ' (not writable yet), kept on this phone') } catch {}
     scheduleRepublish(ctx)
   }
   return value
 }
 
-// Put every mirrored row into the personal base. Rows are signed and LWW, so a
-// row already there changes nothing. Covers rows written while the base could
-// not start, and a phone whose keystore lost the phrase (new identity, new base).
-async function republishMirror (localDb, dl) {
+// Which rows this phone knows are in the personal base: a local note per base,
+// 'personalPut:{baseKey}:{key}' -> the row's sig. Written when putRecord takes a
+// row and when a row arrives from the base (makeMirror). A new base (a rotation,
+// or a lost phrase) has no notes, so everything goes in again there.
+const PUT_PREFIX = 'personalPut:'
+let _baseKeyHex = null
+function baseKeyOf (dl) {
+  try { const k = dl && dl.personalBase && dl.personalBase.key; return k ? b4a.toString(k, 'hex') : null } catch { return null }
+}
+async function markPut (localDb, baseKey, key, value) {
+  if (!baseKey || !value || value.sig == null) return
+  await localDb.put(PUT_PREFIX + baseKey + ':' + key, String(value.sig)).catch(() => {})
+}
+async function isPut (localDb, baseKey, key, value) {
+  if (!baseKey || !value || value.sig == null) return false
+  const v = (await localDb.get(PUT_PREFIX + baseKey + ':' + key).catch(() => null))?.value
+  return v === String(value.sig)
+}
+
+// Put mirrored rows into the personal base. Rows are signed and LWW, so a row
+// already there changes nothing, but each put appends to the log. By default
+// only rows the base is not known to hold (no note, or an older copy) go in:
+// rows written while the base could not start, or that it did not take. `all`
+// puts every row in again, for when another device must apply them after it
+// links (republishAfterLink, the pairing code, a rotation).
+async function republishMirror (localDb, dl, { all = false } = {}) {
   const rows = await listMirrorRecords(localDb)
-  if (!rows.length) return
+  if (!rows.length) return { put: 0, skipped: 0 }
   await dl.enable()
-  for (const { type, key, value } of rows) await dl.putRecord(type, key, value).catch(() => {})
+  const baseKey = baseKeyOf(dl)
+  if (baseKey) _baseKeyHex = baseKey
+  let put = 0
+  let skipped = 0
+  for (const { type, key, value } of rows) {
+    if (!all && await isPut(localDb, baseKey, key, value)) { skipped++; continue }
+    const ok = await dl.putRecord(type, key, value).catch(() => false)
+    if (ok) { put++; await markPut(localDb, baseKey, key, value) }
+  }
+  return { put, skipped }
 }
 
 // Put a personal row another device handed over (the pairing handshake, see

@@ -400,7 +400,7 @@ const methods = {
     // new phone gets the current ones even if a write never reached it (seen
     // on the TCL: the rows two moves wrote were only in the local copy, and
     // the new phone opened the first care base).
-    await republishMirror(ctx.localDb, dl).catch(() => {})
+    await republishMirror(ctx.localDb, dl, { all: true }).catch(() => {})
     const now = Date.now()
     if (st.pairing && st.pairing.expiresMs <= now) { try { dl.cancelPairing() } catch {} st.pairing = null }
     const inv = await dl.startPairing()
@@ -512,7 +512,7 @@ const methods = {
           out.personal = !!res?.revoked
           // Removing the last other device moves the personal base to a fresh
           // one the removed phone cannot read; put every personal row there.
-          if (res?.rotated?.rotated) await republishMirror(ctx.localDb, dl).catch(() => {})
+          if (res?.rotated?.rotated) await republishMirror(ctx.localDb, dl, { all: true }).catch(() => {})
         }
       } catch {}
       ctx.emit('care:changed', { devices: true })
