@@ -405,6 +405,34 @@ const methods = {
     return { profileId, created: true }
   },
 
+  // "Stop looking after {name}": the profile's personal row is marked archived
+  // (its reminders stop at the next sync and other own devices drop it), every
+  // share of it stops, and its helpers can no longer write (member row
+  // removed, writer revoked). The care base is left as it is, unused. The last
+  // own profile cannot be archived.
+  'profile:archive': async ({ care } = {}, ctx) => {
+    const all = await profiles.ownProfiles(ctx)
+    const row = all.find((r) => r.profileId === String(care || ''))
+    if (!row) throw new Error('unknown profile')
+    if (all.length < 2) throw new Error('This is the only profile on this phone.')
+    for (const sh of (await listShares(ctx, row.profileId)).filter((x) => !x.revoked)) {
+      await methods['share:revoke']({ shareId: sh.shareId }, ctx).catch(() => {})
+    }
+    const base = ctx.bases.get(row.groupId)
+    if (base && base.writable) {
+      const { mintRevokeWriter } = require('./admission')
+      for await (const { value } of base.view.createReadStream(wire.MEMBER_RANGE)) {
+        if (!value || wire.roleOf(value) !== 'helper' || value.removed === true) continue
+        const { sig, signer, updatedAt, v, ...rest } = value
+        await putCare(ctx, row.groupId, wire.memberKey(value.pubkey), { ...rest, removed: true })
+        if (value.writerKey) await ctx.append(row.groupId, mintRevokeWriter(value.writerKey, { groupId: row.groupId, identity: ctx.identity })).catch(() => {})
+      }
+    }
+    const { sig, pubkey, updatedAt, v, ...keep } = row
+    await putPersonal(ctx, 'profile', 'profile:' + row.profileId, signPersonal(ctx, { ...keep, archived: true, archivedAt: Date.now() }))
+    return { ok: true }
+  },
+
   // Show another profile (own or helped). Device-local.
   'care:select': async ({ id } = {}, ctx) => {
     const entries = await profiles.careEntries(ctx)

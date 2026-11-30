@@ -97,14 +97,15 @@ export function HelpRequests () {
   return <>{waiting.map((h) => <WaitingCard key={h.inv} h={h} onDone={refresh} />)}</>
 }
 
-function sendHelpInvite (link) {
-  const text = 'I would like you to help me with PearCare. Open this link on your phone within a day: ' + link
+function sendHelpInvite (link, person) {
+  const what = person ? 'help me look after ' + person + ' with PearCare' : 'help me with PearCare'
+  const text = 'I would like you to ' + what + '. Open this link on your phone within a day: ' + link
   return call('shell:share', { text, title: 'PearCare invite' }).catch(() => {})
 }
 
 // The invite on screen. When the person opens it, ask for the answer right
 // here; after Approve say so and close by itself.
-function HelpInvite ({ invite, onDone }) {
+function HelpInvite ({ invite, onDone, person }) {
   const who = invite.label || 'them'
   const [list, refresh] = useHelpers()
   const [approved, setApproved] = useState(false)
@@ -137,7 +138,7 @@ function HelpInvite ({ invite, onDone }) {
     <>
       <p style={{ textAlign: 'center' }}>Ask {who} to scan this with their phone camera, or send them the link. It works for one person, until {untilWords(invite.expiresAt)}.</p>
       <QrImage text={invite.link} />
-      <button className='btn' onClick={() => sendHelpInvite(invite.link)}>Send the invite</button>
+      <button className='btn' onClick={() => sendHelpInvite(invite.link, person)}>Send the invite</button>
       <button className='btn plain' data-haptic='success' onClick={onDone}>Done</button>
     </>
   )
@@ -221,7 +222,7 @@ function StayConnectedAsk ({ who, onYes, onNo }) {
 }
 
 // Owner, in Settings > Sharing: helpers and invites.
-export function HelperList ({ myName, onNamed }) {
+export function HelperList ({ myName, onNamed, person }) {
   const [list, refresh] = useHelpers()
   const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'stay', invite } | { mode: 'invite', invite }
   const [stay, setStay] = useKeepConnected()
@@ -288,7 +289,7 @@ export function HelperList ({ myName, onNamed }) {
       <BottomSheet open={!!sheet} onClose={close} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.invite.label || 'them') : sheet?.mode === 'stay' ? 'Stay connected?' : 'Let someone help'}>
         {sheet?.mode === 'new' && <NewHelper myName={myName} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: stay?.supported && !stay.on ? 'stay' : 'invite', invite: made }) }} />}
         {sheet?.mode === 'stay' && <StayConnectedAsk who={sheet.invite.label} onYes={async () => { await setStay(true); setSheet({ mode: 'invite', invite: sheet.invite }) }} onNo={() => setSheet({ mode: 'invite', invite: sheet.invite })} />}
-        {sheet?.mode === 'invite' && <HelpInvite invite={sheet.invite} onDone={close} />}
+        {sheet?.mode === 'invite' && <HelpInvite invite={sheet.invite} person={person} onDone={close} />}
       </BottomSheet>
 
       <BottomSheet open={!!stopping} onClose={() => { if (!moving) setStopping(null) }} title={'Stop ' + (stopping ? nameOf(stopping) : 'them') + ' helping?'}>
