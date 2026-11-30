@@ -226,7 +226,8 @@ function helperReminder ({ type, person = '', pill = '' } = {}) {
   const title = (who ? who + ': ' : '') + (TITLES[type] || 'Reminder')
   if (type === 'move') return { title, body: who ? 'Time for ' + who + ' to move.' : 'Time for them to move.' }
   if (type === 'eat') return { title, body: who ? 'Protein check for ' + who + '.' : 'Time for their protein check.' }
-  return { title, body: name ? name + '.' : 'Time for a task.' }
+  // A task: its name is the title ("Rex: Walk").
+  return { title: (who ? who + ': ' : '') + (name || 'To do'), body: who ? 'Time to do this for ' + who + '.' : 'Time to do this.' }
 }
 
 module.exports = { helperReminder, namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }
