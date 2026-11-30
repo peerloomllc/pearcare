@@ -110,6 +110,16 @@ b{font-weight:700}
 .progress .track{flex:1;height:8px;border-radius:4px;background:var(--color-border);overflow:hidden}
 .progress .fill{height:100%;background:var(--color-primary);transition:width 200ms ease}
 .progress .count{font-size:17px;font-weight:600;color:var(--color-text-secondary);flex-shrink:0}
+.pic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:4px 0 8px}
+.pic-card{position:relative;display:grid;grid-template-rows:96px auto auto;justify-items:center;align-content:start;gap:6px;padding:14px 8px 12px;border:2px solid var(--color-border);border-radius:16px;background:var(--color-surface-card);color:var(--color-text-primary);font:inherit;text-align:center;cursor:pointer;transition:transform .25s,border-color .25s,box-shadow .25s}
+.pic-card .char{align-self:center}
+.pic-card.on{border-color:var(--color-primary);transform:translateY(-4px);box-shadow:var(--note-shadow)}
+.pic-label{font-weight:700;font-size:19px;line-height:1.2}
+.pic-sub{display:block;font-size:16px;line-height:1.35;color:var(--color-text-secondary)}
+.pic-tick{position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:50%;background:var(--color-primary);color:var(--color-text-on-primary);display:flex;align-items:center;justify-content:center;animation:pc-pop .35s cubic-bezier(.3,1.6,.5,1)}
+.pic-row{display:grid;grid-template-columns:72px minmax(0,1fr);gap:14px;align-items:center;padding:14px;border:2px solid var(--color-border);border-radius:16px;background:var(--color-surface-card);color:var(--color-text-primary);font:inherit;text-align:left;cursor:pointer}
+.pic-row b{display:block;font-size:19px;margin-bottom:2px}
+@media (prefers-reduced-motion:reduce){.pic-card,.pic-card.on{transition:none;transform:none}.pic-tick{animation:none}}
 .preview{background:var(--color-surface-card);border-radius:6px;border-top:8px solid var(--color-note);box-shadow:var(--note-shadow);padding:14px 16px;margin:20px 0 8px}
 .preview .tag{display:block;font-size:17px;font-weight:600;color:var(--color-text-secondary);letter-spacing:0.04em;text-transform:uppercase}
 .preview .voice{margin:4px 0 0;font-family:${SERIF};font-size:21px;line-height:1.4;font-weight:500}
