@@ -76,7 +76,7 @@ test('follow a share, keep it over a restart, refuse bad and own links, remove i
   let V = phone(vdir)
   await V.call('init', {})
   await V.call('device:provisionMnemonic', { mnemonic: null })
-  assert.deepEqual(await V.call('care:status', {}), { hasProfile: false, following: 0, helping: 0, profiles: [], active: null })
+  assert.deepEqual(await V.call('care:status', {}), { hasProfile: false, following: 0, helping: 0, profiles: [], active: null, me: '' })
   await assert.rejects(V.call('follow:join', { link: 'https://example.com/see#base=1' }), /not a PearCare sharing link/)
   await assert.rejects(V.call('follow:join', { link: share.link.replace(/&owner=[0-9a-f]+/, '') }), /not a PearCare sharing link/)
 

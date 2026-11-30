@@ -65,7 +65,7 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
 
   await call('init', {})
   await call('device:provisionMnemonic', { mnemonic: null })
-  assert.deepEqual(await call('care:status', {}), { hasProfile: false, following: 0, helping: 0, profiles: [], active: null })
+  assert.deepEqual(await call('care:status', {}), { hasProfile: false, following: 0, helping: 0, profiles: [], active: null, me: '' })
   await assert.rejects(call('profile:create', { kind: 'robot' }), /unknown profile kind/)
 
   const { profileId, created } = await call('profile:create', { kind: 'self' })
@@ -415,4 +415,48 @@ test('Did it: near a set time marks it, otherwise a noted entry; history and tod
   const plan = await call('plan:get', { from: D, days: 1 })
   const { planWindow } = require('../src/schedule')
   assert.ok(planWindow(plan.items, { now: new Date(2026, 11, 1, 0, 0).getTime(), days: 1, limit: 60, status: plan.status }).every((o) => o.itemId !== feed))
+})
+
+test('the owner\'s own name: pref:me, kept in step with Myself', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-me-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  // A carer: only Mum, so no name until they give one.
+  const mum = await call('profile:create', { kind: 'other' })
+  await call('profile:update', { name: 'Mum', care: mum.profileId })
+  assert.deepEqual(await call('me:get', {}), { name: '' })
+  await call('me:set', { name: 'Rose' })
+  assert.equal((await call('care:status', {})).me, 'Rose')
+  assert.equal((await call('care:status', {})).name, 'Mum', 'Mum keeps her own name')
+  // Myself added later: me:set and renaming Myself change both.
+  const me = await call('profile:create', { kind: 'self', add: true })
+  await call('me:set', { name: 'Rosie' })
+  assert.equal((await call('care:status', {})).name, 'Rosie')
+  await call('profile:update', { name: 'Rose', care: me.profileId })
+  assert.deepEqual(await call('me:get', {}), { name: 'Rose' })
+})
+
+test('the owner\'s name falls back to the Myself profile on a phone set up before', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-me2-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('profile:create', { kind: 'self', name: 'Ann' })
+  await engine.localDb.del('personal:pref:me').catch(() => {})
+  assert.deepEqual(await call('me:get', {}), { name: 'Ann' })
 })

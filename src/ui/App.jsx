@@ -178,7 +178,7 @@ export default function App () {
         key={screen.link || 'paste'}
         link={screen.link}
         mode={screen.mode}
-        defaultName={status?.name || ''}
+        defaultName={status?.me || status?.name || ''}
         onBack={() => setScreen(screen.back || { name: home })}
         onJoined={async (r) => {
           const st = await loadStatus()
@@ -1112,6 +1112,7 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
 
       {own && (
         <Collapsible title='Family' icon={UsersThree} {...sec('family')}>
+          {forOther && <OwnerName status={status} reload={reload} />}
           <label>Can see {forOther ? (person ? person + "'s" : 'their') + ' day' : 'your day'}</label>
           <Sharing myName={status?.name} person={person} onNamed={reload} />
           <label>Can help</label>
@@ -1174,6 +1175,19 @@ function PersonName ({ status, reload }) {
     <>
       <label htmlFor='person-name'>{other ? nameWords(status.kind).label : 'Your first name'}</label>
       <input id='person-name' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur() }} />
+    </>
+  )
+}
+
+// The phone owner's own name (me:set), when the person shown is someone else.
+function OwnerName ({ status, reload }) {
+  const [name, setName] = useState(status?.me || '')
+  const save = async () => { if (name.trim() !== (status?.me || '')) { await call('me:set', { name }).catch(() => {}); reload() } }
+  return (
+    <>
+      <label htmlFor='owner-name'>Your name</label>
+      <input id='owner-name' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur() }} />
+      <p className='muted'>How family and helpers see you.</p>
     </>
   )
 }
