@@ -151,6 +151,7 @@ async function startWorklet (): Promise<string | null> {
         else if (msg.event === 'help:request') { notifyHelpRequest(msg.data); emitEvent(msg.event, msg.data) }
         else if (msg.event) {
           if (msg.event === 'help:changed') syncKeepConnected(call, AppState.currentState === 'active').catch(() => {})
+          if (msg.event === 'group:updated' || msg.event === 'care:changed') resyncRemindersSoon()
           emitEvent(msg.event, msg.data)
         }
       } catch {}
@@ -225,6 +226,18 @@ function rediscoverNow () { callRaw('swarm:rediscover', {}).catch(() => {}) }
 function keepRediscovering (on: boolean) {
   if (_rediscoverTimer) { clearInterval(_rediscoverTimer); _rediscoverTimer = null }
   if (on) _rediscoverTimer = setInterval(rediscoverNow, REDISCOVER_MS)
+}
+
+// A change from another phone (a helper adds a pill, an own device marks one)
+// reschedules this phone's reminders, and clears one already on screen for a
+// pill marked elsewhere. With PearCare closed this runs only while it stays
+// connected (lib/keepConnected.ts); otherwise on the next open, as before.
+// Called straight away, not after a timer: React Native timers stall while the
+// app is in the background, and syncReminders already folds a burst of calls
+// into one more run.
+function resyncRemindersSoon () {
+  if (!_initDone) return
+  syncReminders(call).catch(() => {})
 }
 
 function drainAndSync () {

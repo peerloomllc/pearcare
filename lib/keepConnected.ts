@@ -54,13 +54,16 @@ export async function syncKeepConnected (call: Call, inFront: boolean): Promise<
   } else if (!want && st.running) {
     try { await KeepConnected.stop() } catch {}
   }
-  _running = (await status()).running
+  _running = (await status()).running || (want && inFront)
+  // Tell the worklet to leave its swarm up when the app goes to the background.
+  // Follows `want`, not `running`: right after start() the service has not
+  // reported running yet, and a false here left the swarm to be suspended.
+  await call('swarm:keepAwake', { on: want }).catch(() => {})
 }
 
 export async function keepConnectedInfo (call: Call) {
   if (!keepConnectedSupported) return { supported: false, on: false, needed: false, running: false, timedOut: false }
   const st = await status()
-  _running = st.running
   return { supported: true, on: await keepConnectedPref(), needed: await needed(call), ...st }
 }
 

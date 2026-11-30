@@ -64,7 +64,8 @@ if (typeof Bare !== 'undefined') {
     })
   }
   try {
-    Bare.on('suspend', () => step('suspend', (sw) => sw.suspend()))
+    const awake = require('./swarmAwake')
+    Bare.on('suspend', () => { if (awake.get()) { mark('swarm:suspend-skipped'); return } step('suspend', (sw) => sw.suspend()) })
     Bare.on('resume', () => step('resume', (sw) => sw.resume()))
   } catch {}
 }

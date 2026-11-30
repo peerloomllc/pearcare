@@ -259,6 +259,12 @@ const { rediscover } = require('./rediscover')
 const methods = {
   // Look for the other phones again now (src/rediscover.js).
   'swarm:rediscover': async (_args, ctx) => rediscover(ctx),
+  // The shell keeps the swarm up in the background while it stays connected.
+  'swarm:keepAwake': async ({ on } = {}) => {
+    const v = require('./swarmAwake').set(on)
+    try { console.warn('[pearcare trace] swarm:keepAwake ' + JSON.stringify({ on: v })) } catch {}
+    return { on: v }
+  },
 
   // Boot: the shell hands in what secure storage holds (see deviceLink.js).
   'device:provisionMnemonic': async ({ mnemonic = null, storeReadable = true } = {}) => {
