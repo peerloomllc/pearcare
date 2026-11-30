@@ -33,6 +33,7 @@ function lastUpdateWords (ms, { now = Date.now(), timeWords, dateWords }) {
 function entryState (e, timeWords) {
   if (e.status === 'done') return (e.type === 'pill' ? 'Taken' : 'Done') + (Number.isFinite(e.at) ? ' at ' + timeWords(e.at) : '')
   if (e.status === 'skipped') return 'Skipped'
+  if (Number.isInteger(e.of) && e.taken > 0) return e.taken + ' of ' + e.of + ' taken'
   return 'Not yet'
 }
 

@@ -7,7 +7,8 @@
 //   share:meta       -> singleton { ownerName, profileKind, scope, names?, owners,
 //                       alerts?, createdAt, revoked?, revokedAt? }
 //   member:{pubkey}  -> the viewer's self-signed { pubkey, displayName? }
-//   day:{yyyymmdd}   -> { date, entries: [{ label, type, slot, status, at? }] }
+//   day:{yyyymmdd}   -> { date, entries: [{ label, type, slot, status, at?, of?, taken? }] }
+//                       of/taken: several pills at one time, how many are taken
 //
 // Every row carries `v: 1`, `signer`, `updatedAt` and `sig`, checked the same way
 // as care base rows (careWire baseChecks).
@@ -84,6 +85,9 @@ function validEntry (e) {
   if (typeof e.slot !== 'string' || !/^\d{4}$/.test(e.slot)) return false
   if (!ENTRY_STATUSES.includes(e.status)) return false
   if (e.at !== undefined && !(typeof e.at === 'number' && Number.isFinite(e.at))) return false
+  // Optional (2026-11-30): pills at one time in a share without names.
+  if (e.of !== undefined && !(Number.isInteger(e.of) && e.of > 1 && e.of <= 50)) return false
+  if (e.taken !== undefined && !(Number.isInteger(e.taken) && e.taken >= 0 && e.taken <= (e.of || 0))) return false
   return true
 }
 

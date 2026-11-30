@@ -90,3 +90,10 @@ test('card words', () => {
   assert.equal(lastUpdateWords(null, opts), null)
   assert.equal(ymdOf(NOW), TODAY)
 })
+
+test('entryState: a partly taken time says how many', () => {
+  const tw = () => '8:05'
+  assert.equal(entryState({ type: 'pill', status: 'open', of: 2, taken: 1 }, tw), '1 of 2 taken')
+  assert.equal(entryState({ type: 'pill', status: 'open', of: 2, taken: 0 }, tw), 'Not yet')
+  assert.equal(entryState({ type: 'pill', status: 'done', of: 2, taken: 2, at: 1 }, tw), 'Taken at 8:05')
+})

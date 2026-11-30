@@ -19,7 +19,7 @@ const logs = {
   ['log:' + DATE + ':' + ID('b') + ':0800']: { status: 'done', at: 2000 },
   ['log:' + DATE + ':' + ID('c') + ':1000']: { status: 'done', at: 3000 },
 }
-const ALLOWED = ['label', 'type', 'slot', 'status', 'at']
+const ALLOWED = ['label', 'type', 'slot', 'status', 'at', 'of', 'taken']
 const NAMES = ['Heart pill', 'Water pill', 'Blood sugar', 'Old pill', 'Protein check']
 const SECRETS = ['with food', 'secret note', '5mg', 'Stand up']
 
@@ -33,7 +33,7 @@ function noLeaks (entries, { names = true } = {}) {
 test('pills: one entry per pill time, never a name', () => {
   const out = projectDay({ items, logs, date: DATE, scope: 'pills' })
   assert.deepEqual(out, [
-    { label: 'Morning pills', type: 'pill', slot: '0800', status: 'done', at: 2000 },
+    { label: 'Morning pills', type: 'pill', slot: '0800', status: 'done', at: 2000, of: 2, taken: 2 },
     { label: 'Evening pills', type: 'pill', slot: '2000', status: 'open' },
   ])
   noLeaks(out)
@@ -87,4 +87,20 @@ test('undo and unknown scopes', () => {
   assert.deepEqual(projectDay({ items: [], date: DATE, scope: 'daily' }), [])
   assert.equal(partOfDay('1300'), 'Afternoon')
   assert.equal(partOfDay('2230'), 'Night')
+})
+
+test('projectDay: several pills at one time carry how many there are and how many are taken', () => {
+  const items = [
+    { itemId: 'a', type: 'pill', name: 'Heart', schedule: { times: ['08:00'] } },
+    { itemId: 'b', type: 'pill', name: 'Zinc', schedule: { times: ['08:00'] } },
+    { itemId: 'c', type: 'pill', name: 'Night', schedule: { times: ['20:00'] } },
+  ]
+  const logs = { 'log:20261130:a:0800': { status: 'done', at: 5 } }
+  const out = projectDay({ items, logs, date: '20261130', scope: 'pills' })
+  const morning = out.find((e) => e.slot === '0800')
+  assert.deepEqual([morning.status, morning.of, morning.taken], ['open', 2, 1])
+  const evening = out.find((e) => e.slot === '2000')
+  assert.equal(evening.of, undefined, 'one pill at a time: no count')
+  const { validEntry } = require('../src/viewWire')
+  if (validEntry) assert.equal(validEntry(morning), true)
 })
