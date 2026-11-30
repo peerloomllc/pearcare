@@ -14,6 +14,7 @@ const viewWire = require('./viewWire')
 const { projectDay, sameEntries } = require('./shareProjection')
 const { encodeSeeLink } = require('./shareLink')
 const { occurrencesOnDate, addDays, ymdOf } = require('./schedule')
+const { decideDid, adhocEntries } = require('./didIt')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
 const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic } = require('./deviceLink')
 const follow = require('./follow')
@@ -555,7 +556,47 @@ const methods = {
     const { base } = await requireCare(ctx, care)
     const items = await readItems(base)
     const logs = await readLogs(base, ymd, ymd)
-    return occurrencesOnDate(items, ymd).map((o) => ({ ...o, status: logs[wire.logKey(ymd, o.itemId, o.slot)] || null }))
+    const out = occurrencesOnDate(items, ymd).map((o) => ({ ...o, status: logs[wire.logKey(ymd, o.itemId, o.slot)] || null }))
+    // Things noted as they happen ("Did it"), in time order with the rest.
+    const noted = adhocEntries(items, ymd, await readLogRows(base, ymd))
+    return out.concat(noted).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))
+  },
+
+  // "Did it": note a task or medicine now (proposals/2026-11-30-pet-profile.md).
+  //   date  the screen's local date (yyyymmdd)
+  //   time  the screen's local time ('HH:MM')
+  // Near an open set time of the item it marks that time; otherwise it is an
+  // entry of its own for this minute (src/didIt.js).
+  'log:did': async ({ itemId, date, time, care } = {}, ctx) => {
+    const ymd = normYmd(date)
+    if (!ymd) throw new Error('date must be yyyymmdd')
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) throw new Error('time must be HH:MM')
+    const { base, groupId } = care ? await requireCare(ctx, care) : await careForItem(ctx, String(itemId))
+    const item = await viewGet(base, wire.itemKey(String(itemId)))
+    if (!item || item.deleted) throw new Error('no such item')
+    const { slot, adhoc } = decideDid({ item, date: ymd, time, logs: await readLogRows(base, ymd) })
+    const row = { status: 'done', at: Date.now(), by: pubkeyHex(ctx) }
+    if (adhoc) row.adhoc = true
+    await putCare(ctx, groupId, wire.logKey(ymd, item.itemId, slot), row)
+    await refreshShares(ctx, [ymd, currentYmd()])
+    return { ok: true, slot, adhoc }
+  },
+
+  // The last `days` days of one item's entries, newest first.
+  //   date  the screen's local date (yyyymmdd), the last day included
+  'item:history': async ({ itemId, date, days = 14, care } = {}, ctx) => {
+    const ymd = normYmd(date)
+    if (!ymd) throw new Error('date must be yyyymmdd')
+    const { base } = await requireCare(ctx, care)
+    const n = Math.max(1, Math.min(60, Number(days) || 14))
+    const out = []
+    for await (const { key, value } of base.view.createReadStream(wire.logRange(addDays(ymd, -(n - 1)), ymd))) {
+      const k = wire.parseLogKey(key)
+      if (!k || k.itemId !== String(itemId) || !value || value.deleted === true || !value.status) continue
+      out.push({ date: k.date, slot: k.slot, status: value.status, at: Number.isFinite(value.at) ? value.at : null, adhoc: value.adhoc === true })
+    }
+    out.sort((a, b) => (a.date + a.slot < b.date + b.slot ? 1 : -1))
+    return out
   },
 
   // What the shell needs to schedule the rolling window of reminders. The shell

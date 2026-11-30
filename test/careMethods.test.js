@@ -367,3 +367,38 @@ test('one phone, two profiles: own pills plus Mum, each with its own log, shares
   assert.equal(st.profileId, me.profileId)
   assert.equal(st.pref.voice, 'snarky')
 })
+
+test('Did it: near a set time marks it, otherwise a noted entry; history and today list them', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-did-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('profile:create', { kind: 'pet' })
+  await call('profile:update', { name: 'Rex' })
+  const D = '20261201'
+  const walk = (await call('item:add', { type: 'check', name: 'Walk', schedule: { times: ['16:00'] } })).itemId
+  const feed = (await call('item:add', { type: 'check', name: 'Feed', schedule: { times: [] } })).itemId
+  assert.deepEqual(await call('log:did', { itemId: walk, date: D, time: '15:40' }), { ok: true, slot: '1600', adhoc: false })
+  assert.deepEqual(await call('log:did', { itemId: feed, date: D, time: '07:15' }), { ok: true, slot: '0715', adhoc: true })
+  assert.deepEqual(await call('log:did', { itemId: feed, date: D, time: '18:02' }), { ok: true, slot: '1802', adhoc: true })
+  const today = await call('today:get', { date: D })
+  assert.deepEqual(today.map((o) => [o.name, o.time, o.status, !!o.adhoc]), [
+    ['Feed', '07:15', 'done', true], ['Walk', '16:00', 'done', false], ['Feed', '18:02', 'done', true],
+  ])
+  const hist = await call('item:history', { itemId: feed, date: D })
+  assert.deepEqual(hist.map((h) => [h.date, h.slot, h.adhoc]), [[D, '1802', true], [D, '0715', true]])
+  // Undo a noted entry the same way as a set one.
+  await call('log:mark', { date: D, itemId: feed, slot: '0715', status: null })
+  assert.equal((await call('item:history', { itemId: feed, date: D })).length, 1)
+  // A task with no set times never rings.
+  const plan = await call('plan:get', { from: D, days: 1 })
+  const { planWindow } = require('../src/schedule')
+  assert.ok(planWindow(plan.items, { now: new Date(2026, 11, 1, 0, 0).getTime(), days: 1, limit: 60, status: plan.status }).every((o) => o.itemId !== feed))
+})
