@@ -157,7 +157,10 @@ export default function About ({ onTour }) {
 
         <Section id='contact' title='Contact' open={open} toggle={toggle}>
           <p>Questions, ideas or something not working? Write to us.</p>
-          <button className='btn secondary' onClick={() => openUrl('mailto:peerloomllc@proton.me?subject=%5BPearCare%5D%20Feedback')}>Email us</button>
+          <div className='pair'>
+            <button className='btn secondary' onClick={() => openUrl('mailto:peerloomllc@proton.me?subject=%5BPearCare%5D%20Feedback')}>Email us</button>
+            <button className='btn secondary' onClick={() => openUrl(REPO_URL + '/issues')}>Report a problem</button>
+          </div>
         </Section>
       </div>
 
