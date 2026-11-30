@@ -3,9 +3,9 @@
 // device), name this one, remove another and choose whether this one rings.
 
 import { useCallback, useEffect, useState } from 'react'
-import { Check } from '@phosphor-icons/react'
+import { Check, PencilSimple, Trash } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
-import { BottomSheet, Toggle } from './components.jsx'
+import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { QrImage } from './Sharing.jsx'
 import { MONO } from './theme.js'
 
@@ -162,13 +162,13 @@ export default function YourDevices ({ status, reload }) {
       <p className='muted'>Use PearCare on your own phone and tablet. They share one care log and stay in step.</p>
       {(list || []).map((d) => (
         <div className='card' key={d.pubkey}>
-          <div style={{ fontWeight: 700 }}>{nameOf(d)}</div>
+          <CardHead title={nameOf(d)}>
+            {d.self && !d.removed && <RoundIcon icon={PencilSimple} label='Name this phone' onClick={() => { setName(d.name || ''); setRenaming(d) }} />}
+            {!d.self && <RoundIcon icon={Trash} label='Remove this device' tone='danger' onClick={() => { setMsg(''); setRemoving(d) }} />}
+          </CardHead>
           {d.self && d.name && <div className='muted'>This phone</div>}
           {!d.self && d.linkedAt && d.name && <div className='muted'>Linked {dayWords(d.linkedAt)}</div>}
           {d.self && d.removed && <div className='muted'>Removed from your PearCare on another device. It can no longer change anything.</div>}
-          {d.self && d.removed ? null : d.self
-            ? <button className='btn secondary' style={{ marginBottom: 0 }} onClick={() => { setName(d.name || ''); setRenaming(d) }}>Name this phone</button>
-            : <button className='btn danger' style={{ marginBottom: 0 }} onClick={() => { setMsg(''); setRemoving(d) }}>Remove this device</button>}
         </div>
       ))}
       <div className='setting-row'>

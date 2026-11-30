@@ -5,8 +5,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import { call, on, haptic } from './ipc.js'
-import { Check } from '@phosphor-icons/react'
-import { BottomSheet, Toggle } from './components.jsx'
+import { Check, QrCode, Trash } from '@phosphor-icons/react'
+import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { radius as r } from './theme.js'
 
 const pad2 = (n) => String(n).padStart(2, '0')
@@ -175,7 +175,10 @@ export default function Sharing ({ myName = '', onNamed, person }) {
       <p className='muted'>{person !== undefined ? 'Family can see if ' + (person ? person + "'s" : 'their') + ' pills were given. They cannot change anything.' : 'Family can see if you took your pills. They cannot change anything.'}</p>
       {active.map((s) => (
         <div className='card' key={s.shareId}>
-          <div style={{ fontWeight: 700 }}>{s.label || 'Someone'}</div>
+          <CardHead title={s.label || 'Someone'}>
+            <RoundIcon icon={QrCode} label={'Invite ' + (s.label || 'them') + ' again'} onClick={() => setSheet({ mode: 'invite', share: s })} />
+            <RoundIcon icon={Trash} label={'Stop sharing with ' + (s.label || 'them')} tone='danger' onClick={() => setStopping(s)} />
+          </CardHead>
           <div className='muted'>{scopeWords(s)}</div>
           <div className='muted'>{s.viewer ? 'Has joined' : 'Has not joined yet'}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
           {s.stuck && (
@@ -185,10 +188,6 @@ export default function Sharing ({ myName = '', onNamed, person }) {
               <p className='muted' style={{ textAlign: 'center' }}>Makes a new link for {s.label || 'them'} to open.</p>
             </>
           )}
-          <div className='pair' style={{ marginTop: 12 }}>
-            <button className='btn secondary' onClick={() => setSheet({ mode: 'invite', share: s })}>Invite again</button>
-            <button className='btn danger' onClick={() => setStopping(s)}>Stop sharing</button>
-          </div>
         </div>
       ))}
       <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone see {whose}</button>

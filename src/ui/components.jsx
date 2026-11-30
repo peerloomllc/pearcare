@@ -174,3 +174,26 @@ export function Collapsible ({ title, icon: Icon, open, onToggle, maxHeight = 60
     </div>
   )
 }
+
+// A round icon button for an action on a row or card (the suite's preference:
+// icons keep buttons the same size). `label` is what a screen reader says.
+// tone 'danger' for removing something (red outline, warn haptic).
+export function RoundIcon ({ icon: Icon, label, onClick, tone, disabled, haptic: cue }) {
+  const color = tone === 'danger' ? 'var(--color-error)' : c.primary
+  return (
+    <button aria-label={label} title={label} disabled={disabled} onClick={onClick} data-haptic={cue || (tone === 'danger' ? 'warn' : undefined)}
+      style={{ width: 52, height: 52, flexShrink: 0, borderRadius: '50%', border: `2px solid ${color}`, background: 'none', color, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1, padding: 0 }}>
+      <Icon size={26} weight='bold' />
+    </button>
+  )
+}
+
+// A card's title with its actions (RoundIcon buttons) on the right.
+export function CardHead ({ title, children }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ flex: 1, minWidth: 0, fontWeight: 700 }}>{title}</div>
+      {children}
+    </div>
+  )
+}
