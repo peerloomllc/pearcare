@@ -222,6 +222,9 @@ async function handleRequest (st, groupId, entry, req) {
     const next = { ...strip(invite), state: 'waiting', request: { pubkey: req.pubkey, writerKey: req.writerKey, displayName: req.displayName, requestedAt: Date.now() } }
     await putPersonal(ctx, 'helper', inviteKey(invite.profileId, invite.inv), signPersonal(ctx, next))
     ctx.emit('help:changed', { groupId })
+    // The shell turns this into "Al wants to help" when the app is not in front.
+    // Only on the first bind: a request sent again gets 'waiting' without binding.
+    ctx.emit('help:request', { groupId, inv: invite.inv, name: req.displayName || '' })
   }
   entry.send({ t: 'ans', ans: hw.signAnswer({ groupId, inv: req.inv, state: d.answer }, ctx.identity, pubkeyHex(ctx)) })
 }

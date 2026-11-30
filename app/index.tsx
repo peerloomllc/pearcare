@@ -25,6 +25,7 @@ import {
   openExactAlarmSettings, syncReminders, remindLater,
 } from '../lib/reminders'
 import { drainTaps, onTapQueued } from '../lib/taps'
+import { notifyHelpRequest } from '../lib/helpAlerts'
 
 const APP_STORE_DIR = 'pearcare'
 // The paper color of each theme (DESIGN.md surface-base), for the moments the
@@ -146,6 +147,7 @@ async function startWorklet (): Promise<string | null> {
           // Never forwarded to the WebView.
           if (typeof msg.data?.mnemonic === 'string') storeMnemonic(msg.data.mnemonic)
         }
+        else if (msg.event === 'help:request') { notifyHelpRequest(msg.data); emitEvent(msg.event, msg.data) }
         else if (msg.event) emitEvent(msg.event, msg.data)
       } catch {}
     }
