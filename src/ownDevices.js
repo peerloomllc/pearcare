@@ -44,6 +44,7 @@ const deviceLink = require('./deviceLink')
 const { getDeviceLink, putPersonal, getPersonal, listPersonal, republishMirror, adoptPersonalRow } = deviceLink
 const profiles = require('./careProfiles')
 const move = require('./careMove')
+const helpers = require('./helpers')
 
 const TICK_MS = 15_000
 const CONSUME_TIMEOUT_MS = 90_000
@@ -508,13 +509,27 @@ const methods = {
         const dl = await getDeviceLink(ctx)
         const r = (await dl.listLinkedDevices().catch(() => [])).find((x) => x && x.appPubkey === pk)
         if (r && r.writerKey) {
-          const res = await dl.removeDevice(r.writerKey)
+          // { move: true }: with other devices left, device-link moves them all
+          // to a fresh personal base the removed phone cannot open; with none
+          // left it rotates as before (proposals/2026-11-29-removed-device-
+          // stops-reading.md).
+          const res = await dl.removeDevice(r.writerKey, { move: true })
           out.personal = !!res?.revoked
-          // Removing the last other device moves the personal base to a fresh
-          // one the removed phone cannot read; put every personal row there.
-          if (res?.rotated?.rotated) await republishMirror(ctx.localDb, dl, { all: true }).catch(() => {})
+          out.personalMoved = !!res?.rotated?.rotated
+          if (!out.personalMoved && res?.rotated?.why) out.why = res.rotated.why
+          // A rotation alone carries nothing; a move copies the rows itself.
+          if (res?.rotated?.rotated && !res.rotated.moved) await republishMirror(ctx.localDb, dl, { all: true }).catch(() => {})
         }
       } catch {}
+      // Then the care base: a fresh one whose keys go only into the new
+      // personal base. Done after the personal move, or the removed phone would
+      // read the new keys in the profile row.
+      if (out.personalMoved) {
+        try {
+          const m = await helpers.moveCare(ctx, [pk])
+          out.careMoved = !!m?.to
+        } catch (e) { out.careMoveError = e.message }
+      }
       ctx.emit('care:changed', { devices: true })
       return out
     })
