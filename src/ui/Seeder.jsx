@@ -81,7 +81,7 @@ export default function SeederSection () {
             <button className='btn secondary' disabled={!link.trim()} onClick={() => pair(link)}>Add with this link</button>
           </>
         )}
-        {sheet === 'busy' && <p className='muted' style={{ textAlign: 'center' }}>Talking to the seeder...</p>}
+        {sheet === 'busy' && <p className='muted' style={{ textAlign: 'center' }}>Talking to the seeder. This can take a minute or two.</p>}
         {sheet && sheet.done && (
           <>
             <p style={{ textAlign: 'center' }}>Your care logs now back up to it, on this phone and your other phones.</p>
