@@ -48,6 +48,7 @@ const ROLES = ['owner', 'helper']
 const ITEM_TYPES = ['pill', 'move', 'eat', 'check']
 const LOG_STATUSES = ['done', 'skipped']
 const PROFILE_KINDS = ['self', 'child', 'pet', 'other']
+const PROFILE_STAGES = ['baby', 'older']
 
 const memberKey = (pubkey) => 'member:' + pubkey
 const itemKey = (itemId) => 'item:' + itemId
@@ -143,6 +144,8 @@ function careDecision (key, incoming, existing, ctx = {}) {
     if (role !== 'owner') return 'reject'
     if (!PROFILE_KINDS.includes(incoming.kind)) return 'reject'
     if (typeof incoming.name !== 'string' || incoming.name.length > 80) return 'reject'
+    // A child's stage (added 2026-11-30, proposals/2026-11-30-child-profile.md).
+    if (incoming.stage !== undefined && !PROFILE_STAGES.includes(incoming.stage)) return 'reject'
     return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
   }
 
@@ -228,6 +231,7 @@ module.exports = {
   ITEM_TYPES,
   LOG_STATUSES,
   PROFILE_KINDS,
+  PROFILE_STAGES,
   WIRE_VERSION,
   FUTURE_TS_TOLERANCE_MS,
 }

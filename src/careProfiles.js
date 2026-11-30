@@ -110,7 +110,7 @@ async function careEntries (ctx) {
     if (ob && ob.writable && !(nb && nb.writable)) groupId = own.movedFrom
     const base = ctx.bases.get(groupId)
     const profile = base ? await viewGet(base, 'profile') : null
-    out.push({ id: own.profileId, own: true, groupId, kind: profile?.kind || own.kind, name: profile?.name || '', base, row: own })
+    out.push({ id: own.profileId, own: true, groupId, kind: profile?.kind || own.kind, name: profile?.name || '', stage: profile?.stage || null, base, row: own })
   }
   const helped = []
   for (const row of await helpingRows(ctx)) {

@@ -66,7 +66,7 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
   await call('init', {})
   await call('device:provisionMnemonic', { mnemonic: null })
   assert.deepEqual(await call('care:status', {}), { hasProfile: false, following: 0, helping: 0, profiles: [], active: null })
-  await assert.rejects(call('profile:create', { kind: 'child' }), /not ready/)
+  await assert.rejects(call('profile:create', { kind: 'robot' }), /unknown profile kind/)
 
   const { profileId, created } = await call('profile:create', { kind: 'self' })
   assert.ok(created && profileId)
@@ -293,7 +293,7 @@ test('one phone, two profiles: own pills plus Mum, each with its own log, shares
   assert.equal((await call('care:status', {})).kind, 'other')
   await call('profile:update', { kind: 'self' })
   assert.equal((await call('care:status', {})).kind, 'self')
-  await assert.rejects(call('profile:update', { kind: 'child' }), /not ready/)
+  await assert.rejects(call('profile:update', { kind: 'robot' }), /not ready/)
   await assert.rejects(call('profile:create', { kind: 'self', add: true }), /already/)
   const rex = await call('profile:create', { kind: 'pet', add: true })
   assert.equal(rex.created, true)
@@ -382,6 +382,15 @@ test('Did it: near a set time marks it, otherwise a noted entry; history and tod
   await call('device:provisionMnemonic', { mnemonic: null })
   await call('profile:create', { kind: 'pet' })
   await call('profile:update', { name: 'Rex' })
+  const mia = await call('profile:create', { kind: 'child', add: true })
+  await call('profile:update', { name: 'Mia', stage: 'baby', care: mia.profileId })
+  let st = await call('care:status', {})
+  assert.equal(st.kind, 'child')
+  assert.equal(st.stage, 'baby')
+  await assert.rejects(call('profile:update', { stage: 'teen', care: mia.profileId }), /unknown stage/)
+  await call('care:select', { id: st.profiles[0].id })
+  st = await call('care:status', {})
+  assert.equal(st.name, 'Rex')
   const D = '20261201'
   const walk = (await call('item:add', { type: 'check', name: 'Walk', schedule: { times: ['16:00'] } })).itemId
   const feed = (await call('item:add', { type: 'check', name: 'Feed', schedule: { times: [] } })).itemId

@@ -22,7 +22,11 @@ function setupSteps ({ platform, alarms } = {}) {
 // step: their reminders use plain wording for now
 // (proposals/2026-11-30-caring-for-someone-else.md).
 function stepsFor (steps, kind) {
-  return kind && kind !== 'self' ? steps.filter((s) => s !== 'voice') : steps
+  if (!kind || kind === 'self') return steps
+  const out = steps.filter((s) => s !== 'voice')
+  // A child: baby or older child, right after the name.
+  if (kind === 'child') out.splice(out.indexOf('name') + 1, 0, 'stage')
+  return out
 }
 
 // { n, m } for "n of m". A step missing from the list (alarms turned out to be

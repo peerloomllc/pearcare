@@ -216,9 +216,9 @@ export default function App () {
     )
   }
   if (screen.name === 'allset') {
-    return <AllSet name={status?.name} other={!!status?.kind && status.kind !== 'self'} pet={status?.kind === 'pet'} onAddPill={() => finish({ name: 'edit', item: null, type: status?.kind === 'pet' ? 'check' : undefined })} onLater={() => finish({ name: 'today' })} />
+    return <AllSet name={status?.name} other={!!status?.kind && status.kind !== 'self'} pet={hasMedicine(status?.kind)} child={status?.kind === 'child'} onAddPill={() => finish({ name: 'edit', item: null, type: hasMedicine(status?.kind) ? 'check' : undefined })} onLater={() => finish({ name: 'today' })} />
   }
-  if (screen.name === 'edit') return <EditPill item={screen.item} type={screen.type} pet={status?.active?.kind === 'pet'} carer={!!status?.active?.kind && status.active.kind !== 'self'} done={() => setScreen({ name: 'today' })} />
+  if (screen.name === 'edit') return <EditPill item={screen.item} type={screen.type} medicine={hasMedicine(status?.active?.kind)} picks={quickPicks(status?.active?.kind, status?.active?.stage)} carer={!!status?.active?.kind && status.active.kind !== 'self'} done={() => setScreen({ name: 'today' })} />
 
   // Top-level screens: scrolling content over the tab bar.
   let body
@@ -241,9 +241,29 @@ export default function App () {
 
 // --- setup --------------------------------------------------------------------
 
+// Words for the name of someone looked after, by kind.
+const NAME_WORDS = {
+  other: { title: 'What is their name?', label: 'Their first name', placeholder: 'For example: Mum', ask: 'Please type their first name.' },
+  pet: { title: 'What is your pet\'s name?', label: 'Your pet\'s name', placeholder: 'For example: Rex', ask: 'Please type your pet\'s name.' },
+  child: { title: 'What is your child\'s name?', label: 'Your child\'s name', placeholder: 'For example: Mia', ask: 'Please type your child\'s name.' },
+}
+const nameWords = (kind) => NAME_WORDS[kind] || NAME_WORDS.other
+
+// A child's stage only changes the quick picks (proposals/2026-11-30-child-profile.md).
+const STAGES = [['baby', 'Baby'], ['older', 'Older child']]
+
+// Quick picks when adding a task: one tap fills the name.
+function quickPicks (kind, stage) {
+  if (kind === 'pet') return ['Feed', 'Walk', 'Brush', 'Vet visit']
+  if (kind === 'child') return stage === 'baby' ? ['Feed', 'Diaper', 'Asleep', 'Awake'] : ['Bath', 'Homework', 'Bedtime', 'Brush teeth']
+  return []
+}
+// Pets and children have medicine, not pills.
+const hasMedicine = (kind) => kind === 'pet' || kind === 'child'
+
 const KINDS = [
   { kind: 'self', label: 'Looking after myself', ready: true },
-  { kind: 'child', label: 'Caring for a child' },
+  { kind: 'child', label: 'Caring for a child', ready: true },
   { kind: 'pet', label: 'Caring for a pet', ready: true },
   { kind: 'other', label: 'Caring for someone else', ready: true },
 ]
@@ -289,7 +309,9 @@ function Setup ({ step, steps, status, go, reload }) {
   const [kind, setKind] = useState(status?.kind || 'self')
   // Someone else's profile has no voice step (src/onboarding.js).
   const other = !!status?.kind && status.kind !== 'self'
-  const pet = status?.kind === 'pet'
+  const child = status?.kind === 'child'
+  const nw = nameWords(status?.kind)
+  const [stage, setStage] = useState(status?.stage || null)
   const later = stepsFor(steps, status?.kind)
   const [name, setName] = useState(status?.name || '')
   // No voice is pre-picked in setup: the default (Plain) is last in the list
@@ -339,17 +361,17 @@ function Setup ({ step, steps, status, go, reload }) {
     const first = name.trim()
     return (
       <StepPage
-        step='name' steps={later} title={pet ? 'What is your pet\'s name?' : 'What is their name?'}
+        step='name' steps={later} title={nw.title}
         back={() => go('who')}
-        next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go('notify') }}
+        next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go(child ? 'stage' : 'notify') }}
         nextDisabled={!first}
       >
         <p className='muted'>Their reminders and their day in PearCare use it.</p>
-        <label htmlFor='name'>{pet ? 'Your pet\'s name' : 'Their first name'}</label>
-        <input id='name' type='text' value={name} autoComplete='off' placeholder={pet ? 'For example: Rex' : 'For example: Mum'} onChange={(e) => setName(e.target.value)} />
+        <label htmlFor='name'>{nw.label}</label>
+        <input id='name' type='text' value={name} autoComplete='off' placeholder={nw.placeholder} onChange={(e) => setName(e.target.value)} />
         <section className='preview' aria-label='Preview'>
           <span className='tag'>Preview</span>
-          <p className='voice'>"{pet ? helperReminder({ type: 'check', person: first, pill: 'Walk' }).title : helperReminder({ type: 'pill', person: first, pill: 'heart pill' }).body}"</p>
+          <p className='voice'>"{hasMedicine(status?.kind) ? helperReminder({ type: 'check', person: first, pill: child ? 'Feed' : 'Walk' }).title : helperReminder({ type: 'pill', person: first, pill: 'heart pill' }).body}"</p>
         </section>
       </StepPage>
     )
@@ -377,6 +399,25 @@ function Setup ({ step, steps, status, go, reload }) {
     )
   }
 
+  if (step === 'stage') {
+    return (
+      <StepPage
+        step='stage' steps={later} title='Baby or older child?'
+        back={() => go('name')}
+        next={async () => { await call('profile:update', { stage }).catch(() => {}); await reload(); go('notify') }}
+        nextDisabled={!stage}
+      >
+        <p className='muted'>It picks the quick choices when you add a task. You can change it later.</p>
+        {STAGES.map(([k, label]) => (
+          <button key={k} className={'choice' + (stage === k ? ' on' : '')} aria-pressed={stage === k} onClick={() => setStage(k)}>
+            <span className='body'>{label}<span className='sub'>{quickPicks('child', k).join(', ')}</span></span>
+            {stage === k && <Check size={28} weight='bold' color={c.primary} />}
+          </button>
+        ))}
+      </StepPage>
+    )
+  }
+
   if (step === 'voice') {
     return (
       <StepPage
@@ -392,7 +433,7 @@ function Setup ({ step, steps, status, go, reload }) {
     )
   }
 
-  if (step === 'notify') return <NotifyStep steps={later} person={other ? (status?.name || '') : undefined} back={() => go(other ? 'name' : 'voice')} next={afterNotifications} />
+  if (step === 'notify') return <NotifyStep steps={later} person={other ? (status?.name || '') : undefined} back={() => go(child ? 'stage' : other ? 'name' : 'voice')} next={afterNotifications} />
 
   if (step === 'alarms') return <AlarmsStep steps={later} go={go} />
   return <FinishSetup go={go} />
@@ -493,7 +534,7 @@ function Today ({ status, open, reload, onSetUp }) {
   // Someone this person looks after (kind 'other'): worded for the carer.
   const forOther = !!(active && active.own && active.kind && active.kind !== 'self')
   const give = !!(active && active.kind && active.kind !== 'self')
-  const pet = !!(active && active.kind === 'pet')
+  const pet = !!(active && hasMedicine(active.kind))
   const careId = active?.id || null
   const [list, setList] = useState(null)
   const [pills, setPills] = useState([])
@@ -862,8 +903,6 @@ const EDIT_WORDS = {
   check: { add: 'Add a task', change: 'Change a task', name: 'What to do', when: 'When', ask: 'Please type what to do.', del: 'Delete this task', placeholder: 'For example: Call Mum' },
 }
 
-// Quick picks when adding a task for a pet: one tap fills the name.
-const PET_TASKS = ['Feed', 'Walk', 'Brush', 'Vet visit']
 
 // 'HH:MM' now, on the phone's clock.
 const nowTime = () => { const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) }
@@ -899,9 +938,9 @@ function History ({ item }) {
   )
 }
 
-function EditPill ({ item, type: kind, pet, carer, done }) {
+function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
   const type = item?.type || kind || 'pill'
-  const w = (pet && type === 'pill' ? EDIT_WORDS.medicine : EDIT_WORDS[type]) || EDIT_WORDS.pill
+  const w = (medicine && type === 'pill' ? EDIT_WORDS.medicine : EDIT_WORDS[type]) || EDIT_WORDS.pill
   const [name, setName] = useState(item?.name || '')
   const [detail, setDetail] = useState(item?.detail || '')
   const [times, setTimes] = useState(item?.schedule?.times?.length ? item.schedule.times : ['08:00'])
@@ -926,13 +965,13 @@ function EditPill ({ item, type: kind, pet, carer, done }) {
     <>
       <TopBar title={item ? w.change : w.add} onBack={done} />
       <div className='screen' style={{ paddingTop: 8 }}>
-        {pet && type === 'check' && !item && (
+        {picks.length > 0 && type === 'check' && !item && (
           <div className='pair' style={{ flexWrap: 'wrap' }}>
-            {PET_TASKS.map((t) => <button key={t} className={'btn secondary inline' + (name === t ? ' on' : '')} aria-pressed={name === t} onClick={() => setName(t)}>{t}</button>)}
+            {picks.map((t) => <button key={t} className={'btn secondary inline' + (name === t ? ' on' : '')} aria-pressed={name === t} onClick={() => setName(t)}>{t}</button>)}
           </div>
         )}
         <label htmlFor='pname'>{w.name}</label>
-        <input id='pname' type='text' value={name} autoComplete='off' placeholder={(pet && type === 'check' ? 'For example: Walk' : w.placeholder) || undefined} onChange={(e) => setName(e.target.value)} />
+        <input id='pname' type='text' value={name} autoComplete='off' placeholder={(picks.length && type === 'check' ? 'For example: ' + picks[0] : w.placeholder) || undefined} onChange={(e) => setName(e.target.value)} />
         <label htmlFor='pnote'>Note (optional)</label>
         <input id='pnote' type='text' value={detail} autoComplete='off' placeholder='For example: with food' onChange={(e) => setDetail(e.target.value)} />
         <label>{w.when}</label>
@@ -1061,6 +1100,14 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
       <button className={own ? 'btn plain' : 'btn secondary'} onClick={onFollow}>Someone sent me a PearCare link</button>
 
       {own && <>
+      {status?.kind === 'child' && (
+        <>
+          <h2>Baby or older child</h2>
+          <p className='muted'>It picks the quick choices when you add a task.</p>
+          <ThemePicker label='Baby or older child' value={status?.stage || 'older'} onChange={async (v) => { await call('profile:update', { stage: v }).catch(() => {}); reload() }} choices={STAGES} />
+        </>
+      )}
+
       <h2>{forOther ? 'Their name' : 'Your name'}</h2>
       <input type='text' aria-label='First name' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
       <button className='btn secondary' onClick={async () => { await call('profile:update', { name }).catch(() => {}); reload() }}>Save name</button>
@@ -1093,6 +1140,7 @@ function People ({ status, reload }) {
   const hasSelf = own.some((p) => p.kind === 'self')
   const [adding, setAdding] = useState(false)
   const [kind, setKind] = useState('other')
+  const [stage, setStage] = useState('baby')
   const [name, setName] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1100,11 +1148,11 @@ function People ({ status, reload }) {
   const pick = async (id) => { await call('care:select', { id }).catch(() => {}); reload() }
   const startAdd = () => { setKind(hasSelf ? 'other' : 'self'); setName(''); setMsg(''); setAdding(true) }
   const add = async () => {
-    if (kind !== 'self' && !name.trim()) return setMsg(kind === 'pet' ? 'Please type your pet\'s name.' : 'Please type their first name.')
+    if (kind !== 'self' && !name.trim()) return setMsg(nameWords(kind).ask)
     setBusy(true); setMsg('')
     try {
       const r = await call('profile:create', { kind, add: true })
-      if (name.trim()) await call('profile:update', { name, care: r.profileId })
+      if (name.trim() || kind === 'child') await call('profile:update', { name, ...(kind === 'child' ? { stage } : {}), care: r.profileId })
       await reload()
       call('shell:reminders:sync', {}).catch(() => {})
       setAdding(false)
@@ -1131,7 +1179,7 @@ function People ({ status, reload }) {
       {own.length > 1 && cur && <button className='btn plain' data-haptic='warn' onClick={() => { setMsg(''); setStopping(true) }}>{'Stop looking after ' + stopWho}</button>}
 
       <BottomSheet open={adding} onClose={() => { if (!busy) setAdding(false) }} title='Who is this for?'>
-        {[...(hasSelf ? [] : [['self', 'Looking after myself']]), ['other', 'Caring for someone else'], ['pet', 'Caring for a pet']].map(([k, label]) => (
+        {[...(hasSelf ? [] : [['self', 'Looking after myself']]), ['other', 'Caring for someone else'], ['pet', 'Caring for a pet'], ['child', 'Caring for a child']].map(([k, label]) => (
           <button key={k} className={'choice' + (kind === k ? ' on' : '')} aria-pressed={kind === k} onClick={() => setKind(k)}>
             <span className='body'>{label}</span>
             {kind === k && <Check size={28} weight='bold' color={c.primary} />}
@@ -1139,8 +1187,9 @@ function People ({ status, reload }) {
         ))}
         {kind !== 'self' && (
           <>
-            <label htmlFor='newname'>{kind === 'pet' ? 'Your pet\'s name' : 'Their first name'}</label>
-            <input id='newname' type='text' value={name} autoComplete='off' placeholder={kind === 'pet' ? 'For example: Rex' : 'For example: Mum'} onChange={(e) => setName(e.target.value)} />
+            <label htmlFor='newname'>{nameWords(kind).label}</label>
+            <input id='newname' type='text' value={name} autoComplete='off' placeholder={nameWords(kind).placeholder} onChange={(e) => setName(e.target.value)} />
+            {kind === 'child' && <ThemePicker label='Baby or older child' value={stage} onChange={setStage} choices={STAGES} />}
           </>
         )}
         {msg && <p className='banner'>{msg}</p>}

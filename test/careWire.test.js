@@ -64,6 +64,12 @@ test('a helper cannot change the profile row', () => {
   assert.equal(wire.careDecision('profile', o, undefined, ctxFor(ownerMember)), 'accept')
 })
 
+test('a child profile may carry a stage: baby or older, owner only', () => {
+  assert.equal(wire.careDecision('profile', row(owner, { kind: 'child', name: 'Mia', stage: 'baby', createdAt: 1 }), undefined, ctxFor(ownerMember)), 'accept')
+  assert.equal(wire.careDecision('profile', row(owner, { kind: 'child', name: 'Mia', stage: 'teen', createdAt: 1 }), undefined, ctxFor(ownerMember)), 'reject')
+  assert.equal(wire.careDecision('profile', row(helper, { kind: 'child', name: 'Mia', stage: 'older', createdAt: 1 }), undefined, ctxFor(helperMember)), 'reject')
+})
+
 test('owner and helper can write items; by must equal the signer', () => {
   assert.equal(wire.careDecision('item:' + ITEM_ID, pill(owner), undefined, ctxFor(ownerMember)), 'accept')
   assert.equal(wire.careDecision('item:' + ITEM_ID, pill(helper), undefined, ctxFor(helperMember)), 'accept')
