@@ -126,6 +126,20 @@ const publicItem = (it) => {
   return out
 }
 
+// The phone owner's own name (proposals/2026-11-30-owner-name-onboarding.md):
+// personal row pref:me, else the "Myself" profile's name, else ''.
+async function ownerName (ctx) {
+  const row = await getPersonal(ctx.localDb, 'pref:me')
+  if (row && typeof row.name === 'string') return row.name
+  const self = (await profiles.ownProfiles(ctx)).find((r) => r.kind === 'self')
+  const base = self ? ctx.bases.get(self.groupId) : null
+  const p = base ? await viewGet(base, 'profile').catch(() => null) : null
+  return p?.name || ''
+}
+async function putOwnerName (ctx, name) {
+  await putPersonal(ctx, 'pref', 'pref:me', signPersonal(ctx, { name: cleanText(name, 80) }))
+}
+
 // Profile kinds setup offers. Child and pet are not built yet.
 const READY_KINDS = ['self', 'other', 'pet', 'child']
 
@@ -361,11 +375,13 @@ const methods = {
     const remind = await profiles.remindMap(ctx)
     const list = entries.map((e) => ({ id: e.id, own: e.own, name: e.name, kind: e.kind }))
     const active = act ? { id: act.id, own: act.own, name: act.name, kind: act.kind, stage: act.stage || null, ready: !!act.base, remind: profiles.remindOn(remind, act) } : null
-    if (!row) return { hasProfile: false, following, helping, profiles: list, active }
+    const me = await ownerName(ctx).catch(() => '')
+    if (!row) return { hasProfile: false, following, helping, profiles: list, active, me }
     const base = ctx.bases.get(row.groupId)
     const profile = base ? await viewGet(base, 'profile') : null
     return {
       hasProfile: true,
+      me,
       following,
       helping,
       profiles: list,
@@ -477,8 +493,27 @@ const methods = {
       await putPersonal(ctx, 'profile', 'profile:' + row.profileId, signPersonal(ctx, { ...keep, kind }))
     }
     await putCare(ctx, groupId, 'profile', next)
+    // "Myself" and the owner's own name are one name.
+    if (name !== undefined && next.kind === 'self') await putOwnerName(ctx, next.name)
     await refreshShares(ctx)
     return { ok: true }
+  },
+
+  // The phone owner's own name: how family and helpers see them.
+  'me:get': async (_args, ctx) => ({ name: await ownerName(ctx) }),
+  'me:set': async ({ name } = {}, ctx) => {
+    const n = cleanText(name, 80)
+    await putOwnerName(ctx, n)
+    // Keep the "Myself" profile in step.
+    const self = (await profiles.ownProfiles(ctx)).find((r) => r.kind === 'self')
+    const base = self ? ctx.bases.get(self.groupId) : null
+    const cur = base ? await viewGet(base, 'profile') : null
+    if (cur && cur.name !== n) {
+      const { sig, signer, updatedAt, v, ...rest } = cur
+      await putCare(ctx, self.groupId, 'profile', { ...rest, name: n })
+      await refreshShares(ctx)
+    }
+    return { name: n }
   },
 
   'pref:get': async ({ care } = {}, ctx) => {
