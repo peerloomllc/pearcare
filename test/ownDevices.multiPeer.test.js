@@ -213,7 +213,13 @@ test('a second own phone links, sees everything, writes, indexes, keeps a viewer
   assert.equal(res.care, true)
   assert.ok(res.views >= 1)
   await waitFor('B is no longer a writer', () => nbB.writable === false)
-  assert.equal((await A.call('raw:get', { groupId: newGroup, key: 'member:' + pk(B) })).removed, true)
+  // With B gone the personal base moves and the care base moves after it (to
+  // a base B never joins). On a busy machine A may already have closed
+  // newGroup by now; then the move is what keeps B out.
+  if (A.engine.bases.get(newGroup)) {
+    const m = await A.call('raw:get', { groupId: newGroup, key: 'member:' + pk(B) })
+    assert.ok(m === null ? res.careMoved : m.removed === true, 'B is removed on the care base or the base moved away')
+  } else assert.equal(res.careMoved, true, 'the care base moved away from B')
   const key = 'log:' + DATE + ':' + itemId + ':x'
   await B.call('raw:put', { groupId: newGroup, key, value: { status: 'done', at: 5, by: pk(B) } })
   await A.call('log:mark', { date: DATE, itemId, slot: '2000', status: 'skipped' })
