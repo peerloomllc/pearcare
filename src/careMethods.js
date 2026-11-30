@@ -11,7 +11,7 @@ const { signValue } = require('@peerloom/core/records')
 const { newEntityId } = require('@peerloom/core/ids')
 const wire = require('./careWire')
 const viewWire = require('./viewWire')
-const { projectDay, sameEntries } = require('./shareProjection')
+const { projectDay, projectTasks, sameEntries } = require('./shareProjection')
 const { encodeSeeLink } = require('./shareLink')
 const { occurrencesOnDate, addDays, ymdOf } = require('./schedule')
 const { decideDid, adhocEntries } = require('./didIt')
@@ -233,6 +233,16 @@ async function refreshShare (ctx, care, share, dates) {
     if (existing && sameEntries(existing.entries, entries)) continue
     if (!existing && !entries.length) continue
     await putCare(ctx, share.shareId, viewWire.dayKey(date), { date, entries })
+  }
+  // Whole-day shares also get tasks and noted entries, in a row of their own.
+  if (share.scope === 'daily') {
+    for (const date of dates) {
+      const entries = projectTasks({ items, logs: await readLogRows(care.base, date), date, names: share.names === true })
+      const existing = await viewGet(vb, viewWire.tasksKey(date))
+      if (existing && sameEntries(existing.entries, entries)) continue
+      if (!existing && !entries.length) continue
+      await putCare(ctx, share.shareId, viewWire.tasksKey(date), { date, entries })
+    }
   }
   await noteStuck(ctx, share.shareId, vb)
 }

@@ -69,6 +69,8 @@ function EntryRow ({ e }) {
 // One followed person, as a note on the fridge.
 function FollowCard ({ f, onRemove, onStop }) {
   const name = f.ownerName || 'Someone'
+  // Pills and set times, then tasks and noted entries, in time order.
+  const day = f.today || f.tasks ? [...(f.today || []), ...(f.tasks || [])].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0)) : null
   const last = lastUpdateWords(f.lastUpdate, { timeWords, dateWords })
   return (
     <section className='note' aria-label={name}>
@@ -82,14 +84,14 @@ function FollowCard ({ f, onRemove, onStop }) {
       {!f.revoked && !f.joined && (
         <p className='muted' style={{ margin: 0 }}>Waiting for {name === 'Someone' ? 'their' : name + "'s"} phone. This can take a minute while both phones are online.</p>
       )}
-      {!f.revoked && f.joined && !f.today && (
+      {!f.revoked && f.joined && !day && (
         <p className='muted' style={{ margin: 0 }}>Nothing from their phone yet today.</p>
       )}
-      {!f.revoked && f.today && f.today.length === 0 && (
+      {!f.revoked && day && day.length === 0 && (
         <p className='muted' style={{ margin: 0 }}>Nothing due today.</p>
       )}
-      {!f.revoked && f.today && f.today.length > 0 && (
-        <div>{f.today.map((e, i) => <EntryRow key={e.slot + ':' + i} e={e} />)}</div>
+      {!f.revoked && day && day.length > 0 && (
+        <div>{day.map((e, i) => <EntryRow key={e.slot + ':' + i} e={e} />)}</div>
       )}
       {f.joined && !f.revoked && <span className='due'>Last update from their phone: {last || 'none yet'}</span>}
       {!f.revoked && f.alerts && f.alerts.pills && (

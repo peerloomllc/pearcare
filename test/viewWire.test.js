@@ -139,3 +139,18 @@ test('applyCareOp runs view rules on a view base and care rules on a care base',
   await put(cb, 'share:meta', live(owner, metaBody()))
   assert.ok(!cb.map.has('share:meta'), 'a care base never takes share:meta')
 })
+
+test('tasks: rows come only from owner devices, with tasks and noted entries only', () => {
+  const t = (kp, entries, extra = {}) => row(kp, { date: '20261201', entries, ...extra })
+  const walk = { label: 'Walk', type: 'check', slot: '1600', status: 'done', at: 5 }
+  const fed = { label: 'Feed', type: 'check', slot: '0715', status: 'done', at: 6, adhoc: true }
+  const med = { label: 'Medicine', type: 'pill', slot: '1205', status: 'done', at: 7, adhoc: true }
+  assert.equal(vw.viewDecision('tasks:20261201', t(owner, [walk, fed, med]), undefined, ctx()), 'accept')
+  assert.equal(vw.viewDecision('tasks:20261201', t(viewer, [walk]), undefined, ctx()), 'reject')
+  assert.equal(vw.viewDecision('tasks:20261201', t(owner, [{ ...walk, type: 'move' }]), undefined, ctx()), 'reject')
+  assert.equal(vw.viewDecision('tasks:20261201', t(owner, [{ ...fed, adhoc: 'yes' }]), undefined, ctx()), 'reject')
+  assert.equal(vw.viewDecision('tasks:20261202', t(owner, [walk]), undefined, ctx()), 'reject', 'date must match the key')
+  // An older viewer's rules know only day: rows; a task entry there is refused,
+  // which is why tasks have a row of their own.
+  assert.equal(vw.viewDecision('day:20261201', row(owner, { date: '20261201', entries: [walk] }), undefined, ctx()), 'reject')
+})

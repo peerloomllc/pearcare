@@ -104,3 +104,25 @@ test('projectDay: several pills at one time carry how many there are and how man
   const { validEntry } = require('../src/viewWire')
   if (validEntry) assert.equal(validEntry(morning), true)
 })
+
+test('tasks: set-time tasks and noted entries, labels follow names', () => {
+  const { projectTasks } = require('../src/shareProjection')
+  const items = [
+    { itemId: 'aaaaaaaa', type: 'check', name: 'Walk', schedule: { times: ['16:00'] }, active: true },
+    { itemId: 'bbbbbbbb', type: 'check', name: 'Feed', schedule: { times: [] }, active: true },
+    { itemId: 'cccccccc', type: 'pill', name: 'Heart pill', schedule: { times: ['08:00'] }, active: true },
+  ]
+  const D = '20261201'
+  const logs = {
+    ['log:' + D + ':aaaaaaaa:1600']: { status: 'done', at: 10 },
+    ['log:' + D + ':bbbbbbbb:0715']: { status: 'done', at: 11, adhoc: true },
+    ['log:' + D + ':cccccccc:0800']: { status: 'done', at: 12 },
+    ['log:' + D + ':cccccccc:1300']: { status: 'done', at: 13, adhoc: true },
+  }
+  assert.deepEqual(projectTasks({ items, logs, date: D, names: true }), [
+    { label: 'Feed', type: 'check', slot: '0715', status: 'done', at: 11, adhoc: true },
+    { label: 'Heart pill', type: 'pill', slot: '1300', status: 'done', at: 13, adhoc: true },
+    { label: 'Walk', type: 'check', slot: '1600', status: 'done', at: 10 },
+  ])
+  assert.deepEqual(projectTasks({ items, logs, date: D }).map((e) => e.label), ['Task', 'Medicine', 'Task'])
+})
