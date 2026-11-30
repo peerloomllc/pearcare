@@ -2,6 +2,18 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-30 - A partly taken pill time says how many
+Tier: T2 (additive optional fields on view base day: entries)
+Context: a share without pill names shows one entry per time ("Morning
+pills"), open until every pill at that time is taken. With one of two taken it
+read "Not yet" and looked like the share was broken (Tim's Pixel, 2026-11-30).
+Choice: a grouped entry with more than one pill carries `of` (how many) and
+`taken` (how many done). viewWire accepts them as optional integers; the
+viewer shows "1 of 2 taken" while the time is still open. No names or counts
+per pill are added, so the share still never reveals which pill is which.
+Compat: older viewers ignore the fields and keep showing "Not yet"; older
+owners never write them.
+
 ## 2026-11-30 - Patch Autobase's append loop at worklet start
 Tier: T2 (runtime patch of a pinned dependency; no wire change)
 Context: PearCare on the TCL froze at start: Today stayed "Loading...", one

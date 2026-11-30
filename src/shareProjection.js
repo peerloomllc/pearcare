@@ -68,7 +68,11 @@ function projectDay ({ items, logs = {}, date, scope, names = false }) {
     // Not yet if any pill at that time is unmarked; skipped only if all were.
     const status = sts.includes('open') ? 'open' : sts.every((s) => s === 'skipped') ? 'skipped' : 'done'
     const ats = list.map((l) => l?.at).filter(Number.isFinite)
-    out.push(entry(partOfDay(slot) + ' pills', 'pill', slot, status, ats.length ? Math.max(...ats) : undefined))
+    const e = entry(partOfDay(slot) + ' pills', 'pill', slot, status, ats.length ? Math.max(...ats) : undefined)
+    // Several pills at one time: how many there are and how many are taken, so
+    // a partly taken time reads "1 of 2 taken" instead of a plain "Not yet".
+    if (list.length > 1) { e.of = list.length; e.taken = sts.filter((x) => x === 'done').length }
+    out.push(e)
   }
   const typeOrder = { pill: 0, move: 1, eat: 2 }
   out.sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : (typeOrder[a.type] - typeOrder[b.type]) || a.label.localeCompare(b.label)))
