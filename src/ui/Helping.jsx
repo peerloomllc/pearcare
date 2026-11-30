@@ -177,10 +177,54 @@ function NewHelper ({ myName, onNamed, onMade }) {
   )
 }
 
+// "Stay connected in the background" (Android only, lib/keepConnected.ts).
+// PearCare pauses when it is closed, so a helper's request or changes reach
+// the owner only while it is open unless this is on.
+function useKeepConnected () {
+  const [info, setInfo] = useState(null)
+  const refresh = useCallback(async () => { setInfo(await call('shell:keepConnected:get', {}).catch(() => null)) }, [])
+  useEffect(() => {
+    refresh()
+    const offs = ['help:changed', 'app:active'].map((ev) => on(ev, refresh))
+    return () => offs.forEach((f) => f())
+  }, [refresh])
+  const set = async (v) => { setInfo(await call('shell:keepConnected:set', { on: v }).catch(() => info)) }
+  return [info, set]
+}
+
+const STAY_WHY = 'PearCare pauses when it is closed. To hear when someone asks to help, and to get their changes straight away, it needs to stay connected in the background. A small notification shows while it does, and it uses a little more battery.'
+
+function StayConnectedRow ({ info, set }) {
+  if (!info?.supported) return null
+  return (
+    <>
+      <div className='setting-row'>
+        <span>Stay connected in the background</span>
+        <Toggle on={!!info.on} onChange={set} label='Stay connected in the background' />
+      </div>
+      <p className='muted'>{info.on
+        ? (info.timedOut ? 'Android paused it for today. It starts again when you open PearCare.' : 'Your helpers\' changes and requests reach this phone even when PearCare is closed.')
+        : 'Off: your helpers\' changes and requests arrive when you open PearCare.'}</p>
+    </>
+  )
+}
+
+function StayConnectedAsk ({ who, onYes, onNo }) {
+  return (
+    <>
+      <p style={{ textAlign: 'center' }}>{STAY_WHY}</p>
+      <p className='muted' style={{ textAlign: 'center' }}>You can change this later in Settings, under Helpers.</p>
+      <button className='btn' data-haptic='success' onClick={onYes}>Stay connected</button>
+      <button className='btn secondary' onClick={onNo}>Not now</button>
+    </>
+  )
+}
+
 // Owner, in Settings > Sharing: helpers and invites.
 export function HelperList ({ myName, onNamed }) {
   const [list, refresh] = useHelpers()
-  const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', invite }
+  const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'stay', invite } | { mode: 'invite', invite }
+  const [stay, setStay] = useKeepConnected()
   const [stopping, setStopping] = useState(null)
   const [moving, setMoving] = useState(false)
   const close = () => { setSheet(null); refresh() }
@@ -232,9 +276,11 @@ export function HelperList ({ myName, onNamed }) {
         </div>
       ))}
       <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone help</button>
+      <StayConnectedRow info={stay} set={setStay} />
 
-      <BottomSheet open={!!sheet} onClose={close} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.invite.label || 'them') : 'Let someone help'}>
-        {sheet?.mode === 'new' && <NewHelper myName={myName} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: 'invite', invite: made }) }} />}
+      <BottomSheet open={!!sheet} onClose={close} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.invite.label || 'them') : sheet?.mode === 'stay' ? 'Stay connected?' : 'Let someone help'}>
+        {sheet?.mode === 'new' && <NewHelper myName={myName} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: stay?.supported && !stay.on ? 'stay' : 'invite', invite: made }) }} />}
+        {sheet?.mode === 'stay' && <StayConnectedAsk who={sheet.invite.label} onYes={async () => { await setStay(true); setSheet({ mode: 'invite', invite: sheet.invite }) }} onNo={() => setSheet({ mode: 'invite', invite: sheet.invite })} />}
         {sheet?.mode === 'invite' && <HelpInvite invite={sheet.invite} onDone={close} />}
       </BottomSheet>
 
