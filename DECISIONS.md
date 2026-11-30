@@ -500,7 +500,7 @@ only). Sharing slices must add gated writer admission and revocation hooks.
 ## 2026-11-28 - One person first, profile chosen at setup, voices everywhere
 Tier: T1 (product direction, no wire format yet)
 Context: PearCare was catalogued in APP-IDEAS.md as a shared care log, with
-infant as the first profile. A senior friend's idea (2026-11-27) for pills,
+infant as the first profile. An older person's idea (2026-11-27) for pills,
 movement and protein reminders gave it a clearer first user.
 Choice: PearCare works fully for one person on one phone; linking own devices
 and sharing with other people are optional and added later. Setup asks what

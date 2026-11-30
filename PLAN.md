@@ -54,7 +54,7 @@ should allow it from the start even if the first release shows only one.
 
 ## The first profile: Looking after myself
 
-From a senior friend of Tim's (APP-IDEAS.md, 2026-11-27). For people who use
+From an older person we know (APP-IDEAS.md, 2026-11-27). For people who use
 little or no tech, so it must be very easy.
 
 - **Pills:** enter each medicine and the times to take it. A reminder at each
