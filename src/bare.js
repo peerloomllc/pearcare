@@ -45,3 +45,26 @@ const engine = createGroupEngine({
 })
 
 engine.start()
+
+// The shell's bare-kit suspends this worklet when PearCare goes to the
+// background and resumes it on return. Without telling the swarm, the DHT and
+// its connections sat frozen and the TCL took about 2 minutes after reopening
+// to reach another phone again (2026-11-29). Hyperswarm's own suspend/resume
+// closes connections cleanly and, on resume, refreshes the DHT and every topic.
+// Chained so a quick background-then-front ("Stay connected" resumes at once,
+// lib/keepConnected.ts) runs suspend to the end before resume.
+if (typeof Bare !== 'undefined') {
+  let swarmStep = Promise.resolve()
+  const step = (name, fn) => {
+    swarmStep = swarmStep.then(async () => {
+      const sw = engine.swarm
+      if (!sw) return
+      const t = Date.now()
+      try { await fn(sw); mark('swarm:' + name, { ms: Date.now() - t }) } catch (e) { mark('swarm:' + name + '-failed', { err: (e && e.message) || String(e) }) }
+    })
+  }
+  try {
+    Bare.on('suspend', () => step('suspend', (sw) => sw.suspend()))
+    Bare.on('resume', () => step('resume', (sw) => sw.resume()))
+  } catch {}
+}
