@@ -99,7 +99,10 @@ Slice 1 (one person, one phone, no sharing UI):
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 
-Not built yet: iOS tap-to-open for invite links, seeder,
+iPhone invite links open the app when built with `PEARCARE_ASSOCIATED_DOMAINS=1`
+(website AASA lists `/care/see` and `/care/help`).
+
+Not built yet: seeder,
 showing the recovery phrase, backup file, other profiles.
 
 ## Canonical verify
