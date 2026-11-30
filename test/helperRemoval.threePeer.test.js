@@ -281,6 +281,53 @@ test('a move cut short by a killed app finishes on the next start', async (t) =>
   assert.equal((await O2.call('help:list', {})).map((x) => x.state).join(), 'helping', 'A helping, B gone from the list')
 })
 
+test('a move killed right after it made the new base adopts that base on the next start', async (t) => {
+  const testnet = await createTestnet(3)
+  const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
+  const phones = []
+  t.after(async () => {
+    for (const p of phones) await stopPhone(p)
+    try { await testnet.destroy() } catch {}
+    for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }) } catch {} }
+  })
+
+  const { O, helpers: [A, B], groupId: oldId } = await setUp(mkSwarm, ['Ann', 'Ben'])
+  phones.push(A, B)
+  let oStopped = false
+  t.after(async () => { if (!oStopped) await stopPhone(O) })
+  const careBases = async (P) => {
+    const out = []
+    for await (const { value } of P.engine.localDb.createReadStream({ gt: 'groups:joined:', lt: 'groups:joined:~' })) if (value && value.name === 'care') out.push(value.groupId)
+    return out
+  }
+  const before = await careBases(O)
+
+  // Killed between createGroup and saving the new keys in the marker.
+  O.phone.move._hooks.afterStep = (name) => { if (name === 'base-made') throw new Error('killed') }
+  await assert.rejects(O.call('help:remove', { inv: B.inv }), /killed/)
+  const half = await O.call('raw:markers', {})
+  assert.equal(half.length, 1)
+  assert.ok(!half[0].to, 'the keys never reached the marker')
+  const orphans = (await careBases(O)).filter((g) => !before.includes(g))
+  assert.equal(orphans.length, 1, 'one base was made')
+  const mnemonic = O.mnemonic
+  O.phone.move._hooks.afterStep = null
+  await stopPhone(O)
+  oStopped = true
+
+  const O2 = makeEngine(O.dir, mkSwarm, freshPhone())
+  phones.push(O2)
+  await O2.call('init', {})
+  await O2.call('device:provisionMnemonic', { mnemonic })
+  await O2.call('care:status', {})
+  await waitFor('the move finishes on the base it already made', async () => (await O2.call('raw:profileRow', {})).groupId === orphans[0])
+  await waitFor('A follows', () => A.engine.bases.get(orphans[0])?.writable === true, 60000)
+  await waitFor('the old base is dropped', async () => (await O2.call('raw:markers', {})).length === 0)
+  const after = await careBases(O2)
+  assert.deepEqual(after, [orphans[0]], 'no second new base, old one gone')
+  assert.ok(!after.includes(oldId))
+})
+
 test('a helper whose phone was off during the move follows it the next time both are online', async (t) => {
   const testnet = await createTestnet(3)
   const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
