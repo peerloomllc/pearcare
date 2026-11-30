@@ -173,7 +173,7 @@ const LINES = {
 }
 
 // Notification titles per type.
-const TITLES = { pill: 'Pill time', move: 'Time to move', eat: 'Protein check', check: 'Check in' }
+const TITLES = { pill: 'Pill time', move: 'Time to move', eat: 'Protein check', check: 'To do' }
 
 // A stable index so the wording varies across occurrences but the same
 // occurrence always gets the same line.
@@ -226,7 +226,7 @@ function helperReminder ({ type, person = '', pill = '' } = {}) {
   const title = (who ? who + ': ' : '') + (TITLES[type] || 'Reminder')
   if (type === 'move') return { title, body: who ? 'Time for ' + who + ' to move.' : 'Time for them to move.' }
   if (type === 'eat') return { title, body: who ? 'Protein check for ' + who + '.' : 'Time for their protein check.' }
-  return { title, body: name ? name + '.' : 'Time to check in.' }
+  return { title, body: name ? name + '.' : 'Time for a task.' }
 }
 
 module.exports = { helperReminder, namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }

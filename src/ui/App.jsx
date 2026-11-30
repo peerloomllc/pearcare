@@ -422,7 +422,7 @@ function NotifyStep ({ steps, back, next, person }) {
       skip={go} skipLabel='Not now'
     >
       <p>{person !== undefined
-        ? 'PearCare reminds you when it is time for ' + (person ? person + "'s" : 'their') + ' pills and check-ins. Your phone will ask if that is OK.'
+        ? 'PearCare reminds you when it is time for ' + (person ? person + "'s" : 'their') + ' pills and tasks. Your phone will ask if that is OK.'
         : 'PearCare reminds you when it is time for a pill, a little movement or some protein. Your phone will ask if that is OK.'}</p>
     </StepPage>
   )
@@ -670,7 +670,7 @@ function Today ({ status, open, reload, onSetUp }) {
       )}
 
       <button className='btn secondary' onClick={() => open({ name: 'edit', item: null })}><Plus size={24} weight='bold' />Add a pill</button>
-      {forOther && <button className='btn secondary' onClick={() => open({ name: 'edit', item: null, type: 'check' })}><Plus size={24} weight='bold' />Add a check-in</button>}
+      {forOther && <button className='btn secondary' onClick={() => open({ name: 'edit', item: null, type: 'check' })}><Plus size={24} weight='bold' />Add a task</button>}
 
       {pills.length > 0 && (
         <>
@@ -692,7 +692,7 @@ function Today ({ status, open, reload, onSetUp }) {
 
       {checks.length > 0 && (
         <>
-          <h2>Check-ins</h2>
+          <h2>Tasks</h2>
           <div className='card flush'>
             {checks.map((p) => (
               <button key={p.itemId} className='list-row' onClick={() => open({ name: 'edit', item: p, type: 'check' })}>
@@ -814,11 +814,11 @@ function OccurrenceSheet ({ o, status, give, mark, onClose }) {
 
 // --- add / edit a pill or a check-in --------------------------------------------
 
-// A check-in ('check') is something to do at set times for someone looked
+// A task ('check' in the data) is something to do at set times for someone looked
 // after, such as "Call Mum".
 const EDIT_WORDS = {
   pill: { add: 'Add a pill', change: 'Change a pill', name: 'Name of the pill', when: 'When to take it', ask: 'Please type the name of the pill.', del: 'Delete this pill', placeholder: '' },
-  check: { add: 'Add a check-in', change: 'Change a check-in', name: 'What to do', when: 'When', ask: 'Please type what to do.', del: 'Delete this check-in', placeholder: 'For example: Call Mum' },
+  check: { add: 'Add a task', change: 'Change a task', name: 'What to do', when: 'When', ask: 'Please type what to do.', del: 'Delete this task', placeholder: 'For example: Call Mum' },
 }
 
 function EditPill ({ item, type: kind, done }) {
