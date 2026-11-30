@@ -54,6 +54,15 @@ TEAM_ID="${TEAM_ID:-G79ALD29NA}"
 ARCHIVE_PATH="${ARCHIVE_PATH:-/tmp/PearCare.xcarchive}"
 EXPORT_DIR="${EXPORT_DIR:-/tmp/PearCare-dev}"
 KEYCHAIN_PATH="${KEYCHAIN_PATH:-~/Library/Keychains/buildkey.keychain}"
+# With ASC_KEY_ID + ASC_ISSUER_ID set (the App Store Connect key the release
+# scripts use, its .p8 in ~/.appstoreconnect/private_keys on the Mac), xcodebuild
+# signs in with the key: it can turn on a capability for the App ID and fetch a
+# matching profile, which the Mac's Xcode cannot do with no account signed in.
+# Needed for PEARCARE_ASSOCIATED_DOMAINS=1.
+ASC_AUTH=""
+if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ]; then
+  ASC_AUTH="-authenticationKeyPath ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8 -authenticationKeyID ${ASC_KEY_ID} -authenticationKeyIssuerID ${ASC_ISSUER_ID}"
+fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -201,7 +210,7 @@ ssh "$MAC_MINI" "bash -lc '
     -archivePath $ARCHIVE_PATH \
     DEVELOPMENT_TEAM=$TEAM_ID \
     CODE_SIGN_STYLE=Automatic \
-    -allowProvisioningUpdates \
+    -allowProvisioningUpdates $ASC_AUTH \
     archive 2>&1 | grep -E \"^error:|ARCHIVE FAILED|ARCHIVE SUCCEEDED\" || true
 '"
 
@@ -231,7 +240,7 @@ EOF
     -archivePath $ARCHIVE_PATH \
     -exportPath $EXPORT_DIR \
     -exportOptionsPlist /tmp/PearCareExportDev.plist \
-    -allowProvisioningUpdates \
+    -allowProvisioningUpdates $ASC_AUTH \
     OTHER_CODE_SIGN_FLAGS=\"--keychain $KEYCHAIN_PATH\" 2>&1 | tail -3
   ls $EXPORT_DIR/PearCare.ipa
 '"
