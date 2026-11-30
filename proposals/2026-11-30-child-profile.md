@@ -5,7 +5,7 @@
   notes, history, a second parent as a helper and family who can see the day.
 - **Tier:** T3 (wire amendment: one optional field on the care base
   `profile` row). Older builds accept it, so no peer has to update.
-- **Status:** draft, waiting for Tim.
+- **Status:** approved by Tim 2026-11-30 (PR #62).
 
 Decided by Tim before the draft (2026-11-30): setup asks "Baby or older
 child?" and the answer changes only the quick picks. Sleep is two Did it
@@ -62,10 +62,7 @@ notes, "Asleep" and "Awake", with no timer.
 Hide "Caring for a child" again. Profiles already made keep working as tasks
 and medicine; `stage` is ignored.
 
-## Open questions
+## Decided (Tim, 2026-11-30)
 
-1. **Baby picks:** Feed, Diaper, Asleep, Awake (as proposed), or add Bottle
-   and Breastfeed as separate picks? Recommend as proposed: one Feed, with a
-   note for the kind.
-2. **Older child picks:** Bath, Homework, Bedtime, Brush teeth (as proposed),
-   or something else? Recommend as proposed.
+1. **Baby picks:** Feed, Diaper, Asleep, Awake.
+2. **Older child picks:** Bath, Homework, Bedtime, Brush teeth.
