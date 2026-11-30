@@ -480,4 +480,12 @@ test('removing one of three own devices: the others move, the removed one reads 
   await new Promise((r) => setTimeout(r, 4000))
   assert.notEqual(await groupOf(C), newGroup, 'C never sees the new profile row')
   assert.equal(C.engine.bases.get(newGroup), undefined, 'C never opens the new care base')
+
+  // B has moved, so A deletes its old personal base (C never counted).
+  const dA = await dl('A')
+  await waitFor('A may delete the old personal base', async () => (await dA.moveStatus()).canDeleteLegacy === true)
+  const cleaned = await phones.A.deviceLink.cleanupOldPersonal(A.engine, dA)
+  assert.equal(cleaned.decision, 'delete')
+  assert.equal(cleaned.deleted, true)
+  assert.equal((await dA.moveStatus()).legacyPresent, false)
 })
