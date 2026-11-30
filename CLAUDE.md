@@ -102,8 +102,17 @@ Slice 1 (one person, one phone, no sharing UI):
 iPhone invite links open the app when built with `PEARCARE_ASSOCIATED_DOMAINS=1`
 (website AASA lists `/care/see` and `/care/help`).
 
-Not built yet: seeder,
-showing the recovery phrase, backup file, other profiles.
+- Profiles: one phone looks after several people (`ownProfiles` in
+  `src/careProfiles.js`): myself, someone else, a pet, a child (a child has
+  `stage` baby or older). Carer wording, Gave it, tasks and "Did it" notes
+  (`src/didIt.js`), a 14-day history, whole-day viewers get a `tasks:` row.
+  Proposals 2026-11-30 (caring for someone else, pet profile, child profile).
+- The owner's own name is `pref:me` (`me:get|set`).
+- Setup (`src/onboarding.js`, `src/ui/App.jsx` Setup, characters in
+  `src/ui/Characters.jsx`): your name, who, their name, tour, stage or voice,
+  notifications, alarms, share the care, all set.
+
+Not built yet: seeder, showing the recovery phrase, backup file.
 
 ## Canonical verify
 

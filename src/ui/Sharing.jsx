@@ -44,7 +44,7 @@ function sendInvite (link, person) {
 // While the invite is on screen, watch for the person joining: then say so and
 // close by itself (found on the TCL 2026-11-29: the QR stayed up after the
 // family member had joined).
-function Invite ({ share, onDone, person }) {
+export function Invite ({ share, onDone, person }) {
   const who = share.label || 'them'
   const [joined, setJoined] = useState(false)
   useEffect(() => {
@@ -86,7 +86,7 @@ function Invite ({ share, onDone, person }) {
   )
 }
 
-function NewShare ({ myName, onNamed, onMade, person }) {
+export function NewShare ({ myName, onNamed, onMade, person }) {
   const [label, setLabel] = useState('')
   // Without a first name the family member's card says "Someone", so ask for
   // it here when the person skipped it in setup. Saved to the profile.

@@ -1,12 +1,12 @@
-// PearCare UI, slice 1: one person, one phone, "Looking after myself".
-// One action per screen, large text, plain words. Screens:
-//   welcome -> tour -> setup (who, name, voice, notifications, alarms) -> all
-//   set -> today -> pill editor, settings (with Sharing), about. Today, Settings and About are
-//   tabs; first run, setup and the pill editor have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
-//   Following someone else's day (src/ui/Follow.jsx): welcome or Settings -> join -> shared
+// PearCare UI. One action per screen, large text, plain words. Screens:
+//   setup (your name, who, their name, tour, stage or voice, notifications,
+//   alarms, share the care; src/onboarding.js) -> all set -> today -> editor,
+//   settings, about. Today, Settings and About are tabs; setup and the editor
+//   have no tab bar. Look and feel: DESIGN.md (Kitchen Note).
+//   Following someone else's day (src/ui/Follow.jsx): your name step or Settings -> join -> shared
 //   with me. Someone with no profile of their own has "Shared with me" in place of Today.
 //   Own devices (src/ui/Devices.jsx): Settings > Your devices shows a QR; the new device reads it on the
-//   join screen ("I already use PearCare on another phone" on welcome) and goes straight to Today.
+//   join screen ("I already use PearCare on another phone" on the first setup step) and goes straight to Today.
 //   Helping someone (src/ui/Helping.jsx): the same join screen with a "Can help" link; once
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
@@ -19,13 +19,16 @@ import Sharing from './Sharing.jsx'
 import YourDevices, { nameSelfOnce } from './Devices.jsx'
 import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
-import { Welcome, Tour, AllSet, Progress } from './Onboarding.jsx'
+import { Tour, AllSet, Progress, AppIcon, TourCard, tourCards, Dots } from './Onboarding.jsx'
+import { Character } from './Characters.jsx'
+import { NewShare, Invite } from './Sharing.jsx'
+import { NewHelper, HelpInvite } from './Helping.jsx'
 import { setupSteps, stepsFor, stepProgress, startScreen } from '../onboarding.js'
 import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible, RoundIcon } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 
-// Where first run got to: a setup step name, or 'welcome', 'tour', 'allset'
-// or 'done' (see src/onboarding.js).
+// Where first run got to: a setup step name, or 'allset', 'done', 'follow' or
+// 'help' (see src/onboarding.js).
 const SETUP_KEY = 'pearcare:setupStep'
 const store = {
   get (k) { try { return window.localStorage.getItem(k) } catch { return null } },
@@ -102,8 +105,8 @@ export default function App () {
   const [error, setError] = useState(null)
   const [screen, setScreen] = useState({ name: 'loading' })
   const [themeMode, setThemeMode] = useTheme()
-  // The tour overlay: 'first' on first run (ends in setup), 'again' from About.
-  const [tour, setTour] = useState(null)
+  // The tour again, from About.
+  const [tour, setTour] = useState(false)
   // Asked once when the app opens, so setup knows up front whether this phone
   // gets the alarms step, and "N of M" counts the right number of steps.
   const [steps, setSteps] = useState(() => setupSteps({ platform: window.__pearPlatform }))
@@ -128,7 +131,6 @@ export default function App () {
       // Opened from a "Can see" link: the join screen first, with it filled in.
       const link = (await call('shell:link:take', {}).catch(() => null))?.url
       if (link) { setScreen({ name: 'join', link, back: start }); return }
-      if (start.tour) setTour('first')
       setScreen(start)
     })()
   }, [loadStatus])
@@ -139,7 +141,7 @@ export default function App () {
   useEffect(() => on('link:invite', async () => {
     const link = (await call('shell:link:take', {}).catch(() => null))?.url
     if (!link) return
-    setTour(null)
+    setTour(false)
     const cur = screenRef.current
     setScreen({ name: 'join', link, back: cur.name === 'join' ? cur.back : cur })
   }), [])
@@ -153,21 +155,14 @@ export default function App () {
     const canGoBack = screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about' || screen.name === 'join'
     call('shell:navState', { canGoBack }).catch(() => {})
     return on('back', () => {
-      setTour(null)
+      setTour(false)
       setScreen(screen.name === 'join' && screen.back ? screen.back : { name: home })
     })
   }, [screen, home])
 
-  const tourOverlay = (
-    <Tour
-      open={!!tour}
-      lastLabel={tour === 'first' ? 'Set it up' : 'Done'}
-      onDone={() => {
-        if (tour === 'first') { store.set(SETUP_KEY, 'who'); setScreen({ name: 'setup', step: 'who' }) }
-        setTour(null)
-      }}
-    />
-  )
+  const tourOverlay = <Tour open={tour} kind={status?.active?.kind || status?.kind} name={status?.active?.own === false ? status?.active?.name : status?.name} onDone={() => setTour(false)} />
+  // Start setup (no profile of their own yet) at your name.
+  const startSetup = () => { store.set(SETUP_KEY, 'me'); setScreen({ name: 'setup', step: 'me' }) }
   const finish = (next) => { store.set(SETUP_KEY, 'done'); setScreen(next) }
 
   if (error) return <div className='screen'><h1>Something went wrong</h1><p>{error}</p><button className='btn' onClick={() => window.location.reload()}>Try again</button></div>
@@ -188,24 +183,16 @@ export default function App () {
             call('shell:reminders:sync', {}).catch(() => {})
             setScreen({ name: 'today' })
           } else if (r && r.help) {
-            if (st && !st.hasProfile && (!store.get(SETUP_KEY) || ['welcome', 'tour', 'follow'].includes(store.get(SETUP_KEY)))) store.set(SETUP_KEY, 'help')
+            if (st && !st.hasProfile && (!store.get(SETUP_KEY) || ['me', 'follow'].includes(store.get(SETUP_KEY)))) store.set(SETUP_KEY, 'help')
             setScreen({ name: 'today' })
           } else if (st && !st.hasProfile && !(st.helping > 0)) {
             // Mid-setup of their own reminders stays where it was; otherwise this
             // phone now only follows.
-            if (!store.get(SETUP_KEY) || ['welcome', 'tour'].includes(store.get(SETUP_KEY))) store.set(SETUP_KEY, 'follow')
+            if (!store.get(SETUP_KEY) || store.get(SETUP_KEY) === 'me') store.set(SETUP_KEY, 'follow')
             setScreen({ name: 'shared' })
           } else setScreen({ name: 'today' })
         }}
       />
-    )
-  }
-  if (screen.name === 'welcome') {
-    return (
-      <>
-        <Welcome onStart={() => { store.set(SETUP_KEY, 'tour'); setTour('first') }} onFollow={() => setScreen({ name: 'join', back: { name: 'welcome' } })} onLink={() => setScreen({ name: 'join', mode: 'pair', back: { name: 'welcome' } })} />
-        {tourOverlay}
-      </>
     )
   }
   if (screen.name === 'setup') {
@@ -215,17 +202,19 @@ export default function App () {
         steps={steps}
         status={status}
         go={(step) => {
-          // Setup's 'done' is the "all set" screen; 'welcome' is Back from the first step.
+          // Setup's 'done' is the "all set" screen.
           const to = step === 'done' ? 'allset' : step
           store.set(SETUP_KEY, to)
-          setScreen(to === 'allset' ? { name: 'allset' } : to === 'welcome' ? { name: 'welcome' } : { name: 'setup', step: to })
+          setScreen(to === 'allset' ? { name: 'allset' } : { name: 'setup', step: to })
         }}
         reload={loadStatus}
+        onFollow={() => setScreen({ name: 'join', back: { name: 'setup', step: 'me' } })}
+        onLink={() => setScreen({ name: 'join', mode: 'pair', back: { name: 'setup', step: 'me' } })}
       />
     )
   }
   if (screen.name === 'allset') {
-    return <AllSet name={status?.name} other={!!status?.kind && status.kind !== 'self'} pet={hasMedicine(status?.kind)} child={status?.kind === 'child'} onAddPill={() => finish({ name: 'edit', item: null, type: hasMedicine(status?.kind) ? 'check' : undefined })} onLater={() => finish({ name: 'today' })} />
+    return <AllSet kind={status?.kind} name={status?.name} line={firstLine(status)} onAddPill={() => finish({ name: 'edit', item: null, type: hasMedicine(status?.kind) ? 'check' : undefined })} onLater={() => finish({ name: 'today' })} />
   }
   if (screen.name === 'edit') return <EditPill item={screen.item} type={screen.type} medicine={hasMedicine(status?.active?.kind)} picks={quickPicks(status?.active?.kind, status?.active?.stage)} carer={!!status?.active?.kind && status.active.kind !== 'self'} done={() => setScreen({ name: 'today' })} />
 
@@ -233,10 +222,10 @@ export default function App () {
   let body
   const join = () => setScreen({ name: 'join', back: screen })
   if (screen.name === 'settings') body = <Settings key={status?.profileId || 'none'} status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} />
-  else if (screen.name === 'about') body = <About onTour={() => setTour('again')} />
+  else if (screen.name === 'about') body = <About onTour={status?.hasProfile || status?.helping > 0 ? () => setTour(true) : null} />
   else if (home === 'shared') {
-    body = <SharedWithMe onAdd={join} onSetUp={() => { store.set(SETUP_KEY, 'tour'); setScreen({ name: 'welcome' }); setTour('first') }} />
-  } else body = <Today status={status} open={setScreen} reload={loadStatus} onSetUp={status && !status.hasProfile ? () => { store.set(SETUP_KEY, 'tour'); setScreen({ name: 'welcome' }); setTour('first') } : null} />
+    body = <SharedWithMe onAdd={join} onSetUp={startSetup} />
+  } else body = <Today status={status} open={setScreen} reload={loadStatus} onSetUp={status && !status.hasProfile ? startSetup : null} />
   const tab = screen.name === 'settings' || screen.name === 'about' ? screen.name : home
   return (
     <div className='app'>
@@ -270,12 +259,6 @@ function quickPicks (kind, stage) {
 // Pets and children have medicine, not pills.
 const hasMedicine = (kind) => kind === 'pet' || kind === 'child'
 
-const KINDS = [
-  { kind: 'self', label: 'Looking after myself', ready: true },
-  { kind: 'child', label: 'Caring for a child', ready: true },
-  { kind: 'pet', label: 'Caring for a pet', ready: true },
-  { kind: 'other', label: 'Caring for someone else', ready: true },
-]
 
 // One voice as a choice: label, sample line, a tick when picked (so the choice
 // never shows by color alone).
@@ -294,43 +277,115 @@ function VoiceChoice ({ v, on: isOn, onPick }) {
 // One setup step: the progress bar, the heading, the step's own content and a
 // footer with Back and Next as an equal pair, plus Skip or Not now where the
 // step has one. The footer sticks to the bottom of the screen.
-function StepPage ({ step, steps, title, children, back, next, nextLabel, nextDisabled, skip, skipLabel = 'Skip' }) {
+// The reminder a person's first one will look like, for the name step and
+// "all set": plain carer wording for anyone but myself.
+function sampleLine (kind, name) {
+  const n = (name || '').trim()
+  if (!kind || kind === 'self') return namePreview(n)
+  if (kind === 'pet' || kind === 'child') {
+    const t = helperReminder({ type: 'check', person: n, pill: kind === 'child' ? 'Feed' : 'Walk' })
+    return t.title + '. ' + t.body
+  }
+  return helperReminder({ type: 'pill', person: n, pill: 'heart pill' }).body
+}
+const firstLine = (status) => sampleLine(status?.kind, status?.name)
+
+// The phone owner's name before the personal base exists (step 1 of setup):
+// kept here until "who" makes the profile, then written as pref:me.
+const OWNER_KEY = 'pearcare:ownerName'
+
+// One setup step: progress (or, on the first step, the app's name), an
+// optional picture, the heading, the step's own content and a footer with
+// Back and Next as an equal pair, plus Skip or Not now where the step has one.
+// Text under a centred picture is centred (DESIGN.md); form labels stay left.
+function StepPage ({ step, steps, title, lead, hero, children, back, next, nextLabel, nextDisabled, skip, skipLabel = 'Skip', foot, brand }) {
   const { n, m } = stepProgress(step, steps)
   return (
     <div className='screen setup'>
-      <Progress n={n} m={m} />
-      <h1>{title}</h1>
+      {brand
+        ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginBottom: 4 }}><AppIcon size={40} /><b style={{ fontFamily: 'var(--serif, Literata), Georgia, serif', fontSize: 22 }}>PearCare</b></div>
+        : <Progress n={n} m={m} />}
+      {hero && <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0 4px' }}>{hero}</div>}
+      {title && <h1 style={{ textAlign: 'center' }}>{title}</h1>}
+      {lead && <p className='muted' style={{ textAlign: 'center', marginTop: 0 }}>{lead}</p>}
       {children}
       <div className='foot'>
-        <div className='pair'>
-          <button className='btn secondary' disabled={!back} onClick={back || undefined}>Back</button>
-          <button className='btn' disabled={nextDisabled} onClick={next}>{nextLabel || 'Next'}</button>
-        </div>
-        {skip ? <button className='btn plain' onClick={skip}>{skipLabel}</button> : <div className='btn plain' aria-hidden='true' style={{ visibility: 'hidden' }} />}
+        {foot || (
+          <>
+            <div className='pair'>
+              <button className='btn secondary' disabled={!back} onClick={back || undefined}>Back</button>
+              <button className='btn' disabled={nextDisabled} onClick={next}>{nextLabel || 'Next'}</button>
+            </div>
+            {skip ? <button className='btn plain' onClick={skip}>{skipLabel}</button> : <div className='btn plain' aria-hidden='true' style={{ visibility: 'hidden' }} />}
+          </>
+        )}
       </div>
     </div>
   )
 }
 
-function Setup ({ step, steps, status, go, reload }) {
+// The four kinds as picture cards (who are you caring for?).
+const KIND_CARDS = [
+  { kind: 'self', label: 'Myself', sub: 'My own pills and a little movement' },
+  { kind: 'other', label: 'Someone else', sub: 'Mum, Dad or a partner' },
+  { kind: 'pet', label: 'A pet', sub: 'Meals, walks and medicine' },
+  { kind: 'child', label: 'A child', sub: 'Feeds, naps and medicine' },
+]
+
+// A picture card: the character, a label and a line under it. Equal rows so
+// labels line up across the grid.
+function PictureCard ({ pic, label, sub, on: isOn, onPick, size = 88 }) {
+  return (
+    <button className={'pic-card' + (isOn ? ' on' : '')} aria-pressed={isOn} onClick={onPick}>
+      <Character kind={pic} size={size} moving={isOn} />
+      <span className='pic-label'>{label}</span>
+      <span className='pic-sub'>{sub}</span>
+      {isOn && <span className='pic-tick' aria-hidden='true'><Check size={18} weight='bold' /></span>}
+    </button>
+  )
+}
+
+function Setup ({ step, steps, status, go, reload, onFollow, onLink }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const [kind, setKind] = useState(status?.kind || 'self')
-  // Someone else's profile has no voice step (src/onboarding.js).
-  const other = !!status?.kind && status.kind !== 'self'
-  const child = status?.kind === 'child'
-  const nw = nameWords(status?.kind)
+  const [kind, setKind] = useState(status?.hasProfile ? status.kind : null)
+  const [me, setMe] = useState(() => status?.me || store.get(OWNER_KEY) || '')
+  const [name, setName] = useState(status?.kind && status.kind !== 'self' ? (status?.name || '') : '')
   const [stage, setStage] = useState(status?.stage || null)
-  const later = stepsFor(steps, status?.kind)
-  const [name, setName] = useState(status?.name || '')
-  // No voice is pre-picked in setup: the default (Plain) is last in the list
-  // and sat half under the footer. Next waits for a pick; Skip keeps Plain.
   const [voice, setVoice] = useState(status?.pref?.voice || null)
+  const [slide, setSlide] = useState(0)
+  const [sheet, setSheet] = useState(null) // share step: { mode: 'newHelp' | 'help' | 'newSee' | 'see', item }
+  const k = status?.hasProfile ? status.kind : kind
+  const list = stepsFor(steps, k)
+  const nextOf = (s) => list[list.indexOf(s) + 1] || 'done'
+  const prevOf = (s) => list[list.indexOf(s) - 1] || null
+  const person = k && k !== 'self' ? (status?.name || name || '') : ''
 
-  const afterNotifications = async () => {
-    if (!isAndroid()) return go('done')
-    const a = await call('shell:alarms:status', {}).catch(() => ({ applies: false }))
-    go(a.applies && !a.allowed ? 'alarms' : 'done')
+  if (step === 'me') {
+    const save = () => {
+      const n = me.trim()
+      store.set(OWNER_KEY, n)
+      if (status?.hasProfile) call('me:set', { name: n }).then(reload).catch(() => {})
+      go('who')
+    }
+    return (
+      <StepPage
+        step='me' steps={list} brand
+        hero={<Character kind='me' size={120} moving pop />}
+        title='First, what is your name?'
+        lead='Reminders, a record of what was done, and everyone who helps, in step. Your name is how family and helpers see you.'
+        foot={(
+          <>
+            <button className='btn' disabled={!me.trim()} onClick={save}>Next</button>
+            <button className='btn plain' onClick={onFollow}>Someone sent me a PearCare link</button>
+            <button className='btn plain' onClick={onLink}>I already use PearCare on another phone</button>
+          </>
+        )}
+      >
+        <label htmlFor='me'>Your first name</label>
+        <input id='me' type='text' value={me} autoComplete='off' placeholder='For example: Rose' onChange={(e) => setMe(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && me.trim()) save() }} />
+      </StepPage>
+    )
   }
 
   if (step === 'who') {
@@ -339,71 +394,69 @@ function Setup ({ step, steps, status, go, reload }) {
       try {
         // Back in setup with a profile made: change who it is for instead.
         if (status?.hasProfile) { if (kind !== status.kind) await call('profile:update', { kind }) } else await call('profile:create', { kind })
-        await reload(); go('name')
+        const owner = (store.get(OWNER_KEY) || me || '').trim()
+        if (owner) await call('me:set', { name: owner }).catch(() => {})
+        if (kind === 'self' && owner) await call('profile:update', { name: owner }).catch(() => {})
+        await reload()
+        go(stepsFor(steps, kind)[stepsFor(steps, kind).indexOf('who') + 1])
       } catch (e) { setMsg(e.message) }
       setBusy(false)
     }
     return (
-      <StepPage step='who' steps={stepsFor(steps, kind)} title='Who is this for?' back={status?.hasProfile ? null : () => go('welcome')} next={create} nextDisabled={busy || !kind}>
-        {KINDS.map((k) => (
-          <button
-            key={k.kind}
-            className={'choice' + (kind === k.kind ? ' on' : '')}
-            aria-pressed={kind === k.kind}
-            disabled={!k.ready || busy}
-            onClick={() => setKind(k.kind)}
-          >
-            <span className='body'>
-              {k.label}
-              {!k.ready && <span className='sub'>Coming later</span>}
-            </span>
-            {kind === k.kind && <Check size={28} weight='bold' color={c.primary} />}
-          </button>
-        ))}
-        {busy && <p className='muted'>Getting things ready...</p>}
+      <StepPage
+        step='who' steps={stepsFor(steps, kind)}
+        title={'Who are you caring for' + (me.trim() ? ', ' + me.trim() : '') + '?'}
+        lead='You can add more people later.'
+        back={status?.hasProfile ? null : () => go('me')} next={create} nextDisabled={busy || !kind}
+      >
+        <div className='pic-grid'>
+          {KIND_CARDS.map((x) => <PictureCard key={x.kind} pic={x.kind} label={x.label} sub={x.sub} on={kind === x.kind} onPick={() => setKind(x.kind)} />)}
+        </div>
+        {busy && <p className='muted' style={{ textAlign: 'center' }}>Getting things ready...</p>}
         {msg && <p className='banner'>{msg}</p>}
       </StepPage>
     )
   }
 
-  if (step === 'name' && other) {
+  if (step === 'name') {
+    const nw = nameWords(k)
     const first = name.trim()
     return (
       <StepPage
-        step='name' steps={later} title={nw.title}
-        back={() => go('who')}
-        next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go(child ? 'stage' : 'notify') }}
+        step='name' steps={list}
+        hero={<Character kind={k || 'other'} size={120} moving pop />}
+        title={nw.title}
+        back={() => go(prevOf('name'))}
+        next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go(nextOf('name')) }}
         nextDisabled={!first}
       >
-        <p className='muted'>Their reminders and their day in PearCare use it.</p>
         <label htmlFor='name'>{nw.label}</label>
         <input id='name' type='text' value={name} autoComplete='off' placeholder={nw.placeholder} onChange={(e) => setName(e.target.value)} />
         <section className='preview' aria-label='Preview'>
-          <span className='tag'>Preview</span>
-          <p className='voice'>"{hasMedicine(status?.kind) ? helperReminder({ type: 'check', person: first, pill: child ? 'Feed' : 'Walk' }).title : helperReminder({ type: 'pill', person: first, pill: 'heart pill' }).body}"</p>
+          <p className='voice' style={{ textAlign: 'center', margin: 0 }}>"{sampleLine(k, first)}"</p>
         </section>
       </StepPage>
     )
   }
 
-  if (step === 'name') {
-    const first = name.trim()
+  if (step === 'tour') {
+    const cards = tourCards(k, person)
+    const last = slide === cards.length - 1
     return (
       <StepPage
-        step='name' steps={later} title='What should we call you?'
-        back={() => go('who')}
-        next={async () => { await call('profile:update', { name }).catch(() => {}); await reload(); go('voice') }}
-        skip={() => go('voice')}
+        step='tour' steps={list} title=''
+        foot={(
+          <>
+            <Dots i={slide} n={cards.length} />
+            <div className='pair' style={{ marginTop: 12 }}>
+              <button className='btn secondary' onClick={() => (slide > 0 ? setSlide(slide - 1) : go(prevOf('tour')))}>Back</button>
+              <button className='btn' onClick={() => (last ? go(nextOf('tour')) : setSlide(slide + 1))}>{last ? 'Continue' : 'Next'}</button>
+            </div>
+            <button className='btn plain' style={{ visibility: last ? 'hidden' : 'visible' }} onClick={() => go(nextOf('tour'))}>Skip</button>
+          </>
+        )}
       >
-        <p className='muted'>Your reminders can use it. You can leave it out.</p>
-        <label htmlFor='name'>First name</label>
-        <input id='name' type='text' value={name} autoComplete='off' onChange={(e) => setName(e.target.value)} />
-        {/* Reminder lines do not use the name yet, so this is a fixed example,
-            labeled as one. */}
-        <section className='preview' aria-label='Preview'>
-          <span className='tag'>Preview</span>
-          <p className='voice'>"{namePreview(first)}"</p>
-        </section>
+        <TourCard card={cards[slide]} />
       </StepPage>
     )
   }
@@ -411,18 +464,15 @@ function Setup ({ step, steps, status, go, reload }) {
   if (step === 'stage') {
     return (
       <StepPage
-        step='stage' steps={later} title='Baby or older child?'
-        back={() => go('name')}
-        next={async () => { await call('profile:update', { stage }).catch(() => {}); await reload(); go('notify') }}
+        step='stage' steps={list} title='Baby or older child?'
+        lead='It picks the quick choices when you add a task. You can change it later.'
+        back={() => go(prevOf('stage'))}
+        next={async () => { await call('profile:update', { stage }).catch(() => {}); await reload(); go(nextOf('stage')) }}
         nextDisabled={!stage}
       >
-        <p className='muted'>It picks the quick choices when you add a task. You can change it later.</p>
-        {STAGES.map(([k, label]) => (
-          <button key={k} className={'choice' + (stage === k ? ' on' : '')} aria-pressed={stage === k} onClick={() => setStage(k)}>
-            <span className='body'>{label}<span className='sub'>{quickPicks('child', k).join(', ')}</span></span>
-            {stage === k && <Check size={28} weight='bold' color={c.primary} />}
-          </button>
-        ))}
+        <div className='pic-grid'>
+          {STAGES.map(([sk, label]) => <PictureCard key={sk} pic='child' size={sk === 'baby' ? 72 : 88} label={label} sub={quickPicks('child', sk).join(', ')} on={stage === sk} onPick={() => setStage(sk)} />)}
+        </div>
       </StepPage>
     )
   }
@@ -430,21 +480,58 @@ function Setup ({ step, steps, status, go, reload }) {
   if (step === 'voice') {
     return (
       <StepPage
-        step='voice' steps={later} title='Who should remind you?'
-        back={() => go('name')}
-        next={async () => { await call('pref:set', { voice }).catch(() => {}); await reload(); go('notify') }}
+        step='voice' steps={list} title='Who should remind you?'
+        lead='Pick the voice of your reminders. You can change it later.'
+        back={() => go(prevOf('voice'))}
+        next={async () => { await call('pref:set', { voice }).catch(() => {}); await reload(); go(nextOf('voice')) }}
         nextDisabled={!voice}
-        skip={() => go('notify')}
+        skip={() => go(nextOf('voice'))}
       >
-        <p className='muted'>Pick the voice of your reminders. You can change it later.</p>
         {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => setVoice(v.id)} />)}
       </StepPage>
     )
   }
 
-  if (step === 'notify') return <NotifyStep steps={later} person={other ? (status?.name || '') : undefined} back={() => go(child ? 'stage' : other ? 'name' : 'voice')} next={afterNotifications} />
+  if (step === 'notify') {
+    const after = async () => {
+      if (!isAndroid()) return go('share')
+      const a = await call('shell:alarms:status', {}).catch(() => ({ applies: false }))
+      go(a.applies && !a.allowed ? 'alarms' : 'share')
+    }
+    return <NotifyStep steps={list} kind={k} person={person} back={() => go(prevOf('notify'))} next={after} />
+  }
 
-  if (step === 'alarms') return <AlarmsStep steps={later} go={go} />
+  if (step === 'alarms') return <AlarmsStep steps={list} go={(to) => go(to === 'done' ? 'share' : to)} />
+
+  if (step === 'share') {
+    const whom = k === 'self' ? 'you' : (person || 'them')
+    const helpers = k === 'pet' ? 'A partner or a pet sitter.' : k === 'child' ? 'The other parent or a sitter.' : k === 'self' ? 'A son or daughter.' : 'A sibling or a carer.'
+    const close = () => setSheet(null)
+    return (
+      <StepPage
+        step='share' steps={list} title={'Who else cares for ' + whom + '?'}
+        lead='Share the care from their own phone. You can do this later in Settings, Family.'
+        foot={<button className='btn plain' onClick={() => go('done')}>Not now</button>}
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <button className='pic-row' onClick={() => setSheet({ mode: 'newHelp' })}>
+            <Character kind='team' size={72} moving />
+            <span><b>Help care</b><span className='pic-sub'>They see everything, mark {k === 'self' ? 'pills' : 'tasks'} done and can get the reminders too. {helpers}</span></span>
+          </button>
+          <button className='pic-row' onClick={() => setSheet({ mode: 'newSee' })}>
+            <Character kind='eye' size={72} moving />
+            <span><b>Keep an eye on</b><span className='pic-sub'>They see what was done today. They cannot change anything.</span></span>
+          </button>
+        </div>
+        <BottomSheet open={!!sheet} onClose={close} title={sheet?.mode === 'help' ? 'Invite ' + (sheet.item.label || 'them') : sheet?.mode === 'see' ? 'Invite ' + (sheet.item.label || 'them') : sheet?.mode === 'newHelp' ? 'Let someone help' : 'Let someone see ' + (k === 'self' ? 'your day' : (person ? person + "'s" : 'their') + ' day')}>
+          {sheet?.mode === 'newHelp' && <NewHelper myName={status?.me || status?.name} person={k === 'self' ? undefined : person} onNamed={reload} onMade={(made) => setSheet({ mode: 'help', item: made })} />}
+          {sheet?.mode === 'help' && <HelpInvite invite={sheet.item} person={k === 'self' ? undefined : person} onDone={close} />}
+          {sheet?.mode === 'newSee' && <NewShare myName={status?.name} person={k === 'self' ? undefined : person} onNamed={reload} onMade={(made) => setSheet({ mode: 'see', item: made })} />}
+          {sheet?.mode === 'see' && <Invite share={sheet.item} person={k === 'self' ? undefined : person} onDone={close} />}
+        </BottomSheet>
+      </StepPage>
+    )
+  }
   return <FinishSetup go={go} />
 }
 
@@ -453,7 +540,7 @@ function FinishSetup ({ go }) {
   return null
 }
 
-function NotifyStep ({ steps, back, next, person }) {
+function NotifyStep ({ steps, back, next, kind, person }) {
   const [asked, setAsked] = useState(false)
   const moved = useRef(false)
   const go = () => { if (moved.current) return; moved.current = true; next() }
@@ -464,18 +551,20 @@ function NotifyStep ({ steps, back, next, person }) {
     if (!asked) return undefined
     return on('app:active', () => go())
   }, [asked])
+  const whose = person ? person + "'s" : 'their'
+  const what = kind === 'pet' || kind === 'child' ? 'tasks and medicine' : 'pills and tasks'
   return (
     <StepPage
       step='notify' steps={steps} title='Can PearCare remind you?'
+      hero={<Character kind='bell' size={120} moving pop />}
+      lead={(!kind || kind === 'self'
+        ? 'A reminder comes when it is time for a pill, a little movement or some protein.'
+        : 'A reminder comes when it is time for ' + whose + ' ' + what + '.') + ' Your phone will ask if that is OK.'}
       back={back}
       next={async () => { setAsked(true); await call('shell:notifications:request', {}).catch(() => {}); go() }}
       nextLabel={<><Bell size={26} />Allow</>}
       skip={go} skipLabel='Not now'
-    >
-      <p>{person !== undefined
-        ? 'PearCare reminds you when it is time for ' + (person ? person + "'s" : 'their') + ' pills and tasks. Your phone will ask if that is OK.'
-        : 'PearCare reminds you when it is time for a pill, a little movement or some protein. Your phone will ask if that is OK.'}</p>
-    </StepPage>
+    />
   )
 }
 

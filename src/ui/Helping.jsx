@@ -105,7 +105,7 @@ function sendHelpInvite (link, person) {
 
 // The invite on screen. When the person opens it, ask for the answer right
 // here; after Approve say so and close by itself.
-function HelpInvite ({ invite, onDone, person }) {
+export function HelpInvite ({ invite, onDone, person }) {
   const who = invite.label || 'them'
   const [list, refresh] = useHelpers()
   const [approved, setApproved] = useState(false)
@@ -144,7 +144,7 @@ function HelpInvite ({ invite, onDone, person }) {
   )
 }
 
-function NewHelper ({ myName, onNamed, onMade }) {
+export function NewHelper ({ myName, onNamed, onMade, person }) {
   const [label, setLabel] = useState('')
   const askName = !String(myName || '').trim()
   const [me, setMe] = useState('')
@@ -163,7 +163,7 @@ function NewHelper ({ myName, onNamed, onMade }) {
   return (
     <>
       <p className='banner' style={{ textAlign: 'center' }}>They will see everything in this profile and can change it.</p>
-      <p className='muted'>For example, they can mark your pills taken and change your plan. You approve them before they can.</p>
+      <p className='muted'>{person !== undefined ? 'For example, they can mark a task done for ' + (person || 'them') + ' and change the plan.' : 'For example, they can mark your pills taken and change your plan.'} You approve them before they can.</p>
       {askName && (
         <>
           <label htmlFor='helpme'>Your first name</label>
@@ -288,7 +288,7 @@ export function HelperList ({ myName, onNamed, person }) {
       <StayConnectedRow info={stay} set={setStay} />
 
       <BottomSheet open={!!sheet} onClose={close} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.invite.label || 'them') : sheet?.mode === 'stay' ? 'Stay connected?' : 'Let someone help'}>
-        {sheet?.mode === 'new' && <NewHelper myName={myName} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: stay?.supported && !stay.on ? 'stay' : 'invite', invite: made }) }} />}
+        {sheet?.mode === 'new' && <NewHelper myName={myName} person={person} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: stay?.supported && !stay.on ? 'stay' : 'invite', invite: made }) }} />}
         {sheet?.mode === 'stay' && <StayConnectedAsk who={sheet.invite.label} onYes={async () => { await setStay(true); setSheet({ mode: 'invite', invite: sheet.invite }) }} onNo={() => setSheet({ mode: 'invite', invite: sheet.invite })} />}
         {sheet?.mode === 'invite' && <HelpInvite invite={sheet.invite} person={person} onDone={close} />}
       </BottomSheet>

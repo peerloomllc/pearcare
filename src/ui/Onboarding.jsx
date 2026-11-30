@@ -1,14 +1,14 @@
-// First run: the welcome screen, the tour (also opened from About) and the
-// "all set" screen after setup. Setup itself is in App.jsx. Mockups:
-// OnbWelcome, OnbTour, OnbSetup and OnbDone (approved 2026-11-29).
+// First run pieces: the tour cards (inline in setup, and again from About),
+// the "all set" screen and the progress bar. Setup itself is in App.jsx.
+// Mockup: https://claude.ai/artifact/PwE3q2Ezv9CECGJqY4Vjc4 (approved
+// 2026-11-30).
 
 import { useEffect, useState } from 'react'
-import { Alarm, ChatCircleText, BellRinging, ShieldCheck, Check } from '@phosphor-icons/react'
-import { VOICES } from '../voices.js'
+import { Character } from './Characters.jsx'
 import { colors as c, radius as r, SERIF } from './theme.js'
 
 // The app icon (design/icon/pearcare.svg) with rounded corners.
-function AppIcon ({ size = 88 }) {
+export function AppIcon ({ size = 88 }) {
   return (
     <svg width={size} height={size} viewBox='0 0 100 100' aria-hidden='true'>
       <rect width='100' height='100' rx='22' fill='#1f3f2a' />
@@ -23,91 +23,82 @@ function AppIcon ({ size = 88 }) {
   )
 }
 
-export function Welcome ({ onStart, onFollow, onLink }) {
+// The three tour cards, worded for the person (proposals/2026-11-30-owner-name-
+// onboarding.md): reminders on time, a record of what was done, care together.
+//   kind  the profile kind ('self', 'other', 'pet', 'child')
+//   name  their name ('' for myself or when not given)
+export function tourCards (kind, name) {
+  const n = (name || '').trim()
+  const self = !kind || kind === 'self'
+  const whose = self ? 'your' : (n ? n + "'s" : 'their')
+  const what = kind === 'pet' ? 'meals, walks and medicine' : kind === 'child' ? 'feeds, naps and medicine' : 'pills and tasks'
+  return [
+    { pic: 'bell', title: 'Reminders that come on time', body: self ? 'A gentle nudge for each pill, a little movement or some protein, in a voice you pick.' : 'A nudge when it is time for ' + whose + ' ' + what + ', even with the phone locked.' },
+    { pic: 'log', title: 'A record of what was done', body: 'Every pill given and every task done is noted with the time, so anyone can see what happened today and in the last two weeks. Tap Did it for things that happen whenever.' },
+    { pic: 'team', title: 'Care together', body: 'Family, a carer or a ' + (kind === 'pet' ? 'pet sitter' : 'helper') + ' can join from their own phone. Everyone sees the same record and nothing is done twice. It goes straight between your phones: no account, no server.' },
+  ]
+}
+
+// One tour card: the picture, the title and the text, centred.
+export function TourCard ({ card }) {
   return (
-    <div className='screen setup'>
-      <div className='stage'>
-        <AppIcon />
-        <h1 style={{ margin: 0, fontSize: 40 }}>PearCare</h1>
-        <p style={{ margin: 0, fontSize: 21 }}>Reminders for your pills, a little movement and a good meal, in a voice you choose.</p>
-        <section className='note' style={{ width: '100%', transform: 'rotate(-1deg)', marginTop: 10 }}>
-          <p className='voice' style={{ fontSize: 21 }}>"Thinking of you. Have you had your heart pill yet?"</p>
-        </section>
-        <p className='muted small' style={{ margin: '6px 0 0' }}>Private: no account, no server, no ads.</p>
-      </div>
-      <div className='bottom'>
-        <button className='btn' onClick={onStart}>Get started</button>
-        <button className='btn plain' onClick={onFollow}>Someone sent me a PearCare link</button>
-        {onLink && <button className='btn plain' onClick={onLink}>I already use PearCare on another phone</button>}
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 12 }}>
+      <Character key={card.pic} kind={card.pic} size={140} moving pop />
+      <h2 style={{ margin: 0, fontSize: 26 }}>{card.title}</h2>
+      <p style={{ margin: 0, color: c.text.secondary }}>{card.body}</p>
     </div>
   )
 }
 
-const TOUR = [
-  { Icon: Alarm, title: 'Reminders that come on time', body: <>PearCare reminds you when it is time for a pill, a little movement or some protein.</> },
-  {
-    Icon: ChatCircleText,
-    title: 'A voice you choose',
-    body: <>Pick who reminds you: a caring child, a nagging friend, a snarky friend or plain words.</>,
-    sample: (VOICES.find((v) => v.id === 'caring') || VOICES[0]).sample,
-  },
-  { Icon: BellRinging, title: 'Answer right from the reminder', body: <>Tap <b style={{ color: c.text.primary }}>Took it</b> or <b style={{ color: c.text.primary }}>Later</b> on the notification, even with your phone locked. Later asks again in 10 minutes.</> },
-  { Icon: ShieldCheck, title: 'Private by design', body: <>Everything stays on your phone. If you want, family can see your day, and only what you choose.</> },
-]
+export function Dots ({ i, n }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center', gap: 6 }} aria-label={'Card ' + (i + 1) + ' of ' + n}>
+      {Array.from({ length: n }, (_, k) => <span key={k} style={{ width: k === i ? 22 : 10, height: 10, borderRadius: 5, background: k === i ? c.primary : c.border, transition: 'width .3s' }} />)}
+    </div>
+  )
+}
 
-// The tour, in the suite's GuidedTour shape: one card at a time over a scrim,
-// dots, Back and Next as an equal pair. Back stays in place on the first card
-// (turned off) so Next never moves. `lastLabel` is "Set it up" on first run and
-// "Done" from About.
-export function Tour ({ open, onDone, lastLabel }) {
+// The tour again, from About: the same three cards over a scrim, for the
+// person shown. Back and Next as an equal pair; Back stays in place, turned
+// off, on the first card so Next never moves.
+export function Tour ({ open, onDone, kind, name }) {
   const [i, setI] = useState(0)
   useEffect(() => { if (open) setI(0) }, [open])
   if (!open) return null
-  const step = TOUR[i]
-  const last = i === TOUR.length - 1
+  const cards = tourCards(kind, name)
+  const last = i === cards.length - 1
   return (
     <div role='dialog' aria-label='Tour' style={{ position: 'fixed', inset: 0, zIndex: 105, background: 'rgba(20,17,13,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'calc(var(--pear-safe-top) + 24px) 24px calc(var(--pear-safe-bottom) + 24px)' }}>
-      <div style={{ background: c.surface.card, borderRadius: r.xl, padding: '28px 24px 18px', width: '100%', maxWidth: 480, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, textAlign: 'center' }}>
-        <div className='disc' style={{ width: 76, height: 76 }}><step.Icon size={40} weight='regular' /></div>
-        <h2 style={{ margin: 0, fontSize: 26, minHeight: 68, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{step.title}</h2>
-        <div style={{ minHeight: 236, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <p style={{ margin: 0, color: c.text.secondary }}>{step.body}</p>
-          {step.sample && <p style={{ margin: 0, fontFamily: SERIF, fontWeight: 500, fontSize: 21, lineHeight: 1.4 }}>"{step.sample}"</p>}
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }} aria-label={'Card ' + (i + 1) + ' of ' + TOUR.length}>
-          {TOUR.map((_, k) => <span key={k} style={{ width: 10, height: 10, borderRadius: '50%', background: k === i ? c.primary : c.border }} />)}
-        </div>
-        <div className='pair' style={{ width: '100%', marginTop: 4 }}>
+      <div style={{ background: c.surface.card, borderRadius: r.xl, padding: '28px 24px 18px', width: '100%', maxWidth: 480, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ minHeight: 400 }}><TourCard card={cards[i]} /></div>
+        <Dots i={i} n={cards.length} />
+        <div className='pair'>
           <button className='btn secondary' disabled={i === 0} onClick={() => setI(i - 1)}>Back</button>
           {last
-            ? <button className='btn' data-haptic='success' onClick={onDone}>{lastLabel}</button>
+            ? <button className='btn' data-haptic='success' onClick={onDone}>Done</button>
             : <button className='btn' onClick={() => setI(i + 1)}>Next</button>}
         </div>
-        {/* Hidden, not removed, on the last card, so the card keeps its height. */}
-        <button className='btn plain' style={{ margin: 0, visibility: last ? 'hidden' : 'visible' }} onClick={onDone}>Skip the tour</button>
       </div>
     </div>
   )
 }
 
 // After setup. Adding the first pill is the one main action.
-export function AllSet ({ name, other, pet, child, onAddPill, onLater }) {
+export function AllSet ({ kind, name, line, onAddPill, onLater }) {
   const n = (name || '').trim()
+  const self = !kind || kind === 'self'
+  const tasks = kind === 'pet' || kind === 'child'
   return (
     <div className='screen setup'>
       <div className='stage'>
-        <div className='disc' style={{ width: 96, height: 96 }}><Check size={52} weight='bold' /></div>
-        <h1 style={{ margin: 0 }}>{n && !other ? 'You are all set, ' + n : 'You are all set'}</h1>
-        <p style={{ margin: 0, fontSize: 21 }}>{pet
-          ? 'Now add ' + (n ? n + "'s" : 'their') + (child ? ' first task, such as a feed or a bath: its name and when.' : ' first task, such as a walk or a meal: its name and when.')
-          : other
-          ? 'Now add ' + (n ? n + "'s" : 'their') + ' first pill. It takes a few seconds: its name and when they take it.'
-          : 'Now add your first pill. It takes a few seconds: its name and when you take it.'}</p>
+        <Character kind={kind || 'self'} size={130} moving pop />
+        <h1 style={{ margin: 0 }}>{self ? (n ? 'You are all set, ' + n : 'You are all set') : (n ? n + "'s" : 'Their') + ' day is ready'}</h1>
+        {line && <section className='preview' style={{ width: '100%', margin: 0 }}><p className='voice' style={{ textAlign: 'center' }}>"{line}"</p></section>}
+        <p style={{ margin: 0, color: c.text.secondary }}>This is how {self ? 'your' : 'their'} reminders will look. Invite family or a helper any time from Settings, Family.</p>
       </div>
       <div className='bottom'>
-        <button className='btn' onClick={onAddPill}>{pet ? 'Add their first task' : other ? 'Add their first pill' : 'Add my first pill'}</button>
-        <button className='btn plain' onClick={onLater}>I will do it later</button>
+        <button className='btn' onClick={onAddPill}>{tasks ? 'Add their first task' : self ? 'Add my first pill' : 'Add their first pill'}</button>
+        <button className='btn secondary' onClick={onLater}>I will do it later</button>
       </div>
     </div>
   )
