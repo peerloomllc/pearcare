@@ -9,6 +9,11 @@
 //   member:{pubkey}  -> the viewer's self-signed { pubkey, displayName? }
 //   day:{yyyymmdd}   -> { date, entries: [{ label, type, slot, status, at?, of?, taken? }] }
 //                       of/taken: several pills at one time, how many are taken
+//   tasks:{yyyymmdd} -> { date, entries: [{ label, type: 'check'|'pill', slot, status, at?, adhoc? }] }
+//                       tasks and things noted as they happen, for whole-day
+//                       shares (added 2026-11-30, proposals/2026-11-30-pet-profile.md).
+//                       A row of its own so an older viewer, which rejects the
+//                       unknown key, keeps taking day: rows.
 //
 // Every row carries `v: 1`, `signer`, `updatedAt` and `sig`, checked the same way
 // as care base rows (careWire baseChecks).
@@ -26,6 +31,7 @@ const WIRE_VERSION = 1
 
 const SCOPES = ['pills', 'pills-named', 'daily']
 const ENTRY_TYPES = ['pill', 'move', 'eat']
+const TASK_TYPES = ['check', 'pill']
 // 'open' is "not yet". A day: entry never says "missed": the owner's phone may
 // simply not have synced.
 const ENTRY_STATUSES = ['done', 'skipped', 'open']
@@ -37,6 +43,7 @@ const DEFAULT_GRACE_MINUTES = 120
 
 const META_KEY = 'share:meta'
 const dayKey = (yyyymmdd) => 'day:' + yyyymmdd
+const tasksKey = (yyyymmdd) => 'tasks:' + yyyymmdd
 const viewMemberKey = (pubkey) => 'member:' + pubkey
 const DAY_RANGE = { gt: 'day:', lt: 'day:~' }
 
@@ -91,6 +98,17 @@ function validEntry (e) {
   return true
 }
 
+function validTaskEntry (e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return false
+  if (!TASK_TYPES.includes(e.type)) return false
+  if (typeof e.label !== 'string' || !e.label || e.label.length > 120) return false
+  if (typeof e.slot !== 'string' || !/^(\d{4}|x)$/.test(e.slot)) return false
+  if (!ENTRY_STATUSES.includes(e.status)) return false
+  if (e.at !== undefined && !(typeof e.at === 'number' && Number.isFinite(e.at))) return false
+  if (e.adhoc !== undefined && e.adhoc !== true) return false
+  return true
+}
+
 // The decision for one view base row. Pure.
 //   key       the Hyperbee key being written
 //   incoming  the signed row
@@ -128,6 +146,16 @@ function viewDecision (key, incoming, existing, ctx = {}) {
     return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
   }
 
+  if (key.startsWith('tasks:')) {
+    if (!meta || !isOwnerIn(meta, signer)) return 'reject'
+    if (meta.revoked === true) return 'reject'
+    const ymd = key.slice('tasks:'.length)
+    if (!/^\d{8}$/.test(ymd) || incoming.date !== ymd) return 'reject'
+    if (!Array.isArray(incoming.entries) || incoming.entries.length > MAX_ENTRIES) return 'reject'
+    if (!incoming.entries.every(validTaskEntry)) return 'reject'
+    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+  }
+
   if (key.startsWith('member:')) {
     if (!meta) return 'reject'
     const pk = key.slice('member:'.length)
@@ -158,6 +186,8 @@ module.exports = {
   applyViewOp,
   isOwnerIn,
   dayKey,
+  tasksKey,
+  TASK_TYPES,
   viewMemberKey,
   META_KEY,
   DAY_RANGE,

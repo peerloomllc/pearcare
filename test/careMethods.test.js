@@ -397,6 +397,11 @@ test('Did it: near a set time marks it, otherwise a noted entry; history and tod
   // Undo a noted entry the same way as a set one.
   await call('log:mark', { date: D, itemId: feed, slot: '0715', status: null })
   assert.equal((await call('item:history', { itemId: feed, date: D })).length, 1)
+  // A whole-day share gets the tasks and noted entries in a tasks: row.
+  const sh = await call('share:create', { scope: 'daily', names: true, date: D })
+  const vb = engine.bases.get(sh.shareId)
+  const tasksRow = (await vb.view.get('tasks:' + D))?.value
+  assert.deepEqual(tasksRow.entries.map((e) => [e.label, e.slot, !!e.adhoc]), [['Walk', '1600', false], ['Feed', '1802', true]])
   // A task with no set times never rings.
   const plan = await call('plan:get', { from: D, days: 1 })
   const { planWindow } = require('../src/schedule')

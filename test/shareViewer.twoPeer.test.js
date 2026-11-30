@@ -167,3 +167,40 @@ test('a viewer joins a share, is admitted by the owner and can change nothing it
   assert.deepEqual(await V.call('follow:list', { date: DATE }), [])
   assert.equal(V.engine.bases.get(groupId), undefined)
 })
+
+test('a whole-day viewer sees a pet\'s tasks and what was noted as it happened', async (t) => {
+  deviceLink._resetForTest()
+  const testnet = await createTestnet(3)
+  const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
+  const O = makeEngine(tmpDir(), mkSwarm, careMethods)
+  const V = makeEngine(tmpDir(), mkSwarm, viewerMethods)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(O.engine); await dl.stop() } catch {}
+    try { const dl = await viewerPhone.deviceLink.getDeviceLink(V.engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    viewerPhone.deviceLink._resetForTest()
+    try { await O.engine.close() } catch {}
+    try { await V.engine.close() } catch {}
+    try { await testnet.destroy() } catch {}
+    for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }) } catch {} }
+  })
+  await O.call('init', {})
+  await O.call('device:provisionMnemonic', { mnemonic: null })
+  await O.call('profile:create', { kind: 'pet' })
+  await O.call('profile:update', { name: 'Rex' })
+  const walk = (await O.call('item:add', { type: 'check', name: 'Walk', schedule: { times: ['16:00'] } })).itemId
+  const feed = (await O.call('item:add', { type: 'check', name: 'Feed', schedule: { times: [] } })).itemId
+  const share = await O.call('share:create', { scope: 'daily', names: true, label: 'Anna', date: DATE })
+  await V.call('init', {})
+  await V.call('device:provisionMnemonic', { mnemonic: null })
+  await V.call('follow:join', { link: share.link, displayName: 'Anna' })
+  await Promise.all([O.engine.swarm.flush(), V.engine.swarm.flush()])
+  const seen = async () => (await V.call('follow:list', { date: DATE }))[0]
+  await waitFor('the viewer sees the walk to do', async () => (await seen())?.tasks?.some((e) => e.label === 'Walk' && e.status === 'open'))
+  await O.call('log:did', { itemId: feed, date: DATE, time: '07:15' })
+  await O.call('log:did', { itemId: walk, date: DATE, time: '15:50' })
+  await waitFor('the viewer sees the feed and the walk', async () => {
+    const tk = (await seen())?.tasks || []
+    return tk.some((e) => e.label === 'Feed' && e.adhoc && e.slot === '0715') && tk.some((e) => e.label === 'Walk' && e.status === 'done')
+  })
+})

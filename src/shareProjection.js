@@ -14,6 +14,7 @@
 // it was marked) once it is marked.
 
 const { occurrencesOnDate } = require('./schedule')
+const { adhocEntries } = require('./didIt')
 
 const SCOPES = ['pills', 'pills-named', 'daily']
 
@@ -82,4 +83,24 @@ function projectDay ({ items, logs = {}, date, scope, names = false }) {
 // Same entries? Used so a refresh writes a day: row only when something changed.
 const sameEntries = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || [])
 
-module.exports = { projectDay, sameEntries, partOfDay, SCOPES }
+// The tasks:{date} row of a whole-day share: tasks at set times and every
+// task or medicine noted as it happened (src/didIt.js). Labels follow the
+// share's `names` choice. Pure.
+function projectTasks ({ items, logs = {}, date, names = false }) {
+  const live = (items || []).filter((i) => i && !i.deleted && i.active !== false)
+  const label = (o) => (names ? o.name : o.type === 'pill' ? 'Medicine' : 'Task')
+  const out = []
+  for (const o of occurrencesOnDate(live.filter((i) => i.type === 'check'), date)) {
+    const log = logs['log:' + date + ':' + o.itemId + ':' + o.slot]
+    out.push(entry(label(o), 'check', o.slot, statusOf(log), log?.at))
+  }
+  for (const o of adhocEntries(live.filter((i) => i.type === 'check' || i.type === 'pill'), date, logs)) {
+    const log = logs['log:' + date + ':' + o.itemId + ':' + o.slot]
+    const e = entry(label(o), o.type, o.slot, o.status, log?.at)
+    e.adhoc = true
+    out.push(e)
+  }
+  return out.sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0))
+}
+
+module.exports = { projectDay, sameEntries, partOfDay, SCOPES, projectTasks }

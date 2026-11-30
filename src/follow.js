@@ -104,6 +104,7 @@ async function publicFollow (ctx, row, date) {
     revoked: false,
     revokedAt: null,
     today: null, // today's entries, or null when their phone has not written today
+    tasks: null, // today's tasks and noted entries (whole-day shares), or null
     latest: null, // { date, entries } the most recent day this phone has
     lastUpdate: null, // the newest updatedAt from their phone
   }
@@ -128,6 +129,7 @@ async function publicFollow (ctx, row, date) {
       out.latest = { date: value.date, entries: value.entries }
     }
   } catch {}
+  try { out.tasks = (await viewGet(base, viewWire.tasksKey(date)))?.entries || null } catch {}
   return out
 }
 
