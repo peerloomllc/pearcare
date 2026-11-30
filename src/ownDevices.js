@@ -143,15 +143,21 @@ const inviteFor = (g) => toInviteKey({ groupId: g.groupId, groupKey: g.groupKey,
 // Mount the own care base and every view base the personal rows name; close a
 // view base whose share was stopped on another device.
 async function mount (ctx) {
-  const own = await profiles.ownProfileRow(ctx)
-  if (!own) return 0
+  const all = await profiles.ownProfiles(ctx)
+  if (!all.length) return 0
+  let n = 0
+  await dropStale(ctx, all)
+  for (const own of all) n += await mountOne(ctx, own)
+  return n
+}
+
+async function mountOne (ctx, own) {
   let n = 0
   if (own.groupId && !ctx.bases.get(own.groupId) && own.groupKey && own.careBaseKey && own.careEncKey) {
     await ctx.localDb.put(OWN_MOUNT + own.groupId, { at: Date.now() })
     await ctx.joinGroup({ inviteKey: inviteFor({ groupId: own.groupId, groupKey: own.groupKey, encryptionKey: own.careEncKey, bootstrap: own.careBaseKey }), announce: true })
     n++
   }
-  await dropStale(ctx, own)
   for (const s of await listPersonal(ctx.localDb, 'view:' + own.profileId + ':')) {
     if (!s || !s.shareId) continue
     if (s.revoked) {
@@ -170,14 +176,16 @@ async function mount (ctx) {
   return n
 }
 
-// A care base this phone mounted for the own profile that the profile no
-// longer names (an older row arrived first, or the profile moved again): drop
-// it. The base the profile moved from is left to finishOwnMove, and a base this
+// A care base this phone mounted for an own profile that no own profile
+// names any more (an older row arrived first, or the profile moved again):
+// drop it. The base the profile moved from is left to finishOwnMove, and a base this
 // phone is moving away from itself to careMove.
-async function dropStale (ctx, own) {
+async function dropStale (ctx, all) {
+  const keep = new Set()
+  for (const own of all) { keep.add(own.groupId); if (own.movedFrom) keep.add(own.movedFrom) }
   for await (const { key } of ctx.localDb.createReadStream({ gt: OWN_MOUNT, lt: OWN_MOUNT + '~' })) {
     const g = key.slice(OWN_MOUNT.length)
-    if (g === own.groupId || g === own.movedFrom) continue
+    if (keep.has(g)) continue
     if ((await ctx.localDb.get(move.MARKER + g).catch(() => null))?.value) continue
     await ctx.localDb.del(key).catch(() => {})
     if (!ctx.bases.get(g)) continue
@@ -192,7 +200,12 @@ async function dropStale (ctx, own) {
 // new one lacks (marked while it was still on the old one), then drop the old
 // base. The device that ran the move keeps its own marker and drops it itself.
 async function finishOwnMove (ctx) {
-  const own = await profiles.ownProfileRow(ctx)
+  let done = false
+  for (const own of await profiles.ownProfiles(ctx)) if (await finishOneMove(ctx, own)) done = true
+  return done
+}
+
+async function finishOneMove (ctx, own) {
   if (!own || !own.movedFrom) return false
   const ob = ctx.bases.get(own.movedFrom)
   const nb = ctx.bases.get(own.groupId)
@@ -217,13 +230,13 @@ async function finishOwnMove (ctx) {
 
 // This phone's writer keys on the bases the person owns.
 async function myWriters (ctx) {
-  const own = await profiles.ownProfileRow(ctx)
   const out = {}
-  if (!own) return out
-  const ids = [own.groupId, ...(await activeShares(ctx, own)).map((s) => s.shareId)]
-  for (const g of ids) {
-    const base = ctx.bases.get(g)
-    if (base && base.local) out[g] = b4a.toString(base.local.key, 'hex')
+  for (const own of await profiles.ownProfiles(ctx)) {
+    const ids = [own.groupId, ...(await activeShares(ctx, own)).map((s) => s.shareId)]
+    for (const g of ids) {
+      const base = ctx.bases.get(g)
+      if (base && base.local) out[g] = b4a.toString(base.local.key, 'hex')
+    }
   }
   return out
 }
@@ -251,15 +264,21 @@ async function announce (ctx) {
 
 // --- an owner device: admit the person's other devices ------------------------
 
+// Every own profile's care base, one after the other.
 async function sweep (st) {
   const { ctx } = st
-  const own = await profiles.ownProfileRow(ctx)
-  if (!own) return 0
+  const devices = dw.otherDevices(await deviceRows(ctx), pubkeyHex(ctx))
+  if (!devices.length) return 0
+  let n = 0
+  for (const own of await profiles.ownProfiles(ctx)) n += await sweepOne(st, own, devices).catch(() => 0)
+  return n
+}
+
+async function sweepOne (st, own, devices) {
+  const { ctx } = st
   const care = ctx.bases.get(own.groupId)
   if (!care || !care.writable || !(await amCareOwner(ctx, care))) return 0
   const me = pubkeyHex(ctx)
-  const devices = dw.otherDevices(await deviceRows(ctx), me)
-  if (!devices.length) return 0
   let n = 0
   // Care base first: the member row is what makes it an owner device, which
   // share:meta.owners is copied from.
@@ -294,13 +313,15 @@ function makeGroupPlugin (ctx) {
     // Primary: every base the person owns, with what joinGroup needs. Rides the
     // pair channel, which already carries the recovery phrase.
     async collectGroups () {
-      const own = await profiles.ownProfileRow(ctx)
-      if (!own) return []
-      // Only the care base the profile row names now and the shares still on,
-      // each with its signed personal row, so the new phone knows which base
-      // is current even if the personal base reaches it with an older row.
-      const list = [{ id: own.groupId, care: true, rowKey: 'profile:' + own.profileId, row: own }]
-      for (const sh of await activeShares(ctx, own)) list.push({ id: sh.shareId, care: false, rowKey: 'view:' + own.profileId + ':' + sh.shareId, row: sh })
+      // For every own profile, only the care base its row names now and the
+      // shares still on, each with its signed personal row, so the new phone
+      // knows which base is current even if the personal base reaches it with
+      // an older row.
+      const list = []
+      for (const own of await profiles.ownProfiles(ctx)) {
+        list.push({ id: own.groupId, care: true, rowKey: 'profile:' + own.profileId, row: own })
+        for (const sh of await activeShares(ctx, own)) list.push({ id: sh.shareId, care: false, rowKey: 'view:' + own.profileId + ':' + sh.shareId, row: sh })
+      }
       const out = []
       for (const { id, care, rowKey, row } of list) {
         const rec = (await ctx.localDb.get('groups:joined:' + id).catch(() => null))?.value
@@ -377,6 +398,8 @@ async function listDevices (ctx) {
 
 // --- methods ----------------------------------------------------------------------
 
+// This phone is an owner device: checked on the first own profile, which every
+// own device has (pairing hands over all of them).
 async function requireOwnOwner (ctx) {
   const own = await profiles.ownProfileRow(ctx)
   if (!own) throw new Error('Set up PearCare on this phone first.')
@@ -477,30 +500,34 @@ const methods = {
     if (!dw.isHex64(pk)) throw new Error('unknown device')
     const me = pubkeyHex(ctx)
     if (pk === me) throw new Error('This is the phone you are holding. Remove it from your other phone.')
-    const { own, care } = await requireOwnOwner(ctx)
+    await requireOwnOwner(ctx)
     return serial(st, async () => {
       const rows = await deviceRows(ctx)
       const row = rows.find((r) => r.device === pk)
       const writers = dw.cleanWriters(row?.writers)
       const out = { ok: true, personal: false, care: false, views: 0 }
-      // Care base: member row removed (every row it signs from now on is
-      // ignored) and its writer revoked.
-      if (care.writable) {
-        const member = await viewGet(care, wire.memberKey(pk))
-        if (member && wire.roleOf(member) === 'owner') {
-          await putCare(ctx, own.groupId, wire.memberKey(pk), { ...stripCare(member), removed: true })
-          const wk = member.writerKey || writers[own.groupId]
-          if (dw.isHex64(wk)) await ctx.append(own.groupId, mintRevokeWriter(wk, { groupId: own.groupId, identity: ctx.identity }))
-          out.care = true
+      const owns = await profiles.ownProfiles(ctx)
+      for (const own of owns) {
+        // Care base: member row removed (every row it signs from now on is
+        // ignored) and its writer revoked.
+        const care = ctx.bases.get(own.groupId)
+        if (care && care.writable && await amCareOwner(ctx, care)) {
+          const member = await viewGet(care, wire.memberKey(pk))
+          if (member && wire.roleOf(member) === 'owner') {
+            await putCare(ctx, own.groupId, wire.memberKey(pk), { ...stripCare(member), removed: true })
+            const wk = member.writerKey || writers[own.groupId]
+            if (dw.isHex64(wk)) await ctx.append(own.groupId, mintRevokeWriter(wk, { groupId: own.groupId, identity: ctx.identity }))
+            out.care = true
+          }
         }
-      }
-      // View bases: its writer revoked; the owners list drops it on refresh.
-      for (const s of await activeShares(ctx, own)) {
-        const vb = ctx.bases.get(s.shareId)
-        const wk = writers[s.shareId]
-        if (!vb || !vb.writable || !dw.isHex64(wk)) continue
-        await ctx.append(s.shareId, mintRevokeWriter(wk, { groupId: s.shareId, identity: ctx.identity }))
-        out.views++
+        // View bases: its writer revoked; the owners list drops it on refresh.
+        for (const s of await activeShares(ctx, own)) {
+          const vb = ctx.bases.get(s.shareId)
+          const wk = writers[s.shareId]
+          if (!vb || !vb.writable || !dw.isHex64(wk)) continue
+          await ctx.append(s.shareId, mintRevokeWriter(wk, { groupId: s.shareId, identity: ctx.identity }))
+          out.views++
+        }
       }
       if (st.refreshShares) await st.refreshShares(ctx).catch(() => 0)
       // Personal base: the removal row, then device-link's roster removal.
@@ -525,10 +552,12 @@ const methods = {
       // personal base. Done after the personal move, or the removed phone would
       // read the new keys in the profile row.
       if (out.personalMoved) {
-        try {
-          const m = await helpers.moveCare(ctx, [pk])
-          out.careMoved = !!m?.to
-        } catch (e) { out.careMoveError = e.message }
+        for (const own of owns) {
+          try {
+            const m = await helpers.moveCare(ctx, [pk], own.profileId)
+            if (m?.to) out.careMoved = true
+          } catch (e) { out.careMoveError = e.message }
+        }
       }
       ctx.emit('care:changed', { devices: true })
       return out

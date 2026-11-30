@@ -1,7 +1,9 @@
 // The care profiles this phone can open (sharing slice step 4).
 //
-//   own      the person's own profile: a personal base profile:{profileId} row
-//            (slice 1 has at most one)
+//   own      a profile this person looks after as an owner: a personal base
+//            profile:{profileId} row that is not archived. There can be
+//            several (themselves, Mum; proposals/2026-11-30-caring-for-
+//            someone-else.md)
 //   helping  someone this person helps: a personal base helping:{groupId} row
 //            (src/helpers.js) whose owner has approved them
 //
@@ -28,11 +30,42 @@ async function viewGet (base, key) {
   try { return (await base.view.get(key))?.value ?? null } catch { return null }
 }
 
-// The person's own profile row: the first that is not archived.
-async function ownProfileRow (ctx) {
+// The person's own profiles: every profile row that is not archived, oldest first.
+async function ownProfiles (ctx) {
   const rows = await listPersonal(ctx.localDb, 'profile:')
   rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
-  return rows.find((r) => !r.archived) || null
+  return rows.filter((r) => r && r.profileId && !r.archived)
+}
+
+// The first own profile (or null): "does this phone have a profile at all".
+async function ownProfileRow (ctx) {
+  return (await ownProfiles(ctx))[0] || null
+}
+
+// The own profile whose care base is `groupId`, or the base it moved from.
+async function ownProfileFor (ctx, groupId) {
+  if (!groupId) return null
+  return (await ownProfiles(ctx)).find((r) => r.groupId === groupId || r.movedFrom === groupId) || null
+}
+
+// The own profile with this profileId (or null).
+async function ownProfileById (ctx, profileId) {
+  if (!profileId) return null
+  return (await ownProfiles(ctx)).find((r) => r.profileId === profileId) || null
+}
+
+// The own profile a method acts on: the one named by `care` (a profileId), or
+// the one the app shows if it is an own profile, or the first own profile.
+async function ownTarget (ctx, care) {
+  if (care) {
+    const r = await ownProfileById(ctx, String(care))
+    if (!r) throw new Error('unknown profile')
+    return r
+  }
+  const entries = await careEntries(ctx)
+  const act = await activeEntry(ctx, entries)
+  if (act && act.own) return act.row
+  return entries.find((e) => e.own)?.row || null
 }
 
 async function helpingRows (ctx) {
@@ -67,8 +100,7 @@ async function helpingInfo (ctx, row) {
 // Every profile this phone can open now, own first.
 async function careEntries (ctx) {
   const out = []
-  const own = await ownProfileRow(ctx)
-  if (own) {
+  for (const own of await ownProfiles(ctx)) {
     // After a move made on another own device (src/ownDevices.js), this phone
     // keeps using the old base until it may write on the new one, as a helper
     // does; its rows written there meanwhile are copied over afterwards.
@@ -78,7 +110,7 @@ async function careEntries (ctx) {
     if (ob && ob.writable && !(nb && nb.writable)) groupId = own.movedFrom
     const base = ctx.bases.get(groupId)
     const profile = base ? await viewGet(base, 'profile') : null
-    out.push({ id: own.profileId, own: true, groupId, kind: own.kind, name: profile?.name || '', base, row: own })
+    out.push({ id: own.profileId, own: true, groupId, kind: profile?.kind || own.kind, name: profile?.name || '', base, row: own })
   }
   const helped = []
   for (const row of await helpingRows(ctx)) {
@@ -146,4 +178,4 @@ async function setRemind (ctx, id, on) {
   await ctx.localDb.put(REMIND_KEY, { ...(await remindMap(ctx)), [id]: { on: !!on }, updatedAt: Date.now() })
 }
 
-module.exports = { findEntry, entryById, ownProfileRow, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }
+module.exports = { findEntry, entryById, ownProfiles, ownProfileRow, ownProfileFor, ownProfileById, ownTarget, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }
