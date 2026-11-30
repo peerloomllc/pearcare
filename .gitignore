@@ -23,3 +23,6 @@ corestore/
 *.apk
 *.aab
 spikes/*/android/
+
+# Release signing settings (keystore password). Never commit.
+scripts/.env
