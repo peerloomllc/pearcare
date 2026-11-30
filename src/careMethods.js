@@ -863,7 +863,13 @@ const methods = {
     if (typeof link !== 'string' || !link.trim()) throw new Error('Paste the link the seeder shows')
     const s = seeders.getSeeding(ctx.engine)
     s.start()
-    const { seederKey } = await s.pair(link.trim(), { app: showName === true ? APP_LABEL : null })
+    let seederKey
+    try {
+      ({ seederKey } = await s.pair(link.trim(), { app: showName === true ? APP_LABEL : null }))
+    } catch (e) {
+      try { console.warn('[pearcare trace] seeder:pair failed ' + JSON.stringify({ err: (e && e.message) || String(e), link: link.trim().slice(0, 24) })) } catch {}
+      throw e
+    }
     await setOwnSeeders(ctx, [...(await seeders.ownSeeders(ctx.localDb)), seederKey])
     s.sweep().catch(() => {})
     return { seederKey }

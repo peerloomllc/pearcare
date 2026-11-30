@@ -78,10 +78,15 @@ function sendToWorklet (msg: object) {
 const IPC_TIMEOUT_MS = 20_000
 const IPC_TIMEOUT_SLOW_MS = 120_000
 const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status', 'device:consumePairLink', 'device:startPairing', 'device:remove', 'help:remove'])
+// Pairing with a seeder waits up to its 5-minute pairing window (core's
+// PAIR_WINDOW_MS); answering "could not reach" after 20 s while it was still
+// trying sent the person away from a pairing that might have worked.
+const PAIR_METHODS = new Set(['seeder:pair'])
+const IPC_TIMEOUT_PAIR_MS = 330_000
 function callRaw (method: string, args: any = {}): Promise<any> {
   return new Promise((resolve) => {
     const id = _nextId++
-    const ms = SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
+    const ms = PAIR_METHODS.has(method) ? IPC_TIMEOUT_PAIR_MS : SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
     const timer = setTimeout(() => {
       if (!_pending.delete(id)) return
       resolve({ id, error: `the engine did not answer ${method} within ${Math.round(ms / 1000)}s` })
