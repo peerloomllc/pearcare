@@ -120,6 +120,11 @@ the bundles, prebuilds clean, assembles and installs the standalone debug APK
 `ABIS=x86_64` (the default is arm64-v8a for phones). Boot an emulator with
 `../pearlist/scripts/emu.sh Pixel_9a`.
 
+iOS: `scripts/ios-dev-install.sh` builds on the Mac Mini and installs on the
+iPhone SE over USB; `SIM=1` builds a standalone Release app for the
+`PearCare-iOS27` Simulator instead. Drive the Simulator with
+`SIM_NAME=PearCare-iOS27 BUNDLE_ID=com.peerloom.pearcare ../pearlist/scripts/sim-drive.sh`.
+
 ## Branch strategy
 
 Feature branches (`feature/...`, `bugfix/...`), merged through a GitHub PR.

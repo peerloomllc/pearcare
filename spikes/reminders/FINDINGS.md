@@ -52,10 +52,26 @@ test confirmed.
 
 ## Not done
 
-- **iPhone.** The spike built for the Simulator, but the tool that taps the
-  Simulator (`sim-drive.sh`, Appium and WebDriverAgent on the Mac) failed to
-  start, so the 64 limit and the buttons with the app closed were not
-  measured. They need a run on the Simulator once the tool works, and the
-  closed-app buttons need the iPhone SE.
+- **iPhone, on a real phone.** The closed-app buttons ran on the Simulator
+  (below) but not yet on the iPhone SE. "Later" pressed on a notification
+  with the app closed is also unchecked on iPhone (Took it was checked).
 - **Long battery test on the TCL** off USB power, over a night, to see the
   TCL's own battery saving with the phone truly idle.
+
+## iPhone, Simulator run (2026-11-30, PearCare itself)
+
+Built with `SIM=1 scripts/ios-dev-install.sh` on the PearCare-iOS27
+Simulator (iOS 27). `sim-drive.sh` started fine this time.
+
+- **60 reminders.** 13 pills with two times each want 65 reminders in the
+  3-day window. The app scheduled the nearest 60 and iOS accepted all 60
+  with no errors (`items=13 window=60 scheduled=60 failed=0`).
+- **Later after a restart.** Later on the Today card, then the Simulator was
+  shut down and booted again: the repeat was still pending (`later=1`) and
+  fired on time 10 minutes after the tap.
+- **Took it with the app closed.** PearCare terminated, the Later repeat
+  arrived, Took it pressed from the notification (swipe left, View, Took it).
+  iOS started PearCare in the background, the tap was queued, drained and
+  marked (`[taps] entries=1 marked=1 acked=1`) and the Later repeat was gone
+  (`later=0`), all within a second.
+- **Donations hidden.** About shows no Support development section on iOS.
