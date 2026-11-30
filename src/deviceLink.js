@@ -180,6 +180,7 @@ function getDeviceLink (ctx) {
     })
     await dl.start()
     _baseKeyHex = baseKeyOf(dl)
+    scheduleLegacyCleanup(ctx, dl)
     const rp = await republishMirror(ctx.localDb, dl)
     try { console.warn('[pearcare trace] personal:republish ' + JSON.stringify(rp)) } catch {}
     // Fire and forget: it waits until this device is a writer.
@@ -295,6 +296,7 @@ function _resetForTest () {
   if (_retry && _retry.timer) clearTimeout(_retry.timer)
   _retry = null
   _baseKeyHex = null
+  if (_legacyTimer) { clearInterval(_legacyTimer); _legacyTimer = null }
   _republishAfterLinkOn = true
   _dlPromise = null; _mnemonic = null; _provisioned = false; _keystoreUnreadable = false; _emitMnemonic = () => {}
 }
@@ -322,6 +324,41 @@ async function putPersonal (ctx, type, key, value) {
     scheduleRepublish(ctx)
   }
   return value
+}
+
+// After a removal move (proposals/2026-11-29-removed-device-stops-reading.md)
+// device-link keeps the old personal base for devices still to follow. Delete
+// it once every device that stayed has moved, or 30 days after this device
+// moved, as the care move does with an old care base. Pure decision:
+//   status  dl.moveStatus(); since  when this device first saw the old copy
+const LEGACY_SINCE = 'local:personalLegacySince'
+const LEGACY_MAX_MS = 30 * 24 * 60 * 60 * 1000
+function decideLegacyCleanup (status, since, now) {
+  if (!status || status.state !== 'moved' || !status.legacyPresent) return 'none'
+  if (status.canDeleteLegacy) return 'delete'
+  if (typeof since === 'number' && now - since >= LEGACY_MAX_MS) return 'force'
+  return 'wait'
+}
+async function cleanupOldPersonal (ctx, dl, now = Date.now()) {
+  const status = await dl.moveStatus().catch(() => null)
+  let since = (await ctx.localDb.get(LEGACY_SINCE).catch(() => null))?.value?.at
+  const d = decideLegacyCleanup(status, since, now)
+  if (d === 'none') { if (since) await ctx.localDb.del(LEGACY_SINCE).catch(() => {}); return { deleted: false, decision: d } }
+  if (typeof since !== 'number') { since = now; await ctx.localDb.put(LEGACY_SINCE, { at: now }).catch(() => {}) }
+  if (d === 'wait') return { deleted: false, decision: d, pendingDevices: status.pendingDevices }
+  const r = await dl.deleteLegacyCopy({ force: d === 'force' }).catch((e) => ({ deleted: false, why: e.message }))
+  if (r && r.deleted) await ctx.localDb.del(LEGACY_SINCE).catch(() => {})
+  try { console.warn('[pearcare trace] personal:legacyCleanup ' + JSON.stringify({ decision: d, deleted: !!(r && r.deleted) })) } catch {}
+  return { ...r, decision: d }
+}
+let _legacyTimer = null
+function scheduleLegacyCleanup (ctx, dl) {
+  const run = () => { cleanupOldPersonal(ctx, dl).catch(() => {}) }
+  const first = setTimeout(run, 20000)
+  if (first.unref) first.unref()
+  if (_legacyTimer) clearInterval(_legacyTimer)
+  _legacyTimer = setInterval(run, 60 * 60 * 1000)
+  if (_legacyTimer.unref) _legacyTimer.unref()
 }
 
 // Which rows this phone knows are in the personal base: a local note per base,
@@ -385,4 +422,4 @@ async function listPersonal (localDb, prefix) {
   return out
 }
 
-module.exports = { adoptPersonalRow, republishRecordsOnce, listMirrorRecords, _setRepublishAfterLinkForTest, PERSONAL_TYPES, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }
+module.exports = { decideLegacyCleanup, cleanupOldPersonal, adoptPersonalRow, republishRecordsOnce, listMirrorRecords, _setRepublishAfterLinkForTest, PERSONAL_TYPES, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }
