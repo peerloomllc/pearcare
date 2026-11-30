@@ -92,19 +92,21 @@ export function Tour ({ open, onDone, lastLabel }) {
 }
 
 // After setup. Adding the first pill is the one main action.
-export function AllSet ({ name, other, onAddPill, onLater }) {
+export function AllSet ({ name, other, pet, onAddPill, onLater }) {
   const n = (name || '').trim()
   return (
     <div className='screen setup'>
       <div className='stage'>
         <div className='disc' style={{ width: 96, height: 96 }}><Check size={52} weight='bold' /></div>
         <h1 style={{ margin: 0 }}>{n && !other ? 'You are all set, ' + n : 'You are all set'}</h1>
-        <p style={{ margin: 0, fontSize: 21 }}>{other
+        <p style={{ margin: 0, fontSize: 21 }}>{pet
+          ? 'Now add ' + (n ? n + "'s" : 'their') + ' first task, such as a walk or a meal: its name and when.'
+          : other
           ? 'Now add ' + (n ? n + "'s" : 'their') + ' first pill. It takes a few seconds: its name and when they take it.'
           : 'Now add your first pill. It takes a few seconds: its name and when you take it.'}</p>
       </div>
       <div className='bottom'>
-        <button className='btn' onClick={onAddPill}>{other ? 'Add their first pill' : 'Add my first pill'}</button>
+        <button className='btn' onClick={onAddPill}>{pet ? 'Add their first task' : other ? 'Add their first pill' : 'Add my first pill'}</button>
         <button className='btn plain' onClick={onLater}>I will do it later</button>
       </div>
     </div>

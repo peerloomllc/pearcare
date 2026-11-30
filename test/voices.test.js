@@ -55,3 +55,9 @@ test('name lines only when there is a name, and the name is filled in', () => {
   assert.ok(named > 0)
   assert.equal(namePreview('Rose'), 'Rose, it is time for your heart pill.')
 })
+
+test('a task for someone looked after names them and the task', () => {
+  const { helperReminder } = require('../src/voices')
+  assert.deepEqual(helperReminder({ type: 'check', person: 'Rex', pill: 'Walk' }), { title: 'Rex: Walk', body: 'Time to do this for Rex.' })
+  assert.deepEqual(helperReminder({ type: 'check', person: '', pill: '' }), { title: 'To do', body: 'Time to do this.' })
+})

@@ -126,7 +126,7 @@ const publicItem = (it) => {
 }
 
 // Profile kinds setup offers. Child and pet are not built yet.
-const READY_KINDS = ['self', 'other']
+const READY_KINDS = ['self', 'other', 'pet']
 
 async function prefFor (ctx, profileId) {
   const p = await getPersonal(ctx.localDb, 'pref:' + profileId)
@@ -372,7 +372,7 @@ const methods = {
 
   // Setup step 1. Creates the personal base (silently), the care base for this
   // profile, its bootstrap owner member row and the profile singleton.
-  //   kind  'self' | 'other' (child and pet are not ready)
+  //   kind  'self' | 'other' | 'pet' (child is not ready)
   //   add   true: another profile next to the ones this phone has ("Look
   //         after someone else too"), shown at once. Without it, a phone that
   //         has a profile gets that one back (setup stepping back and forth).
