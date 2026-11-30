@@ -10,6 +10,7 @@
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "com.peerloom.pearcare",
+      "associatedDomains": ["applinks:peerloomllc.com"],
       "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Used only to scan a PearCare invite QR code. Nothing is recorded or sent."
