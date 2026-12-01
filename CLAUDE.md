@@ -41,8 +41,10 @@ Slice 1 (one person, one phone, no sharing UI):
   (profile id); without it they act on the profile the app shows.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
 - `src/voices.js` - PLACEHOLDER voice lines (Tim writes the real ones).
-- `lib/reminders.ts` - rolling window of one-shot notifications (3 days, at most
-  60 pending for iOS's 64 limit).
+- `lib/reminders.ts` - rolling window of one-shot notifications (Android 14
+  days / 400, iOS 3 days / 60 for its 64 limit). On Android a time zone change
+  moves pending reminders to the same clock time natively, app closed or not
+  (`CareZone` in `plugins/with-android-care-taps.js`).
 - "Took it" / "Later" are handled natively, with or without app code running:
   `plugins/with-android-care-taps.js` (a `NotificationsService` subclass that
   expo-notifications picks first, plus the `CareTaps` module) and
