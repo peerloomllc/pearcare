@@ -1458,6 +1458,16 @@ if priors:
     if [ -z "$ASC_VERSION_ID" ]; then
       echo "    Skipping metadata apply - no usable App Store version record."
     elif _asc_auth_linux; then
+      # Apple refuses "What's New" on an app's first version, and the whole
+      # apply then fails (PearCare 1.0.0). Leave it out until a version is live.
+      if release_asc_first_version; then
+        echo "    First version: leaving out What's New (Apple refuses it)."
+        for _f in "$METADATA_DIR/version/${APP_VERSION}"/*.json; do
+          [ -f "$_f" ] && python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1])); d.pop('whatsNew', None); json.dump(d, open(sys.argv[1], 'w'))" "$_f"
+        done
+      fi
       echo "    Dry run:"
       asc metadata apply --app "$ASC_APP_ID" --version "$APP_VERSION" \
         --dir "$METADATA_DIR" --dry-run || true

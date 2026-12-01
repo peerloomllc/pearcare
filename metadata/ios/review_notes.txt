@@ -1,0 +1,5 @@
+PearCare is free: no accounts, no server, no ads, no in-app purchases and no donation options on iOS.
+
+To try it: open the app and follow setup (your name, who you look after, a voice), allow notifications, then add a pill with a time a minute or two ahead. The reminder offers Took it and Later, and the Today screen shows the result.
+
+Sharing (Can see, Can help) and linking a second device need a second device running PearCare. The other person opens an invite link or scans its QR code; phones connect directly, peer to peer.
