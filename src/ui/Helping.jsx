@@ -89,23 +89,23 @@ function Answer ({ h, onDone }) {
   )
 }
 
-function WaitingCard ({ h, onDone }) {
+function WaitingCard ({ h, onDone, person }) {
   return (
     <section className='note' aria-label={nameOf(h) + ' wants to help'}>
       <p className='voice' style={{ margin: 0 }}>{nameOf(h)} wants to help.</p>
       {h.label && h.name && h.label !== h.name && <span className='due'>Invite made for {h.label}</span>}
-      <span className='due'>If you approve, they see everything in your care log and can change it.</span>
+      <span className='due'>If you approve, they see everything in {(person !== undefined ? (person ? person + "'s" : 'their') : 'your')} care log and can change it.</span>
       <Answer h={h} onDone={onDone} />
     </section>
   )
 }
 
 // Owner, on Today: the people waiting for an answer.
-export function HelpRequests () {
+export function HelpRequests ({ person } = {}) {
   const [list, refresh] = useHelpers()
   const waiting = (list || []).filter((h) => h.state === 'waiting')
   if (!waiting.length) return null
-  return <>{waiting.map((h) => <WaitingCard key={h.inv} h={h} onDone={refresh} />)}</>
+  return <>{waiting.map((h) => <WaitingCard key={h.inv} h={h} person={person} onDone={refresh} />)}</>
 }
 
 function sendHelpInvite (link, person) {
@@ -140,7 +140,7 @@ export function HelpInvite ({ invite, onDone, person }) {
     return (
       <>
         <p style={{ textAlign: 'center', fontWeight: 700 }}>{nameOf(me)} wants to help.</p>
-        <p style={{ textAlign: 'center' }}>If you approve, they see everything in your care log and can change it.</p>
+        <p style={{ textAlign: 'center' }}>If you approve, they see everything in {(person !== undefined ? (person ? person + "'s" : 'their') : 'your')} care log and can change it.</p>
         <Answer h={me} onDone={(m) => { refresh(); if (m === 'help:approve') setApproved(true); else onDone() }} />
       </>
     )
@@ -173,7 +173,7 @@ export function NewHelper ({ myName, onNamed, onMade, person }) {
   }
   return (
     <>
-      <p className='banner' style={{ textAlign: 'center' }}>They will see everything in this profile and can change it.</p>
+      <p className='banner' style={{ textAlign: 'center' }}>They will see everything in {(person !== undefined ? (person ? person + "'s" : 'their') : 'your')} care log and can change it.</p>
       <p className='muted'>{person !== undefined ? 'For example, they can mark a task done for ' + (person || 'them') + ' and change the plan.' : 'For example, they can mark your pills taken and change your plan.'} You approve them before they can.</p>
       {askName && (
         <>
@@ -225,7 +225,7 @@ function StayConnectedAsk ({ who, onYes, onNo }) {
   return (
     <>
       <p style={{ textAlign: 'center' }}>{STAY_WHY}</p>
-      <p className='muted' style={{ textAlign: 'center' }}>You can change this later in Settings, under Helpers.</p>
+      <p className='muted' style={{ textAlign: 'center' }}>You can change this later in Settings, Family.</p>
       <button className='btn' data-haptic='success' onClick={onYes}>Stay connected</button>
       <button className='btn secondary' onClick={onNo}>Not now</button>
     </>
@@ -289,7 +289,7 @@ export function HelperList ({ myName, onNamed, person }) {
           {h.state === 'left' && (
             <>
               <div style={{ fontWeight: 700 }}>{nameOf(h)} stopped helping</div>
-              <div className='muted'>They left on their phone. Your care log moved to a fresh private copy, so they see nothing new.</div>
+              <div className='muted'>They left on their phone. PearCare moved your care log to a new one, so they see nothing new.</div>
               <button className='btn secondary' style={{ marginBottom: 0 }} onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }}>OK</button>
             </>
           )}
@@ -314,9 +314,9 @@ export function HelperList ({ myName, onNamed, person }) {
 
       <BottomSheet open={!!stopping} onClose={() => { if (!moving) setStopping(null) }} title={'Stop ' + (stopping ? nameOf(stopping) : 'them') + ' helping?'}>
         <p style={{ textAlign: 'center' }}>They can no longer change anything or see anything new. They keep what they already saw.</p>
-        <p className='muted' style={{ textAlign: 'center' }}>PearCare moves your care log to a fresh private copy. Anyone else who helps you moves with it.</p>
+        <p className='muted' style={{ textAlign: 'center' }}>PearCare moves your care log to a new one they cannot open. Anyone else who helps you moves with it.</p>
         {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
-        <button className='btn danger solid' data-haptic='warn' disabled={moving} onClick={stop}>{moving ? 'Making a fresh copy...' : 'Yes, stop'}</button>
+        <button className='btn danger solid' data-haptic='warn' disabled={moving} onClick={stop}>{moving ? 'Moving the care log...' : 'Yes, stop'}</button>
         <button className='btn secondary' disabled={moving} onClick={() => setStopping(null)}>No, keep them</button>
       </BottomSheet>
     </>

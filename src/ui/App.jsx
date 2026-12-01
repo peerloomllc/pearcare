@@ -520,17 +520,17 @@ function Setup ({ step, steps, status, go, reload, onFollow, onLink }) {
         <div style={{ display: 'grid', gap: 12 }}>
           <button className='pic-row' onClick={() => setSheet({ mode: 'newHelp' })}>
             <Character kind='team' size={72} moving />
-            <span><b>Help care</b><span className='pic-sub'>They see everything, mark {k === 'self' ? 'pills' : 'tasks'} done and can get the reminders too. {helpers}</span></span>
+            <span><b>Can help</b><span className='pic-sub'>They see everything, mark {k === 'self' ? 'pills' : 'tasks'} done and can get the reminders too. {helpers}</span></span>
           </button>
           <button className='pic-row' onClick={() => setSheet({ mode: 'newSee' })}>
             <Character kind='eye' size={72} moving />
-            <span><b>Keep an eye on</b><span className='pic-sub'>They see what was done today. They cannot change anything.</span></span>
+            <span><b>Can see</b><span className='pic-sub'>They see what was done today. They cannot change anything.</span></span>
           </button>
         </div>
         <BottomSheet open={!!sheet} onClose={close} title={sheet?.mode === 'help' ? 'Invite ' + (sheet.item.label || 'them') : sheet?.mode === 'see' ? 'Invite ' + (sheet.item.label || 'them') : sheet?.mode === 'newHelp' ? 'Let someone help' : 'Let someone see ' + (k === 'self' ? 'your day' : (person ? person + "'s" : 'their') + ' day')}>
           {sheet?.mode === 'newHelp' && <NewHelper myName={status?.me || status?.name} person={k === 'self' ? undefined : person} onNamed={reload} onMade={(made) => setSheet({ mode: 'help', item: made })} />}
           {sheet?.mode === 'help' && <HelpInvite invite={sheet.item} person={k === 'self' ? undefined : person} onDone={close} />}
-          {sheet?.mode === 'newSee' && <NewShare myName={status?.name} person={k === 'self' ? undefined : person} onNamed={reload} onMade={(made) => setSheet({ mode: 'see', item: made })} />}
+          {sheet?.mode === 'newSee' && <NewShare myName={status?.name} person={k === 'self' ? undefined : person} kind={k} onNamed={reload} onMade={(made) => setSheet({ mode: 'see', item: made })} />}
           {sheet?.mode === 'see' && <Invite share={sheet.item} person={k === 'self' ? undefined : person} onDone={close} />}
         </BottomSheet>
       </StepPage>
@@ -637,6 +637,8 @@ function Today ({ status, open, reload, onSetUp }) {
   const forOther = !!(active && active.own && active.kind && active.kind !== 'self')
   const give = !!(active && active.kind && active.kind !== 'self')
   const pet = !!(active && hasMedicine(active.kind))
+  // Anyone but oneself, own or helped: medicines and tasks, each with Did it.
+  const lookAfter = give
   const careId = active?.id || null
   const [list, setList] = useState(null)
   const [pills, setPills] = useState([])
@@ -758,7 +760,7 @@ function Today ({ status, open, reload, onSetUp }) {
     <div className='screen'>
       {header}
       <ProfileSwitch status={status} reload={reload} />
-      {!helped && <HelpRequests />}
+      {!helped && <HelpRequests person={forOther ? (active?.name || '') : undefined} />}
       <MyHelpCards onChange={reload} activeId={helped ? active.id : null} />
 
       {removedHere && (
@@ -823,7 +825,7 @@ function Today ({ status, open, reload, onSetUp }) {
         </>
       )}
 
-      {forOther
+      {lookAfter
         ? (
           <div className='pair'>
             <button className='btn secondary' aria-label={pet ? 'Add a medicine' : 'Add a pill'} onClick={() => open({ name: 'edit', item: null })}><Plus size={24} weight='bold' />{pet ? 'Medicine' : 'Pill'}</button>
@@ -834,11 +836,11 @@ function Today ({ status, open, reload, onSetUp }) {
 
       {/* Someone looked after: one list of medicines and tasks, each with its
           own Did it (or Gave it) button; the row opens it to change. */}
-      {forOther && (pills.length + checks.length) > 0 && (
+      {lookAfter && (pills.length + checks.length) > 0 && (
         <DidIt title={(pet ? 'Medicines' : 'Pills') + ' and tasks'} items={[...checks, ...pills]} careId={careId} onDone={refresh} onOpen={(p) => open({ name: 'edit', item: p, type: p.type })} />
       )}
 
-      {!forOther && pills.length > 0 && (
+      {!lookAfter && pills.length > 0 && (
         <>
           <h2>{(helped || forOther ? (active.name ? active.name + "'s " : 'Their ') : 'My ') + (pet ? 'medicines' : 'pills')}</h2>
           <div className='card flush'>
@@ -1226,7 +1228,7 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
         <Collapsible title='Family' icon={UsersThree} {...sec('family')}>
           {forOther && <OwnerName status={status} reload={reload} />}
           <label>Can see {forOther ? (person ? person + "'s" : 'their') + ' day' : 'your day'}</label>
-          <Sharing myName={status?.name} person={person} onNamed={reload} />
+          <Sharing myName={status?.name} person={person} kind={status?.kind} onNamed={reload} />
           <label>Can help</label>
           <HelperList myName={status?.name} person={person} onNamed={reload} />
         </Collapsible>

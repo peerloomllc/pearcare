@@ -34,8 +34,8 @@ export function tourCards (kind, name) {
   const what = kind === 'pet' ? 'meals, walks and medicine' : kind === 'child' ? 'feeds, naps and medicine' : 'pills and tasks'
   return [
     { pic: 'bell', title: 'Reminders that come on time', body: self ? 'A gentle nudge for each pill, a little movement or some protein, in a voice you pick.' : 'A nudge when it is time for ' + whose + ' ' + what + ', even with the phone locked.' },
-    { pic: 'log', title: 'A record of what was done', body: 'Every pill given and every task done is noted with the time, so anyone can see what happened today and in the last two weeks. Tap Did it for things that happen whenever.' },
-    { pic: 'team', title: 'Care together', body: 'Family, a carer or a ' + (kind === 'pet' ? 'pet sitter' : 'helper') + ' can join from their own phone. Everyone sees the same record and nothing is done twice. It goes straight between your phones: no account, no server.' },
+    { pic: 'log', title: 'A record of what was done', body: (self ? 'Every pill taken' : 'Every pill given') + ' and every task done is noted with the time, so anyone can see what happened today and in the last two weeks. Tap Did it for things that happen whenever.' },
+    { pic: 'team', title: 'Care together', body: 'Family, a carer or a ' + (kind === 'pet' ? 'pet sitter' : 'helper') + ' can join from their own phone. Everyone sees the same record and nothing is done twice. It goes straight between your phones, locked so only you and them can read it. No account.' },
   ]
 }
 

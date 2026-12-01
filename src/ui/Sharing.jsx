@@ -18,7 +18,20 @@ const SCOPES = [
   { id: 'pills-named', label: 'Pills, with names', sample: '"Heart pill: taken at 8:05"' },
   { id: 'daily', label: 'My whole day', sample: '"Morning pills: taken. Movement: done."' },
 ]
-const scopeWords = (s) => (SCOPES.find((x) => x.id === s.scope)?.label || '') + (s.scope === 'daily' && s.names ? ', with names' : '')
+// The same choices worded for someone looked after: "given", "their whole day",
+// and "medicine" for a pet or a child.
+function scopesFor (person, kind) {
+  if (person === undefined) return SCOPES
+  const med = kind === 'pet' || kind === 'child'
+  const noun = med ? 'Medicine' : 'Pills'
+  const whose = person ? person + "'s" : 'Their'
+  return [
+    { id: 'pills', label: noun + ', without names', sample: '"' + (med ? 'Morning medicine' : 'Morning pills') + ': given at 8:05"' },
+    { id: 'pills-named', label: noun + ', with names', sample: '"' + (med ? 'Joint tablet' : 'Heart pill') + ': given at 8:05"' },
+    { id: 'daily', label: whose + ' whole day', sample: '"' + (med ? 'Morning medicine' : 'Morning pills') + ': given. ' + (kind === 'pet' ? 'Walk' : 'Lunch') + ': done."' },
+  ]
+}
+const scopeWords = (s, person, kind) => (scopesFor(person, kind).find((x) => x.id === s.scope)?.label || '') + (s.scope === 'daily' && s.names ? ', with names' : '')
 
 // QR of the invite, on a white box so it scans in dark mode (PearList's QrImage).
 export function QrImage ({ text, size = 220 }) {
@@ -72,7 +85,7 @@ export function Invite ({ share, onDone, person }) {
       <div style={{ textAlign: 'center' }}>
         <div className='disc' style={{ width: 76, height: 76, margin: '8px auto 12px' }}><Check size={40} weight='bold' /></div>
         <p style={{ fontWeight: 700 }}>{who} has joined.</p>
-        <p>They can see your day now.</p>
+        <p>They can see {person !== undefined ? (person ? person + "'s" : 'their') : 'your'} day now.</p>
         <button className='btn' onClick={onDone}>Done</button>
       </div>
     )
@@ -87,7 +100,8 @@ export function Invite ({ share, onDone, person }) {
   )
 }
 
-export function NewShare ({ myName, onNamed, onMade, person }) {
+export function NewShare ({ myName, onNamed, onMade, person, kind }) {
+  const alertWords = 'Tell them if ' + ((kind === 'pet' || kind === 'child') && person !== undefined ? 'a medicine' : 'a pill') + ' is not marked'
   const [label, setLabel] = useState('')
   // Without a first name the family member's card says "Someone", so ask for
   // it here when the person skipped it in setup. Saved to the profile.
@@ -117,13 +131,13 @@ export function NewShare ({ myName, onNamed, onMade, person }) {
         <>
           <label htmlFor='shareme'>Your first name</label>
           <input id='shareme' type='text' value={me} autoComplete='off' placeholder='For example: Rose' onChange={(e) => setMe(e.target.value)} />
-          <p className='muted' style={{ marginTop: 4 }}>They see it on your card. It also goes in Settings, Your name.</p>
+          <p className='muted' style={{ marginTop: 4 }}>They see it on your card. You can change it later in Settings, Family.</p>
         </>
       )}
       <label htmlFor='sharewho'>Who is this for?</label>
       <input id='sharewho' type='text' value={label} autoComplete='off' placeholder='For example: Anna' onChange={(e) => setLabel(e.target.value)} />
       <label>What can they see?</label>
-      {SCOPES.map((s) => (
+      {scopesFor(person, kind).map((s) => (
         <button key={s.id} className={'choice' + (scope === s.id ? ' on' : '')} role='radio' aria-checked={scope === s.id} onClick={() => setScope(s.id)}>
           <span className='body'>{s.label}<span className='sub'>{s.sample}</span></span>
         </button>
@@ -135,8 +149,8 @@ export function NewShare ({ myName, onNamed, onMade, person }) {
         </div>
       )}
       <div className='setting-row'>
-        <span>Tell them if a pill is not marked</span>
-        <Toggle on={alerts} onChange={setAlerts} label='Tell them if a pill is not marked' />
+        <span>{alertWords}</span>
+        <Toggle on={alerts} onChange={setAlerts} label={alertWords} />
       </div>
       {alerts && <p className='muted'>Their phone tells them if a pill is still not marked 2 hours after its time.</p>}
       <p className='muted'>They never see {person ? 'the' : 'your'} plan, notes or weight, and they cannot change anything.</p>
@@ -148,7 +162,7 @@ export function NewShare ({ myName, onNamed, onMade, person }) {
 
 // `person`: the name of someone this person looks after (kind 'other'), so
 // the words are about them; undefined for one's own profile.
-export default function Sharing ({ myName = '', onNamed, person }) {
+export default function Sharing ({ myName = '', onNamed, person, kind }) {
   const whose = person !== undefined ? (person ? person + "'s" : 'their') + ' day' : 'my day'
   const [shares, setShares] = useState([])
   const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', share }
@@ -183,14 +197,14 @@ export default function Sharing ({ myName = '', onNamed, person }) {
 
   return (
     <>
-      <p className='muted'>{person !== undefined ? 'Family can see if ' + (person ? person + "'s" : 'their') + ' pills were given. They cannot change anything.' : 'Family can see if you took your pills. They cannot change anything.'}</p>
+      <p className='muted'>{person !== undefined ? 'Family can see if ' + (person ? person + "'s" : 'their') + ((kind === 'pet' || kind === 'child') ? ' medicine was' : ' pills were') + ' given. They cannot change anything.' : 'Family can see if you took your pills. They cannot change anything.'}</p>
       {active.map((s) => (
         <div className='card' key={s.shareId}>
           <CardHead title={s.label || 'Someone'}>
             <RoundIcon icon={QrCode} label={'Invite ' + (s.label || 'them') + ' again'} onClick={() => setSheet({ mode: 'invite', share: s })} />
             <RoundIcon icon={Trash} label={'Stop sharing with ' + (s.label || 'them')} tone='danger' onClick={() => { setStopErr(''); setStopping(s) }} />
           </CardHead>
-          <div className='muted'>{scopeWords(s)}</div>
+          <div className='muted'>{scopeWords(s, person, kind)}</div>
           <div className='muted'>{s.viewer ? 'Has joined' : 'Has not joined yet'}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
           {hasSeeder && (
             <div className='toggle-row'>
@@ -210,7 +224,7 @@ export default function Sharing ({ myName = '', onNamed, person }) {
       <button className='btn secondary' onClick={() => setSheet({ mode: 'new' })}>Let someone see {whose}</button>
 
       <BottomSheet open={!!sheet} onClose={() => { setSheet(null); refresh() }} title={sheet?.mode === 'invite' ? 'Invite ' + (sheet.share.label || 'them') : 'Let someone see ' + whose}>
-        {sheet?.mode === 'new' && <NewShare myName={myName} person={person} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: 'invite', share: made }) }} />}
+        {sheet?.mode === 'new' && <NewShare myName={myName} person={person} kind={kind} onNamed={onNamed} onMade={(made) => { refresh(); setSheet({ mode: 'invite', share: made }) }} />}
         {sheet?.mode === 'invite' && <Invite share={sheet.share} person={person} onDone={() => { setSheet(null); refresh() }} />}
       </BottomSheet>
 

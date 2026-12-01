@@ -84,7 +84,7 @@ export default function SeederSection () {
       <p className='muted'>A PeerLoom Seeder is a small computer that stays on, run by you or someone you trust. It keeps a locked copy of your care logs, so helpers and family get updates while your phone is off. Off unless you add one.</p>
       {(list || []).map((s) => (
         <div className='card' key={s.seederKey}>
-          <CardHead title={'Seeder ' + s.seederKey.slice(0, 8)}>
+          <CardHead title={list.length > 1 ? 'Seeder ' + (list.indexOf(s) + 1) : 'Your seeder'}>
             <RoundIcon icon={Trash} label='Stop using this seeder' tone='danger' onClick={() => { setStopErr(''); setStopping(s) }} />
           </CardHead>
           <div className='muted'>{s.paired ? 'Backs up your care logs' : 'Added on another of your phones'}</div>
