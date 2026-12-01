@@ -70,11 +70,11 @@ h2{font-family:${SERIF};font-weight:600;font-size:22px;line-height:1.25;margin:2
 p{margin:0 0 16px}
 b{font-weight:700}
 .muted{color:var(--color-text-secondary)}
-.small{font-size:18px}
+.small{font-size:19px}
 .row{display:flex;gap:12px;align-items:center}
 .spread{justify-content:space-between}
-.step{color:var(--color-text-secondary);font-size:18px;font-weight:500;margin:0 0 4px}
-.kicker{display:block;color:var(--color-text-secondary);font-size:18px;font-weight:500}
+.step{color:var(--color-text-secondary);font-size:19px;font-weight:500;margin:0 0 4px}
+.kicker{display:block;color:var(--color-text-secondary);font-size:19px;font-weight:500}
 
 .btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:60px;border-radius:14px;border:2px solid var(--color-primary);background:var(--color-primary);color:var(--color-text-on-primary);font:700 21px/1.2 ${FONT};padding:12px 18px;margin:12px 0;text-align:center;cursor:pointer}
 .btn.secondary{background:transparent;color:var(--color-primary)}
@@ -88,8 +88,9 @@ b{font-weight:700}
 .choice .body{flex:1;min-width:0}
 .choice.on{border-color:var(--color-primary);background:var(--color-primary-tint);box-shadow:0 0 0 1px var(--color-primary) inset}
 .choice:disabled{color:var(--color-text-secondary);background:var(--color-surface-elevated);cursor:default}
-.choice .sub{display:block;font-size:18px;color:var(--color-text-secondary);margin-top:4px}
+.choice .sub{display:block;font-size:19px;color:var(--color-text-secondary);margin-top:4px}
 .choice.on .sub{color:var(--color-text-primary)}
+.btn.secondary.on{background:var(--color-primary-tint);border-color:var(--color-primary);box-shadow:0 0 0 1px var(--color-primary) inset}
 
 .foot{position:sticky;bottom:0;background:var(--color-surface-base);margin:0 -20px calc(-28px - var(--pear-safe-bottom));padding:0 20px calc(var(--pear-safe-bottom) + 8px);border-top:1px solid var(--color-border)}
 .foot .btn{margin:8px 0}
@@ -109,19 +110,19 @@ b{font-weight:700}
 .progress{display:flex;align-items:center;gap:12px;margin:0 0 12px}
 .progress .track{flex:1;height:8px;border-radius:4px;background:var(--color-border);overflow:hidden}
 .progress .fill{height:100%;background:var(--color-primary);transition:width 200ms ease}
-.progress .count{font-size:17px;font-weight:600;color:var(--color-text-secondary);flex-shrink:0}
+.progress .count{font-size:19px;font-weight:600;color:var(--color-text-secondary);flex-shrink:0}
 .pic-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:4px 0 8px}
 .pic-card{position:relative;display:grid;grid-template-rows:96px auto auto;justify-items:center;align-content:start;gap:6px;padding:14px 8px 12px;border:2px solid var(--color-border);border-radius:16px;background:var(--color-surface-card);color:var(--color-text-primary);font:inherit;text-align:center;cursor:pointer;transition:transform .25s,border-color .25s,box-shadow .25s}
 .pic-card .char{align-self:center}
 .pic-card.on{border-color:var(--color-primary);transform:translateY(-4px);box-shadow:var(--note-shadow)}
 .pic-label{font-weight:700;font-size:19px;line-height:1.2}
-.pic-sub{display:block;font-size:16px;line-height:1.35;color:var(--color-text-secondary)}
+.pic-sub{display:block;font-size:19px;line-height:1.35;color:var(--color-text-secondary)}
 .pic-tick{position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:50%;background:var(--color-primary);color:var(--color-text-on-primary);display:flex;align-items:center;justify-content:center;animation:pc-pop .35s cubic-bezier(.3,1.6,.5,1)}
 .pic-row{display:grid;grid-template-columns:72px minmax(0,1fr);gap:14px;align-items:center;padding:14px;border:2px solid var(--color-border);border-radius:16px;background:var(--color-surface-card);color:var(--color-text-primary);font:inherit;text-align:left;cursor:pointer}
 .pic-row b{display:block;font-size:19px;margin-bottom:2px}
 @media (prefers-reduced-motion:reduce){.pic-card,.pic-card.on{transition:none;transform:none}.pic-tick{animation:none}}
 .preview{background:var(--color-surface-card);border-radius:6px;border-top:8px solid var(--color-note);box-shadow:var(--note-shadow);padding:14px 16px;margin:20px 0 8px}
-.preview .tag{display:block;font-size:17px;font-weight:600;color:var(--color-text-secondary);letter-spacing:0.04em;text-transform:uppercase}
+.preview .tag{display:block;font-size:19px;font-weight:600;color:var(--color-text-secondary);letter-spacing:0.04em;text-transform:uppercase}
 .preview .voice{margin:4px 0 0;font-family:${SERIF};font-size:21px;line-height:1.4;font-weight:500}
 
 .card{background:var(--color-surface-card);border:1px solid var(--color-border);border-radius:10px;padding:16px 18px;margin:12px 0}
@@ -129,7 +130,7 @@ b{font-weight:700}
 
 .note{background:var(--color-surface-card);border-radius:6px;border-top:10px solid var(--color-note);box-shadow:var(--note-shadow);transform:rotate(-0.6deg);padding:20px 20px 18px;margin:8px 2px 8px;display:flex;flex-direction:column;gap:12px}
 .note .voice{margin:0;font-family:${SERIF};font-size:24px;line-height:1.35;font-weight:500}
-.note .due{font-size:18px;color:var(--color-text-secondary)}
+.note .due{font-size:19px;color:var(--color-text-secondary)}
 .note .acts{display:flex;gap:12px}
 .note .acts .btn{margin:0}
 .note .acts .btn{flex:1 1 0;min-width:0}
@@ -137,8 +138,8 @@ b{font-weight:700}
 .list-row{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:14px 16px;border:0;border-bottom:1px solid var(--color-divider);background:transparent;color:var(--color-text-primary);font:inherit;text-align:left;cursor:pointer}
 .list-row:last-child{border-bottom:0}
 .list-row .label{flex:1;min-width:0}
-.list-row .label .sub{display:block;font-size:18px;color:var(--color-text-secondary)}
-.list-row .when{font-size:18px;color:var(--color-text-secondary);flex-shrink:0;text-align:right}
+.list-row .label .sub{display:block;font-size:19px;color:var(--color-text-secondary)}
+.list-row .when{font-size:19px;color:var(--color-text-secondary);flex-shrink:0;text-align:right}
 .list-row.done .name{color:var(--color-text-secondary);text-decoration:line-through}
 .list-row.skipped .name{color:var(--color-text-secondary)}
 

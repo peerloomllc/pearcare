@@ -1107,7 +1107,7 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
       <div className='screen' style={{ paddingTop: 8 }}>
         {picks.length > 0 && type === 'check' && !item && (
           <div className='pair' style={{ flexWrap: 'wrap' }}>
-            {picks.map((t) => <button key={t} className={'btn secondary inline' + (name === t ? ' on' : '')} aria-pressed={name === t} onClick={() => setName(t)}>{t}</button>)}
+            {picks.map((t) => <button key={t} className={'btn secondary inline' + (name === t ? ' on' : '')} aria-pressed={name === t} onClick={() => setName(t)}>{name === t && <Check size={20} weight='bold' aria-hidden='true' />}{t}</button>)}
           </div>
         )}
         <label htmlFor='pname'>{w.name}</label>
@@ -1156,14 +1156,14 @@ const BUILT_IN = {
 // The page knows the text size so CSS can adapt the layout (theme.js).
 function markTextSize (size) { try { document.documentElement.dataset.textsize = String(size) } catch {} }
 
-const TEXT_SIZE_CHOICES = [[80, 'Small'], [100, 'Medium'], [120, 'Large'], [140, 'Larger']]
+const TEXT_SIZE_CHOICES = [[90, 'Small'], [100, 'Medium'], [120, 'Large'], [140, 'Larger']]
 
 // The text size before the person picks one: larger for someone looking after
 // themselves (the first own profile is 'self'), the suite's usual size for
 // everyone else, including a phone that only follows or helps others.
 function defaultTextSize (status) {
   const first = (status?.profiles || []).find((p) => p.own)
-  return first && first.kind === 'self' ? 100 : 80
+  return first && first.kind === 'self' ? 100 : 90
 }
 
 const SETTINGS_OPEN_KEY = 'pearcare:settingsOpen'

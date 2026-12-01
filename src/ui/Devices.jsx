@@ -109,7 +109,7 @@ function LinkSheet ({ onDone }) {
       {showText && (
         <>
           <p className='muted' style={{ textAlign: 'center' }}>Type or paste this on the other device instead.</p>
-          <div style={{ fontFamily: MONO, fontSize: 15, wordBreak: 'break-all', userSelect: 'text', WebkitUserSelect: 'text', padding: 12, border: '1px solid var(--color-border)', borderRadius: 10 }}>{code.url}</div>
+          <div style={{ fontFamily: MONO, fontSize: 19, wordBreak: 'break-all', userSelect: 'text', WebkitUserSelect: 'text', padding: 12, border: '1px solid var(--color-border)', borderRadius: 10 }}>{code.url}</div>
         </>
       )}
       <button className='btn secondary' onClick={onDone}>Cancel</button>

@@ -395,7 +395,6 @@ export function PeopleIHelp ({ onChange }) {
   }
   return (
     <>
-      <h2>People I help</h2>
       {helping.map((h) => (
         <div className='card' key={h.groupId}>
           <div style={{ fontWeight: 700 }}>{h.name || 'Someone'}</div>
