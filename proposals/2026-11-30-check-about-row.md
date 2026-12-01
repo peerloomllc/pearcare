@@ -5,7 +5,7 @@
   numbers in it.
 - **Tier:** T3 (tightens a rule in the approved wire protocol,
   proposals/2026-11-28-wire-protocol.md section 4).
-- **Status:** draft, waiting for Tim. Tim chose 2026-11-30 to keep the row
+- **Status:** approved by Tim 2026-11-30 (PR #94). He chose to keep the row
   and check it, rather than remove it.
 
 ## Today
