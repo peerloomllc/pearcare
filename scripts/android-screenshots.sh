@@ -12,7 +12,8 @@
 # chosen through `adb shell run-as`, which only works on debug builds. The
 # person's own data in that install is not touched or shown.
 #
-# Output: metadata/android/screenshots/<avd>/light/scene-N.png
+# Output: metadata/android/screenshots/<avd>/light/scene-N.png, plus 2:1 copies
+# for Google Play in metadata/android/screenshots/<avd>_Play/
 
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,5 +57,17 @@ for n in "${SCENES[@]}"; do
   "${ADB[@]}" exec-out screencap -p > "$OUT/scene-$n.png"
 done
 
-echo "==> Done: $OUT"
+# Google Play refuses screenshots more than twice as tall as wide, and phone
+# screens are taller than that, so Play gets a copy widened to exactly 2:1 with
+# the page color at the sides: metadata/android/screenshots/<avd>_Play/.
+PLAY="${OUT%/light}_Play"
+mkdir -p "$PLAY"
+for f in "$OUT"/scene-*.png; do
+  h=$(magick identify -format %h "$f")
+  w=$(magick identify -format %w "$f")
+  [ $((h)) -gt $((2 * w)) ] && w=$(( (h + 1) / 2 ))
+  magick "$f" -background '#f4efe4' -gravity center -extent "${w}x${h}" "$PLAY/$(basename "$f")"
+done
+
+echo "==> Done: $OUT (Play copies in $PLAY)"
 ls "$OUT"
