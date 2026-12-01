@@ -293,7 +293,7 @@ test('one phone, two profiles: own pills plus Mum, each with its own log, shares
   assert.equal((await call('care:status', {})).kind, 'other')
   await call('profile:update', { kind: 'self' })
   assert.equal((await call('care:status', {})).kind, 'self')
-  await assert.rejects(call('profile:update', { kind: 'robot' }), /not ready/)
+  await assert.rejects(call('profile:update', { kind: 'robot' }), /unknown kind/)
   await assert.rejects(call('profile:create', { kind: 'self', add: true }), /already/)
   const rex = await call('profile:create', { kind: 'pet', add: true })
   assert.equal(rex.created, true)

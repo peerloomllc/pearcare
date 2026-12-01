@@ -9,13 +9,13 @@ import { Check, QrCode, Trash } from '@phosphor-icons/react'
 import { call, on, haptic, plainError } from './ipc.js'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { QrImage } from './Sharing.jsx'
+import { clockWords } from './dates.js'
 
-const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 const untilWords = (ms) => {
   const d = new Date(ms)
   const today = new Date()
   const sameDay = d.toDateString() === today.toDateString()
-  return (sameDay ? 'today' : 'tomorrow') + ' at ' + timeWords(ms)
+  return (sameDay ? 'today' : 'tomorrow') + ' at ' + clockWords(ms)
 }
 const nameOf = (h) => h.name || h.label || 'Someone'
 

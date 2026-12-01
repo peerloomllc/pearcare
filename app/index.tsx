@@ -45,8 +45,8 @@ const phoneTheme = (): Theme => (Appearance.getColorScheme() === 'dark' ? 'dark'
 const TEXT_SIZE_KEY = 'pearcare:textSize'
 // The default by profile, kept only so the next start paints at that size.
 const TEXT_SIZE_AUTO_KEY = 'pearcare:textSizeAuto'
-// 80 is the size of the suite's other apps; 100 up is for an older person
-// looking after themselves. Until the person picks one, the UI applies a
+// Small (90) is the default; 100 up is for an older person looking after
+// themselves. Until the person picks one, the UI applies a
 // default by profile without storing it (shell:textSize:set with auto).
 // Small was 80% until 2026-11-30; it took secondary text under DESIGN.md's
 // 17px floor, so it is now 90% and a stored 80 reads as 90.
@@ -272,8 +272,6 @@ function readInitialLink () {
   return _initialLink
 }
 
-// Drain queued notification taps into the log, then move the reminder window on
-// (a drained "Took it" cancels that occurrence's reminders).
 // Look for the other phones again (src/rediscover.js): on start, on every
 // return to the front and every 45 s while PearCare is in front.
 const REDISCOVER_MS = 45 * 1000
@@ -296,6 +294,8 @@ function resyncRemindersSoon () {
   syncReminders(call).catch(() => {})
 }
 
+// Drain queued notification taps into the log, then move the reminder window on
+// (a drained "Took it" cancels that occurrence's reminders).
 function drainAndSync () {
   drainTaps(call)
     .then((r) => { if (r?.marked) emitEvent('care:changed', { from: 'notification' }) })
