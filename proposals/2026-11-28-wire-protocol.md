@@ -240,7 +240,7 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 | `member:{pubkey}` | `{ pubkey, role: 'owner'|'helper', displayName?, addedBy, addedAt, updatedAt, removed?, writerKey?, inv?, v: 1, sig }`. `writerKey` (the helper's Autobase writer key on this base) and `inv` (the invite they came with) added 2026-11-29, owner-written; a member's own displayName update must keep both unchanged |
 | `item:{itemId}` | `{ itemId, type: 'pill'|'move'|'eat'|'check', name, detail?, schedule, active, moves?, updatedAt, deleted?, by, v: 1, sig }` a thing in the care plan. `moves` (added 2026-11-29, `move` items only): up to 20 prompt lines that take turns; absent means the built-in ones |
 | `log:{yyyymmdd}:{itemId}:{slot}` | `{ status: 'done'|'skipped', at, by, updatedAt, deleted?, v: 1, sig }` one row per reminder occurrence |
-| `about` | `{ weightKg?, heightCm?, updatedAt, v: 1, sig }` singleton, optional |
+| `about` | `{ weightKg?, heightCm?, updatedAt, v: 1, sig }` singleton, optional. Checked from 2026-11-30 (proposals/2026-11-30-check-about-row.md): `weightKg` above 0 and at most 1000, `heightCm` above 0 and at most 300, each a finite number when present |
 | `moved` | `{ from, movedAt, keys: { [pubkey]: sealedHex }, updatedAt, v: 1, signer, sig }` singleton, owner only. Added 2026-11-29 (section 8): the profile moved to a fresh care base. `keys` has one libsodium sealed box per member who stays, sealed to that member's identity key (X25519 from Ed25519), opening to `{ from, to, groupKey, careBaseKey, careEncKey, for }`. Nothing about the new base is in the clear |
 
 `schedule` is `{ times: ['08:00', '20:00'], days?: [1..7], everyHours?: n, start?, end? }`

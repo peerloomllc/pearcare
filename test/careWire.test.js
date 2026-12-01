@@ -181,3 +181,21 @@ test('a helper writes item and log rows; a removed helper writes nothing', () =>
   // A waiting joiner has no member row at all.
   assert.equal(wire.careDecision('log:20261129:' + ITEM_ID + ':0800', row(stranger, { status: 'done', at: 1, by: hex(stranger) }), undefined, ctxFor(undefined)), 'reject')
 })
+
+test('about: owner and helper may write sensible weight and height, nothing else in those fields', () => {
+  const about = (kp, v) => row(kp, v)
+  const ok = (kp, v, m) => wire.careDecision('about', about(kp, v), undefined, ctxFor(m))
+  assert.equal(ok(owner, { weightKg: 72.5, heightCm: 168 }, ownerMember), 'accept')
+  assert.equal(ok(helper, { weightKg: 0.1 }, helperMember), 'accept', 'a hamster, by a helper')
+  assert.equal(ok(owner, { heightCm: 300 }, ownerMember), 'accept', 'at the height limit')
+  assert.equal(ok(owner, { weightKg: 1000 }, ownerMember), 'accept', 'at the weight limit')
+  assert.equal(ok(owner, {}, ownerMember), 'accept', 'both optional')
+  assert.equal(ok(owner, { deleted: true }, ownerMember), 'accept', 'tombstone')
+  for (const bad of ['72', -1, 0, Infinity, NaN, 1000.5, { kg: 70 }, null]) {
+    assert.equal(ok(owner, { weightKg: bad }, ownerMember), 'reject', 'weightKg ' + String(bad))
+  }
+  for (const bad of ['168', -5, 0, 301, Infinity]) {
+    assert.equal(ok(owner, { heightCm: bad }, ownerMember), 'reject', 'heightCm ' + String(bad))
+  }
+  assert.equal(ok(stranger, { weightKg: 70 }, undefined), 'reject', 'not a member')
+})

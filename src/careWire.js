@@ -14,7 +14,7 @@
 //                           updatedAt, deleted?, by }
 //   log:{yyyymmdd}:{itemId}:{slot} -> { status: 'done'|'skipped', at, by,
 //                           updatedAt, deleted? }
-//   about              -> singleton { weightKg?, heightCm?, updatedAt }
+//   about              -> singleton { weightKg?, heightCm?, updatedAt } (0 < kg <= 1000, 0 < cm <= 300)
 //   moved              -> singleton { from, movedAt, keys } (added 2026-11-29,
 //                           step 5): the profile moved to a fresh care base;
 //                           the new keys sealed to each member who stays
@@ -75,6 +75,16 @@ function roleOf (memberRow) {
 // Last-writer-wins on updatedAt with a deterministic tie-break on the signature,
 // so every peer converges on the same value. A tombstone is just another value,
 // so a later non-deleted write un-deletes (the suite rule).
+// The about row's numbers (proposals/2026-11-30-check-about-row.md): weight
+// up to 1000 kg (pets too, a hamster to a horse), height up to 300 cm, each
+// optional. Other fields are left alone, as in the other rows.
+const inRange = (n, max) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= max
+function validAbout (v) {
+  if (v.weightKg !== undefined && !inRange(v.weightKg, 1000)) return false
+  if (v.heightCm !== undefined && !inRange(v.heightCm, 300)) return false
+  return true
+}
+
 function lwwAccepts (incoming, existing) {
   if (!existing || typeof existing.updatedAt !== 'number') return true
   if (incoming.updatedAt < existing.updatedAt) return false
@@ -179,6 +189,7 @@ function careDecision (key, incoming, existing, ctx = {}) {
 
   if (key === 'about') {
     if (!role) return 'reject'
+    if (incoming.deleted !== true && !validAbout(incoming)) return 'reject'
     return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
   }
 
