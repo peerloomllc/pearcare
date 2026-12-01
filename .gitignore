@@ -22,6 +22,10 @@ corestore/
 
 *.apk
 *.aab
+*.apk.sha256
+*.aab.sha256
+# Zapstore publish manifest (lives locally; patched at release time)
+zapstore.yaml
 spikes/*/android/
 
 # Release signing settings (keystore password). Never commit.

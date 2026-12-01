@@ -144,6 +144,13 @@ iPhone SE over USB; `SIM=1` builds a standalone Release app for the
 `PearCare-iOS27` Simulator instead. Drive the Simulator with
 `SIM_NAME=PearCare-iOS27 BUNDLE_ID=com.peerloom.pearcare ../pearlist/scripts/sim-drive.sh`.
 
+Release: `scripts/release.sh [vX.Y.Z]` (ported from PearPetal, shared steps in
+`../peerloom-release/release-lib.sh`, settings in `scripts/app.conf`, secrets in
+`scripts/.env`). It signs Android with the `pearcare` key and stops if the APK
+has any other signature; `scripts/ios-appstore.sh` builds with
+`PEARCARE_ASSOCIATED_DOMAINS=1` and stops if the Universal Links entitlement is
+missing. `--check-versions` publishes nothing.
+
 ## Branch strategy
 
 Feature branches (`feature/...`, `bugfix/...`), merged through a GitHub PR.
