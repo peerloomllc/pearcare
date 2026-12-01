@@ -263,7 +263,7 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
       {step === 'pair' && (
         <>
           <h1>Link this phone</h1>
-          <p>This phone becomes yours too: the same profile, the same reminders and the same recovery as your other phone.</p>
+          <p>This phone becomes yours too: the same care log and the same reminders as your other phone.</p>
           <p className='muted'>Only use a code from your own phone. Keep both phones open and close together.</p>
           {linking && <p className='voice' style={{ textAlign: 'center' }}>Linking. Your care log is on its way...</p>}
         </>

@@ -105,14 +105,14 @@ export default function About ({ onTour }) {
   const [open, setOpen] = useState(null)
   const [sheet, setSheet] = useState(null)
   const toggle = (id) => setOpen((o) => (o === id ? null : id))
-  const share = () => call('shell:share', { title: 'PearCare', text: 'PearCare - care reminders for you and the people you look after. No account, no server.\n\n' + REPO_URL }).catch(() => {})
+  const share = () => call('shell:share', { title: 'PearCare', text: 'PearCare - care reminders for you and the people you look after. No account and no ads.\n\n' + REPO_URL }).catch(() => {})
   const donations = donationsVisible()
 
   return (
     <div className='screen'>
       <h1>About</h1>
       <p style={{ fontWeight: 700, marginBottom: 4 }}>PearCare</p>
-      <p className='muted'>Care reminders for you and the people you look after. No account, no server.</p>
+      <p className='muted'>Care reminders for you and the people you look after. No account and no ads.</p>
 
       <div className='notice'>
         <b>Not medical advice.</b> PearCare gives reminders and general tips only. It is not a medical device. Follow the instructions from your doctor or pharmacist.
@@ -128,7 +128,8 @@ export default function About ({ onTour }) {
           </div>
         )}
         <Section id='how' title='How it works' open={open} toggle={toggle}>
-          <p>PearCare keeps your pills, reminders and log on your own phone. There is no account, no server and no data collection. Later you will be able to share with your own devices and the people you choose, directly between phones.</p>
+          <p>PearCare keeps your pills, reminders and care log on your own phone. There is no account and no data collection.</p>
+          <p>When you link your other phones, or let family see or help, the care log goes straight between your phones, locked so only they can read it. If two phones cannot reach each other directly, the locked data can pass through a PeerLoom relay, which cannot read it and keeps nothing.</p>
           <button className='btn secondary' onClick={() => openUrl('https://pears.com/')}>Learn about peer-to-peer</button>
         </Section>
 

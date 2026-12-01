@@ -90,7 +90,7 @@ function LinkSheet ({ onDone }) {
   if (!code || expired) {
     return (
       <>
-        <p style={{ textAlign: 'center' }}>The other phone or tablet becomes yours: the same profile, the same reminders and the same recovery as this phone. Only link your own devices.</p>
+        <p style={{ textAlign: 'center' }}>The other phone or tablet becomes yours: the same care log and the same reminders as this phone. Only link your own devices.</p>
         {expired && <p className='banner'>That code ran out. Make a new one.</p>}
         {msg && <p className='banner'>{msg}</p>}
         <button className='btn' onClick={show}>Show the code</button>
@@ -189,10 +189,10 @@ export default function YourDevices ({ status, reload }) {
       </BottomSheet>
 
       <BottomSheet open={!!removing} onClose={() => { if (!busy) setRemoving(null) }} title={removing && removing.name ? 'Remove ' + removing.name + '?' : 'Remove this device?'}>
-        <p style={{ textAlign: 'center' }}>It can no longer change anything or see anything new. It keeps what is already on it. PearCare moves your care log to a fresh private copy.</p>
-        <p className='muted' style={{ textAlign: 'center' }}>Family's shares are not changed. To close one to that phone, stop it and share again in Sharing. To link the phone again later, clear PearCare's data on it first.</p>
+        <p style={{ textAlign: 'center' }}>It can no longer change anything or see anything new. It keeps what is already on it. PearCare moves your care log to a new one it cannot open.</p>
+        <p className='muted' style={{ textAlign: 'center' }}>Family's shares are not changed. To close one to that phone, stop it and share again in Settings, Family. To link the phone again later, clear PearCare's data on it first.</p>
         {msg && <p className='banner'>{msg}</p>}
-        <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={remove}>{busy ? 'Making a fresh private copy...' : 'Yes, remove it'}</button>
+        <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={remove}>{busy ? 'Moving the care log...' : 'Yes, remove it'}</button>
         <button className='btn secondary' disabled={busy} onClick={() => setRemoving(null)}>No, keep it</button>
       </BottomSheet>
     </>
