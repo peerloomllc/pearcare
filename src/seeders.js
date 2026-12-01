@@ -20,6 +20,7 @@ const b4a = require('b4a')
 const { createSeeding } = require('@peerloom/core/seeding')
 const { currentDeviceLink, getPersonal, listPersonal } = require('./deviceLink')
 const profiles = require('./careProfiles')
+const { relayingDht } = require('./relay')
 
 const HEX64 = /^[0-9a-f]{64}$/
 const PERSONAL = 'personal:'
@@ -65,9 +66,13 @@ async function seedersFor (engine, id, base) {
 function getSeeding (engine) {
   let s = instances.get(engine)
   if (!s) {
+    // Seeder dials go direct first, then through the relay (src/relay.js).
+    const wrapped = new WeakMap()
+    const dhtOf = (dht) => { if (!wrapped.has(dht)) wrapped.set(dht, relayingDht(dht)); return wrapped.get(dht) }
     s = createSeeding({
       ctx: engine,
       app: null,
+      dhtOf,
       seedersFor: (id, base) => seedersFor(engine, id, base),
       // The personal base is device-link's, not one of the engine's groups.
       extraBases: async () => {

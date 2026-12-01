@@ -21,6 +21,7 @@ const follow = require('./follow')
 const profiles = require('./careProfiles')
 const helpers = require('./helpers')
 const seeders = require('./seeders')
+const relay = require('./relay')
 const ownDevices = require('./ownDevices')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
@@ -843,6 +844,29 @@ const methods = {
     if (ymd) lastDate = ymd
     const d = currentYmd()
     return { shares: await refreshShares(ctx, [d, addDays(d, -1)]) }
+  },
+
+  // --- connection: the relay switch ("Connect anywhere") ---------------------
+  // Device-local, never synced. The swarm reads it on every dial, so a change
+  // applies to the next connection (proposals/2026-11-30-blind-relay-adoption.md).
+  'relay:get': async () => ({ useRelay: relay.getUseRelay(), configured: !!relay.RELAY_PUBLIC_KEY }),
+  'relay:set': async ({ on } = {}, ctx) => {
+    const useRelay = relay.setUseRelay(on)
+    await ctx.localDb.put(relay.PREF_KEY, { useRelay })
+    return { useRelay }
+  },
+  // Whether the relay carried anything. The counters climb on the side that
+  // ACCEPTED a relayed connection (hyperdht's server), so read both ends.
+  'relay:stats': async (_args, ctx) => {
+    const dht = ctx.swarm && ctx.swarm.dht
+    const stats = (dht && dht.stats) || {}
+    return {
+      useRelay: relay.getUseRelay(),
+      relaying: { attempts: 0, successes: 0, aborts: 0, ...(stats.relaying || {}) },
+      punches: { consistent: 0, random: 0, open: 0, ...(stats.punches || {}) },
+      connections: (ctx.swarm && ctx.swarm.connections && ctx.swarm.connections.size) || 0,
+      randomized: !!(dht && dht.randomized),
+    }
   },
 
   // --- opt-in seeder (wire protocol section 9, src/seeders.js) ------------
