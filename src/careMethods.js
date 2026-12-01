@@ -97,7 +97,16 @@ async function careForItem (ctx, itemId) {
     const base = ctx.bases.get(e.groupId)
     if (base && await viewGet(base, wire.itemKey(itemId))) return { row: e.row, base, groupId: e.groupId, own: e.own, entry: e }
   }
-  return requireCare(ctx)
+  // Nowhere: a tap for an item deleted, or a profile stopped or left since.
+  // Filing it under the profile shown would put a stray row in someone else's
+  // log (audit 2026-11-30), so the caller refuses it.
+  return null
+}
+
+async function careForItemOrThrow (ctx, itemId) {
+  const found = await careForItem(ctx, itemId)
+  if (!found) throw new Error('no such item')
+  return found
 }
 
 async function viewGet (base, key) { return (await base.view.get(key))?.value ?? null }
@@ -157,10 +166,23 @@ async function prefFor (ctx, profileId) {
 // group id; the viewer's pubkey is not known when the invite is made). Owner
 // devices keep share:meta and today's day: row current from the care base.
 
-// The screen's local date, as last told by the UI (today:get, share:refresh).
-// Only the shell knows the phone's timezone; the worklet's clock is the fallback.
+// The screen's local date. Only the UI knows the phone's timezone, so it sends
+// its date and, with it, its UTC offset (Date#getTimezoneOffset, minutes) on
+// today:get, share:refresh and share:create. With the offset, "today" follows
+// the clock even when the screen has not asked for hours (Stay connected
+// overnight, audit 2026-11-30); without one, the last date the UI sent, then
+// the worklet's own clock.
 let lastDate = null
-const currentYmd = () => lastDate || ymdOf(Date.now())
+let lastTz = null
+function noteClock (ymd, tz) {
+  if (ymd) lastDate = ymd
+  if (Number.isFinite(tz) && Math.abs(tz) <= 16 * 60) lastTz = tz
+}
+function utcYmd (ms) {
+  const d = new Date(ms)
+  return String(d.getUTCFullYear()) + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0')
+}
+const currentYmd = () => (lastTz != null ? utcYmd(Date.now() - lastTz * 60000) : lastDate || ymdOf(Date.now()))
 
 const viewRowKey = (profileId, shareId) => 'view:' + profileId + ':' + shareId
 
@@ -650,7 +672,7 @@ const methods = {
     if (!ymd) throw new Error('date must be yyyymmdd')
     const key = wire.logKey(ymd, String(itemId), String(slot))
     if (!wire.parseLogKey(key)) throw new Error('bad occurrence')
-    const { groupId } = care ? await requireCare(ctx, care) : await careForItem(ctx, String(itemId))
+    const { groupId } = care ? await requireCare(ctx, care) : await careForItemOrThrow(ctx, String(itemId))
     const me = pubkeyHex(ctx)
     if (status == null) await putCare(ctx, groupId, key, { deleted: true, by: me })
     else if (wire.LOG_STATUSES.includes(status)) {
@@ -664,10 +686,10 @@ const methods = {
   },
 
   // The occurrences due on one date (the screen's local date), with status.
-  'today:get': async ({ date, care } = {}, ctx) => {
+  'today:get': async ({ date, care, tz } = {}, ctx) => {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
-    lastDate = ymd
+    noteClock(ymd, tz)
     const { base } = await requireCare(ctx, care)
     const items = await readItems(base)
     const logs = await readLogs(base, ymd, ymd)
@@ -686,7 +708,7 @@ const methods = {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) throw new Error('time must be HH:MM')
-    const { base, groupId } = care ? await requireCare(ctx, care) : await careForItem(ctx, String(itemId))
+    const { base, groupId } = care ? await requireCare(ctx, care) : await careForItemOrThrow(ctx, String(itemId))
     const item = await viewGet(base, wire.itemKey(String(itemId)))
     if (!item || item.deleted) throw new Error('no such item')
     const { slot, adhoc } = decideDid({ item, date: ymd, time, logs: await readLogRows(base, ymd) })
@@ -769,10 +791,10 @@ const methods = {
   //   label   who it is for, shown only on the owner's list
   //   date    the screen's local date (yyyymmdd)
   //   care    the own profile (profileId); default the one shown
-  'share:create': async ({ scope, names = false, alerts = null, label = '', date, care: careId } = {}, ctx) => {
+  'share:create': async ({ scope, names = false, alerts = null, label = '', date, tz, care: careId } = {}, ctx) => {
     if (!viewWire.SCOPES.includes(scope)) throw new Error('unknown scope')
     const ymd = normYmd(date)
-    if (ymd) lastDate = ymd
+    noteClock(ymd, tz)
     const care = await requireOwnCare(ctx, careId)
     const me = pubkeyHex(ctx)
     const now = Date.now()
@@ -839,9 +861,9 @@ const methods = {
   // Bring every share up to date. The UI calls it when the app opens and when
   // the care log changes from another device; the care methods below call it
   // after every change made here.
-  'share:refresh': async ({ date } = {}, ctx) => {
+  'share:refresh': async ({ date, tz } = {}, ctx) => {
     const ymd = normYmd(date)
-    if (ymd) lastDate = ymd
+    noteClock(ymd, tz)
     const d = currentYmd()
     return { shares: await refreshShares(ctx, [d, addDays(d, -1)]) }
   },

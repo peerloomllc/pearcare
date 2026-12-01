@@ -51,8 +51,11 @@ async function drainOnce (call: Call) {
   let marked = 0
   for (const m of plan.marks) {
     const res = await call('log:mark', { date: m.date, itemId: m.itemId, slot: m.slot, status: 'done', at: m.at ?? undefined })
-    // A failed write keeps its entries for the next drain.
+    // A failed write keeps its entries for the next drain, except a tap for an
+    // item that no longer exists anywhere (deleted, or its profile stopped or
+    // left): that one can never be written, so it is dropped.
     if (!res?.error) { ack.push(...m.ids); marked++ }
+    else if (/no such item/.test(String(res.error))) { ack.push(...m.ids); plan.dropped++ }
   }
   if (ack.length) await native!.ack(ack)
   console.warn('[taps] entries=' + entries.length + ' marked=' + marked + ' acked=' + ack.length + ' dropped=' + plan.dropped)
@@ -70,4 +73,15 @@ export function onTapQueued (fn: () => void): () => void {
     const sub = native.addListener?.('CareTapsChanged', fn)
     return () => sub?.remove()
   } catch { return () => {} }
+}
+
+// "Set this phone up again": drop every queued tap, so none is written into the
+// next profile set up on this phone.
+export async function clearTaps (): Promise<number> {
+  if (!native) return 0
+  try {
+    const ids = parseQueue(await native.read()).map((e: any) => e && e.id).filter((x: any) => typeof x === 'string' && x)
+    if (ids.length) await native.ack(ids)
+    return ids.length
+  } catch { return 0 }
 }

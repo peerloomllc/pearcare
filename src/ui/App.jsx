@@ -671,9 +671,9 @@ function Today ({ status, open, reload, onSetUp }) {
     setDay(d)
     if (!careId) { setList([]); return }
     try {
-      const [occ, items] = await Promise.all([call('today:get', { date: d, care: careId }), call('item:list', { care: careId })])
+      const [occ, items] = await Promise.all([call('today:get', { date: d, care: careId, tz: new Date().getTimezoneOffset() }), call('item:list', { care: careId })])
       // Keep what family can see current (changes from other devices, a new day).
-      call('share:refresh', { date: d }).catch(() => {})
+      call('share:refresh', { date: d, tz: new Date().getTimezoneOffset() }).catch(() => {})
       setList(occ)
       setPills(items.filter((i) => i.type === 'pill'))
       setChecks(items.filter((i) => i.type === 'check'))
