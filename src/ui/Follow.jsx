@@ -11,10 +11,8 @@ import { BottomSheet, RoundIcon } from './components.jsx'
 import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
 import Scanner from './Scanner.jsx'
+import { todayYmd, clockWords } from './dates.js'
 
-const pad2 = (n) => String(n).padStart(2, '0')
-const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) }
-const timeWords = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 const dateWords = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 // Shown before any text is pasted, so the person knows what to look for.
 const LINK_HINT = 'https://peerloomllc.com/care/...'
@@ -56,7 +54,7 @@ function EntryRow ({ e }) {
   const done = e.status === 'done'
   const skipped = e.status === 'skipped'
   const Icon = done ? CheckSquare : skipped ? MinusSquare : Square
-  const state = entryState(e, timeWords)
+  const state = entryState(e, clockWords)
   return (
     <div className={'list-row' + (done ? ' done' : skipped ? ' skipped' : '')} style={{ cursor: 'default', padding: '12px 0' }} aria-label={e.label + ': ' + state}>
       <Icon size={30} weight='regular' color={done ? c.primary : c.text.secondary} style={{ flexShrink: 0 }} />
@@ -71,7 +69,7 @@ function FollowCard ({ f, onRemove, onStop }) {
   const name = f.ownerName || 'Someone'
   // Pills and set times, then tasks and noted entries, in time order.
   const day = f.today || f.tasks ? [...(f.today || []), ...(f.tasks || [])].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0)) : null
-  const last = lastUpdateWords(f.lastUpdate, { timeWords, dateWords })
+  const last = lastUpdateWords(f.lastUpdate, { timeWords: clockWords, dateWords })
   return (
     <section className='note' aria-label={name}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

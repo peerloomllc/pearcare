@@ -151,8 +151,8 @@ async function putOwnerName (ctx, name) {
   await putPersonal(ctx, 'pref', 'pref:me', signPersonal(ctx, { name: cleanText(name, 80) }))
 }
 
-// Profile kinds setup offers. Child and pet are not built yet.
-const READY_KINDS = ['self', 'other', 'pet', 'child']
+// Profile kinds setup offers.
+const PROFILE_KINDS = ['self', 'other', 'pet', 'child']
 
 async function prefFor (ctx, profileId) {
   const p = await getPersonal(ctx.localDb, 'pref:' + profileId)
@@ -490,7 +490,7 @@ const methods = {
   //         has a profile gets that one back (setup stepping back and forth).
   'profile:create': async ({ kind = 'self', name = '', add = false } = {}, ctx) => {
     if (!wire.PROFILE_KINDS.includes(kind)) throw new Error('unknown profile kind')
-    if (!READY_KINDS.includes(kind)) throw new Error('this kind of profile is not ready yet')
+    if (!PROFILE_KINDS.includes(kind)) throw new Error('unknown kind of profile')
     const all = await profiles.ownProfiles(ctx)
     if (all.length && !add) return { profileId: all[0].profileId, created: false }
     if (kind === 'self' && all.some((r) => r.kind === 'self')) throw new Error('This phone already looks after you.')
@@ -578,7 +578,7 @@ const methods = {
       next.stage = stage
     }
     if (kind !== undefined && kind !== cur.kind) {
-      if (!READY_KINDS.includes(kind)) throw new Error('this kind of profile is not ready yet')
+      if (!PROFILE_KINDS.includes(kind)) throw new Error('unknown kind of profile')
       if ((await readItems(base)).length) throw new Error('This profile already has reminders.')
       if (kind === 'self' && (await profiles.ownProfiles(ctx)).some((r) => r.kind === 'self' && r.profileId !== row.profileId)) throw new Error('This phone already looks after you.')
       next.kind = kind

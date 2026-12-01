@@ -339,11 +339,6 @@ function checkMovesDone (ctx) {
   })
 }
 
-// Is a move of the own profile still copying (for care:status)?
-async function moving (ctx) {
-  return (await listMarkers(ctx)).some((m) => m.state === 'copying')
-}
-
 // The pointer to send on a help channel for this old base, if this phone made one.
 async function pointerFor (ctx, groupId) {
   const m = await getMarker(ctx, groupId)
@@ -469,7 +464,6 @@ module.exports = {
   startMove,
   resumeMoves,
   checkMovesDone,
-  moving,
   pointerFor,
   handleRejoin,
   followMove,

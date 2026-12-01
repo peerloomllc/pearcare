@@ -9,9 +9,8 @@ import { Check, QrCode, Trash } from '@phosphor-icons/react'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { useSeeders } from './Seeder.jsx'
 import { radius as r } from './theme.js'
+import { todayYmd } from './dates.js'
 
-const pad2 = (n) => String(n).padStart(2, '0')
-const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) }
 
 const SCOPES = [
   { id: 'pills', label: 'Pills, without names', sample: '"Morning pills: taken at 8:05"' },

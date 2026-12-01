@@ -16,18 +16,17 @@ import { call, on, haptic, plainError } from './ipc.js'
 import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
-import Sharing from './Sharing.jsx'
+import Sharing, { NewShare, Invite } from './Sharing.jsx'
 import SeederSection from './Seeder.jsx'
 import YourDevices, { nameSelfOnce } from './Devices.jsx'
-import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp } from './Helping.jsx'
+import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp, NewHelper, HelpInvite } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Tour, AllSet, Progress, AppIcon, TourCard, tourCards, Dots } from './Onboarding.jsx'
 import { Character } from './Characters.jsx'
-import { NewShare, Invite } from './Sharing.jsx'
-import { NewHelper, HelpInvite } from './Helping.jsx'
 import { setupSteps, stepsFor, stepProgress, startScreen } from '../onboarding.js'
 import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible, RoundIcon } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
+import { pad2, todayYmd, clockWords } from './dates.js'
 
 // Where first run got to: a setup step name, or 'allset', 'done', 'follow' or
 // 'help' (see src/onboarding.js).
@@ -37,8 +36,6 @@ const store = {
   set (k, v) { try { window.localStorage.setItem(k, v) } catch {} },
 }
 
-const pad2 = (n) => String(n).padStart(2, '0')
-const todayYmd = () => { const d = new Date(); return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) }
 const todayDate = () => new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 const todayWeekday = () => new Date().toLocaleDateString(undefined, { weekday: 'long' })
 
@@ -962,10 +959,6 @@ function loadSnoozed () {
 }
 function saveSnoozed (m) {
   try { localStorage.setItem(SNOOZE_KEY, JSON.stringify(m)) } catch {}
-}
-function clockWords (ms) {
-  const d = new Date(ms)
-  return timeWords(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'))
 }
 
 // The note on the fridge: the voice line and the two answers.

@@ -22,8 +22,6 @@ type Call = (method: string, args?: any) => Promise<any>
 const timeWords = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 const dateWords = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 
-export const FOLLOW_ALERT_PREFIX: string = ID_PREFIX
-
 // Returns how many are now pending, so the reminder window can leave room.
 export async function syncFollowAlerts (call: Call, channelId: string): Promise<number> {
   const now = Date.now()
