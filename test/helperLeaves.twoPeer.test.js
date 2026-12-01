@@ -19,6 +19,8 @@ const { createGroupEngine } = require('@peerloom/core/engine')
 const { signValue } = require('@peerloom/core/records')
 const { applyCareOp } = require('../src/careWire')
 const careMethods = require('../src/careMethods')
+const ownerHelpers = require('../src/helpers')
+const hw = require('../src/helpWire')
 const deviceLink = require('../src/deviceLink')
 const admission = require('../src/admission')
 const { parseHelpLink, encodeHelpLink } = require('../src/shareLink')
@@ -31,7 +33,7 @@ const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare
 const MODS = ['careMethods', 'follow', 'deviceLink', 'helpers', 'careProfiles']
 function freshPhone () {
   for (const m of MODS) delete require.cache[require.resolve('../src/' + m)]
-  const out = { methods: require('../src/careMethods'), deviceLink: require('../src/deviceLink') }
+  const out = { methods: require('../src/careMethods'), deviceLink: require('../src/deviceLink'), helpers: require('../src/helpers') }
   for (const m of MODS) delete require.cache[require.resolve('../src/' + m)]
   return out
 }
@@ -45,6 +47,19 @@ const rawMethods = {
   },
   'raw:get': async ({ groupId, key }, ctx) => (await ctx.bases.get(groupId).view.get(key))?.value ?? null,
 }
+
+// Sending by hand on this phone's help channel (proposals/2026-11-30-left-message-replay.md).
+const helpRaw = (helpersMod) => ({
+  'raw:helpSend': async ({ groupId, msg }, ctx) => {
+    const st = helpersMod.ensure(ctx)
+    let sent = 0
+    for (const e of st?.channels.get(groupId) || []) if (e.send(msg)) sent++
+    return { sent }
+  },
+  'raw:signLeft': async ({ groupId, inv }, ctx) => hw.signLeft({ groupId, inv }, ctx.identity, b4a.toString(ctx.identity.publicKey, 'hex')),
+  'raw:signLeftOk': async ({ groupId, inv }, ctx) => hw.signLeftOk({ groupId, inv }, ctx.identity, b4a.toString(ctx.identity.publicKey, 'hex')),
+  'raw:leaving': async ({ groupId }, ctx) => !!(await ctx.localDb.get('local:helpLeaving:' + groupId).catch(() => null)),
+})
 
 function makeEngine (dir, mkSwarm, methods) {
   const engine = createGroupEngine({ appId: 'pearcare', corestore: new Corestore(dir), createSwarm: mkSwarm, applyOps: applyCareOp, methods: { ...methods, ...rawMethods }, ...admission })
@@ -86,8 +101,8 @@ async function setUp (t, names) {
   deviceLink._resetForTest()
   const testnet = await createTestnet(3)
   const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
-  const O = makeEngine(tmpDir(), mkSwarm, careMethods)
-  const helpers = names.map(() => { const p = freshPhone(); return { p, e: makeEngine(tmpDir(), mkSwarm, p.methods) } })
+  const O = makeEngine(tmpDir(), mkSwarm, { ...careMethods, ...helpRaw(ownerHelpers) })
+  const helpers = names.map(() => { const p = freshPhone(); return { p, e: makeEngine(tmpDir(), mkSwarm, { ...p.methods, ...helpRaw(p.helpers) }) } })
   t.after(async () => {
     for (const [dl, e] of [[deviceLink, O], ...helpers.map((h) => [h.p.deviceLink, h.e])]) {
       try { const d = await dl.getDeviceLink(e.engine); await d.stop() } catch {}
@@ -157,4 +172,46 @@ test('a helper who leaves while the owner is offline is handled when the owner i
   await O.engine.swarm.resume()
   await waitFor('the owner shows Ben as left', async () => (await listState(O, 'Ben')) === 'left', 90000)
   await waitFor('Ben dropped the old base', () => ben.H.engine.bases.get(oldGroup) === undefined, 60000)
+})
+
+test('a new link while a leave is still going out is refused; the leave finishes and the old left does nothing after', async (t) => {
+  const { O, helpers: [ann, ben] } = await setUp(t, ['Ann', 'Ben'])
+  const group = ben.groupId
+  const status = await O.call('care:status', {})
+  const groupNow = async () => (await O.engine.localDb.get('personal:profile:' + status.profileId)).value.groupId
+
+  await O.engine.swarm.suspend()
+  await ben.H.call('help:leave', { groupId: group })
+  const kept = await ben.H.call('raw:signLeft', { groupId: group, inv: ben.inv })
+  const again = await O.call('help:create', { label: 'Ben again' })
+  await assert.rejects(ben.H.call('help:join', { link: again.link, displayName: 'Ben' }), /still telling Rose you left/)
+  assert.equal(await ben.H.call('raw:leaving', { groupId: group }), true, 'the leave keeps going')
+
+  await O.engine.swarm.resume()
+  await waitFor('the owner shows Ben as left', async () => (await listState(O, 'Ben')) === 'left', 90000)
+  const moved = await groupNow()
+  assert.equal(moved !== group, true, 'the owner moved')
+
+  // A kept copy sent later names the old care base and changes nothing.
+  await waitFor('Ann reaches the owner', async () => (await ann.H.call('raw:helpSend', { groupId: group, msg: { t: 'left', left: kept } })).sent > 0, 60000)
+  await new Promise((r) => setTimeout(r, 2000))
+  assert.equal(await groupNow() === moved, true, 'no second move')
+})
+
+test('a leftOk that is not signed by an owner does not make the leaver drop its copy', async (t) => {
+  const { O, helpers: [ann, ben] } = await setUp(t, ['Ann', 'Ben'])
+  const group = ben.groupId
+
+  await O.engine.swarm.suspend()
+  await ben.H.call('help:leave', { groupId: group })
+  const forged = await ann.H.call('raw:signLeftOk', { groupId: group, inv: ben.inv })
+  await waitFor('Ann reaches Ben', async () => (await ann.H.call('raw:helpSend', { groupId: group, msg: { t: 'leftOk', ok: forged } })).sent > 0)
+  await ann.H.call('raw:helpSend', { groupId: group, msg: { t: 'leftOk', groupId: group } })
+  await new Promise((r) => setTimeout(r, 3000))
+  assert.equal(await ben.H.call('raw:leaving', { groupId: group }), true, 'Ben still tells the owner')
+  assert.equal(!!ben.H.engine.bases.get(group), true, 'Ben keeps the base')
+
+  await O.engine.swarm.resume()
+  await waitFor('the owner shows Ben as left', async () => (await listState(O, 'Ben')) === 'left', 90000)
+  await waitFor('Ben dropped the old base', () => ben.H.engine.bases.get(group) === undefined, 60000)
 })
