@@ -61,6 +61,11 @@ test('planWindow covers the next days across a DST change, skipping past and ans
   assert.equal(w[0].id, 'occ:20261101:' + it.itemId + ':0800')
 })
 
+test('planWindow with limit 0 returns none', () => {
+  const it = { itemId: 'a', type: 'pill', name: 'A', schedule: { times: ['09:00'] }, active: true }
+  assert.deepEqual(s.planWindow([it], { now: new Date(2026, 10, 28, 0, 0).getTime(), days: 3, limit: 0 }), [])
+})
+
 test('planWindow stays under the cap', () => {
   const many = Array.from({ length: 10 }, (_, i) => item({ itemId: String(i).padStart(32, '0'), schedule: { times: ['08:00', '12:00', '16:00', '20:00'] } }))
   const w = s.planWindow(many, { now: new Date(2026, 10, 28, 0, 0).getTime(), days: 3, limit: 60 })

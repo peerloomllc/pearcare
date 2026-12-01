@@ -95,13 +95,14 @@ const occurrenceId = (o) => 'occ:' + o.date + ':' + o.itemId + ':' + o.slot
 //   items     the care plan
 //   opts.now      ms, default Date.now()
 //   opts.days     how many calendar days to look at, starting today (default 3)
-//   opts.limit    the most to return (default 60; iOS keeps only 64 pending)
+//   opts.limit    the most to return (default 60; iOS keeps only 64 pending);
+//                 0 returns none
 //   opts.status   { [logKey]: 'done'|'skipped' } occurrences already answered
 // Returns [{ ...occurrence, at, id }] sorted by time, all strictly after now.
 function planWindow (items, opts = {}) {
   const now = typeof opts.now === 'number' ? opts.now : Date.now()
   const days = opts.days > 0 ? opts.days : 3
-  const limit = opts.limit > 0 ? opts.limit : 60
+  const limit = Number.isInteger(opts.limit) && opts.limit >= 0 ? opts.limit : 60
   const status = opts.status || {}
   const today = ymdOf(now)
   const out = []
