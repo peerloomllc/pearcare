@@ -10,7 +10,7 @@
   its privacy posture were approved and shipped by PearTune
   (`../peartune/proposals/2026-07-23-blind-relay.md`) and adopted by PearList
   (`../pearlist/proposals/2026-07-23-blind-relay-adoption.md`) and PearPetal.
-- **Status:** draft, waiting for Tim.
+- **Status:** approved by Tim 2026-11-30 (PR #76).
 
 ## Why now
 
@@ -67,8 +67,6 @@ relay simply cannot reach a device that needs it, as today.
 Turn the switch off by default, or set the relay key to null in
 `src/relay.js` to build an app that never relays.
 
-## Open questions
+## Decided (Tim, 2026-11-30)
 
-1. **Default:** "Connect anywhere" on by default (as PearList), or off until
-   the person turns it on? Recommend on: without it, people on such networks
-   see nothing sync and do not know why.
+1. **Default:** "Connect anywhere" is on by default.
