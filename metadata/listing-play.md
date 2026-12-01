@@ -81,5 +81,6 @@ default). Play asks for a declaration and a short video: see TODO.md.
 
 metadata/android/screenshots/Pixel_9a_Play/scene-1..6.png (2:1 copies, uploaded
 2026-11-30), made by
-scripts/android-screenshots.sh. Still needed: a 1024x500 feature graphic and a
-512x512 icon.
+scripts/android-screenshots.sh. Icon: metadata/android/play-listing/icon-512.png. Feature graphic:
+metadata/android/play-listing/feature-1024x500.png, made by
+scripts/feature-graphic.mjs.
