@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Check, QrCode, Trash } from '@phosphor-icons/react'
-import { call, on, haptic } from './ipc.js'
+import { call, on, haptic, plainError } from './ipc.js'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { QrImage } from './Sharing.jsx'
 
@@ -64,17 +64,28 @@ export function useMyHelp (onChange) {
 // Approve and Decline, side by side and the same size (DESIGN.md rule 6).
 function Answer ({ h, onDone }) {
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
   const act = async (method) => {
     setBusy(true)
-    await call(method, { inv: h.inv }).catch(() => {})
+    setErr('')
+    try {
+      await call(method, { inv: h.inv })
+    } catch (e) {
+      setBusy(false)
+      setErr(plainError(e))
+      return
+    }
     setBusy(false)
     onDone && onDone(method)
   }
   return (
+    <>
+    {err && <p className='banner' role='alert'>{err}</p>}
     <div className='pair' style={{ marginTop: 12 }}>
       <button className='btn' data-haptic='success' disabled={busy} onClick={() => act('help:approve')}>Approve</button>
       <button className='btn secondary' disabled={busy} onClick={() => act('help:decline')}>Decline</button>
     </div>
+    </>
   )
 }
 
@@ -157,7 +168,7 @@ export function NewHelper ({ myName, onNamed, onMade, person }) {
     try {
       if (askName) { await call('profile:update', { name: me.trim() }); onNamed && onNamed() }
       onMade(await call('help:create', { label }))
-    } catch (e) { setMsg(e.message) }
+    } catch (e) { setMsg(plainError(e)) }
     setBusy(false)
   }
   return (
@@ -228,13 +239,21 @@ export function HelperList ({ myName, onNamed, person }) {
   const [stay, setStay] = useKeepConnected()
   const [stopping, setStopping] = useState(null)
   const [moving, setMoving] = useState(false)
+  const [stopErr, setStopErr] = useState('')
   const close = () => { setSheet(null); refresh() }
   // Stop helping also moves the care log to a fresh private copy, which can
   // take a little while with a long history.
   const stop = async () => {
     const h = stopping
     setMoving(true)
-    await call('help:remove', { inv: h.inv }).catch(() => {})
+    setStopErr('')
+    try {
+      await call('help:remove', { inv: h.inv })
+    } catch (e) {
+      setMoving(false)
+      setStopErr(plainError(e))
+      return
+    }
     setMoving(false)
     setStopping(null)
     refresh()
@@ -253,7 +272,7 @@ export function HelperList ({ myName, onNamed, person }) {
           {h.state === 'helping' && (
             <>
               <CardHead title={nameOf(h)}>
-                <RoundIcon icon={Trash} label={'Stop ' + nameOf(h) + ' helping'} tone='danger' onClick={() => setStopping(h)} />
+                <RoundIcon icon={Trash} label={'Stop ' + nameOf(h) + ' helping'} tone='danger' onClick={() => { setStopErr(''); setStopping(h) }} />
               </CardHead>
               <div className='muted'>Helping</div>
             </>
@@ -296,6 +315,7 @@ export function HelperList ({ myName, onNamed, person }) {
       <BottomSheet open={!!stopping} onClose={() => { if (!moving) setStopping(null) }} title={'Stop ' + (stopping ? nameOf(stopping) : 'them') + ' helping?'}>
         <p style={{ textAlign: 'center' }}>They can no longer change anything or see anything new. They keep what they already saw.</p>
         <p className='muted' style={{ textAlign: 'center' }}>PearCare moves your care log to a fresh private copy. Anyone else who helps you moves with it.</p>
+        {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
         <button className='btn danger solid' data-haptic='warn' disabled={moving} onClick={stop}>{moving ? 'Making a fresh copy...' : 'Yes, stop'}</button>
         <button className='btn secondary' disabled={moving} onClick={() => setStopping(null)}>No, keep them</button>
       </BottomSheet>

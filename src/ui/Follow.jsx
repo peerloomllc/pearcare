@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, Plus, QrCode, Trash } from '@phosphor-icons/react'
-import { call, on } from './ipc.js'
+import { call, on, plainError } from './ipc.js'
 import { BottomSheet, RoundIcon } from './components.jsx'
 import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
@@ -110,6 +110,7 @@ function graceWords (min) {
 // banner (Today has its own).
 export function FollowList ({ list, refresh, askNotifications = true }) {
   const [stopping, setStopping] = useState(null)
+  const [stopErr, setStopErr] = useState('')
   const [notifOk, setNotifOk] = useState(true)
   const wantsAlerts = askNotifications && (list || []).some((f) => !f.revoked && f.alerts && f.alerts.pills)
   useEffect(() => {
@@ -118,8 +119,15 @@ export function FollowList ({ list, refresh, askNotifications = true }) {
   }, [wantsAlerts])
 
   const remove = async (f) => {
+    setStopErr('')
+    try {
+      await call('follow:remove', { shareId: f.shareId })
+    } catch (e) {
+      setStopErr(plainError(e))
+      if (!stopping) setStopping(f) // a removed share's bin has no sheet; show the message in one
+      return
+    }
     setStopping(null)
-    await call('follow:remove', { shareId: f.shareId }).catch(() => {})
     await refresh()
     call('shell:reminders:sync', {}).catch(() => {})
   }
@@ -135,9 +143,10 @@ export function FollowList ({ list, refresh, askNotifications = true }) {
           }}>Turn notifications on</button>
         </div>
       )}
-      {(list || []).map((f) => <FollowCard key={f.shareId} f={f} onRemove={remove} onStop={setStopping} />)}
+      {(list || []).map((f) => <FollowCard key={f.shareId} f={f} onRemove={remove} onStop={(f) => { setStopErr(''); setStopping(f) }} />)}
       <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop seeing ' + (stopping?.ownerName || 'their') + (stopping?.ownerName ? "'s day?" : ' day?')}>
         <p style={{ textAlign: 'center' }}>Their day goes from this phone. To see it again you need a new link from them.</p>
+        {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
         <button className='btn danger solid' data-haptic='warn' onClick={() => remove(stopping)}>Yes, stop</button>
         <button className='btn secondary' onClick={() => setStopping(null)}>No, keep it</button>
       </BottomSheet>
@@ -186,6 +195,9 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
   // Link this phone to the person's other phone, then wait until the profile
   // has arrived and this phone can open it.
   const [linking, setLinking] = useState(false)
+  // Linked, but the care log did not arrive within 2 minutes: say so and let
+  // them go on when they have read it.
+  const [late, setLate] = useState(false)
   const pair = async () => {
     setBusy(true)
     setMsg('')
@@ -199,9 +211,10 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
         await new Promise((r) => setTimeout(r, 1000))
       }
       setMsg('Linked, but your care log has not arrived yet. Keep both phones open and online; it shows up on Today as soon as it does.')
-      onJoined({ pair: true })
+      setLinking(false)
+      setLate(true)
     } catch (e) {
-      setMsg(e.message)
+      setMsg(plainError(e))
       setLinking(false)
       if (!given) setStep('link')
     }
@@ -215,7 +228,7 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
       const r = await call(help ? 'help:join' : 'follow:join', { link: link.trim(), displayName: name })
       onJoined({ ...r, help })
     } catch (e) {
-      setMsg(e.message)
+      setMsg(plainError(e))
       if (!given) setStep('link')
     }
     setBusy(false)
@@ -273,6 +286,9 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
       )}
       {msg && <p className='banner'>{msg}</p>}
       <div className='foot'>
+        {late
+          ? <button className='btn' data-haptic='success' onClick={() => onJoined({ pair: true })}>Continue</button>
+          : (
         <div className='pair'>
           <button className='btn secondary' disabled={linking} onClick={() => ((step === 'name' || step === 'pair') && !given ? setStep('link') : onBack())}>Back</button>
           {step === 'link'
@@ -281,6 +297,7 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
               ? <button className='btn' data-haptic='success' disabled={busy} onClick={pair}>{busy ? 'Linking...' : 'Link this phone'}</button>
               : <button className='btn' data-haptic='success' disabled={busy || !name.trim()} onClick={join}>{busy ? 'Opening...' : isHelpText(link) ? 'Ask to help' : 'See their day'}</button>}
         </div>
+            )}
         <div className='btn plain' aria-hidden='true' style={{ visibility: 'hidden' }} />
       </div>
     </div>

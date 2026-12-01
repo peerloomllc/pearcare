@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
-import { call, on, haptic } from './ipc.js'
+import { call, on, haptic, plainError } from './ipc.js'
 import { Check, QrCode, Trash } from '@phosphor-icons/react'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { useSeeders } from './Seeder.jsx'
@@ -107,7 +107,7 @@ export function NewShare ({ myName, onNamed, onMade, person }) {
       if (askName) { await call('profile:update', { name: me.trim() }); onNamed && onNamed() }
       const r = await call('share:create', { scope, names: scope === 'daily' && names, alerts: alerts ? { graceMinutes: 120 } : null, label, date: todayYmd() })
       onMade(r)
-    } catch (e) { setMsg(e.message) }
+    } catch (e) { setMsg(plainError(e)) }
     setBusy(false)
   }
 
@@ -153,6 +153,7 @@ export default function Sharing ({ myName = '', onNamed, person }) {
   const [shares, setShares] = useState([])
   const [sheet, setSheet] = useState(null) // null | { mode: 'new' } | { mode: 'invite', share }
   const [stopping, setStopping] = useState(null)
+  const [stopErr, setStopErr] = useState('')
   const [seederList] = useSeeders()
   const hasSeeder = (seederList || []).some((x) => x.inUse)
   const setSeeder = async (s, onOff) => { await call('seeder:share:set', { shareId: s.shareId, on: onOff }).catch(() => {}); refresh() }
@@ -169,8 +170,14 @@ export default function Sharing ({ myName = '', onNamed, person }) {
   const active = shares.filter((s) => !s.revoked)
   const stop = async () => {
     const s = stopping
+    setStopErr('')
+    try {
+      await call('share:revoke', { shareId: s.shareId })
+    } catch (e) {
+      setStopErr(plainError(e))
+      return
+    }
     setStopping(null)
-    await call('share:revoke', { shareId: s.shareId }).catch(() => {})
     refresh()
   }
 
@@ -181,7 +188,7 @@ export default function Sharing ({ myName = '', onNamed, person }) {
         <div className='card' key={s.shareId}>
           <CardHead title={s.label || 'Someone'}>
             <RoundIcon icon={QrCode} label={'Invite ' + (s.label || 'them') + ' again'} onClick={() => setSheet({ mode: 'invite', share: s })} />
-            <RoundIcon icon={Trash} label={'Stop sharing with ' + (s.label || 'them')} tone='danger' onClick={() => setStopping(s)} />
+            <RoundIcon icon={Trash} label={'Stop sharing with ' + (s.label || 'them')} tone='danger' onClick={() => { setStopErr(''); setStopping(s) }} />
           </CardHead>
           <div className='muted'>{scopeWords(s)}</div>
           <div className='muted'>{s.viewer ? 'Has joined' : 'Has not joined yet'}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
@@ -209,6 +216,7 @@ export default function Sharing ({ myName = '', onNamed, person }) {
 
       <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop sharing with ' + (stopping?.label || 'them') + '?'}>
         <p style={{ textAlign: 'center' }}>They will not get any more updates. They keep what they already saw.</p>
+        {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
         <button className='btn danger solid' data-haptic='warn' onClick={stop}>Yes, stop sharing</button>
         <button className='btn secondary' onClick={() => setStopping(null)}>No, keep sharing</button>
       </BottomSheet>
