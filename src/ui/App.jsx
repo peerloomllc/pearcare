@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives } from '@phosphor-icons/react'
-import { call, on, haptic } from './ipc.js'
+import { call, on, haptic, plainError } from './ipc.js'
 import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
@@ -118,7 +118,7 @@ export default function App () {
       const st = await call('care:status', {})
       setStatus(st)
       return st
-    } catch (e) { setError(e.message); return null }
+    } catch (e) { setError(plainError(e, 'PearCare could not open. Close it and open it again.')); return null }
   }, [])
 
   useEffect(() => {
@@ -403,7 +403,7 @@ function Setup ({ step, steps, status, go, reload, onFollow, onLink }) {
         if (kind === 'self' && owner) await call('profile:update', { name: owner }).catch(() => {})
         await reload()
         go(stepsFor(steps, kind)[stepsFor(steps, kind).indexOf('who') + 1])
-      } catch (e) { setMsg(e.message) }
+      } catch (e) { setMsg(plainError(e)) }
       setBusy(false)
     }
     return (
@@ -677,7 +677,8 @@ function Today ({ status, open, reload, onSetUp }) {
       setList(occ)
       setPills(items.filter((i) => i.type === 'pill'))
       setChecks(items.filter((i) => i.type === 'check'))
-    } catch (e) { setList([]) }
+      setLoadErr(false)
+    } catch (e) { setLoadErr(true) }
     const n = await call('shell:notifications:status', {}).catch(() => ({ granted: true }))
     setNotifOk(!!n.granted)
     const a = await call('shell:alarms:status', {}).catch(() => ({ allowed: true }))
@@ -694,6 +695,8 @@ function Today ({ status, open, reload, onSetUp }) {
 
   // Why a tap did not stick, shown above the list until the next tap.
   const [markMsg, setMarkMsg] = useState(null)
+  // Today could not be read: say so instead of showing an empty day.
+  const [loadErr, setLoadErr] = useState(false)
   const mark = async (o, st) => {
     // A removed phone cannot save; bring the banner that says so into view.
     if (removedHere && !helped) {
@@ -785,8 +788,14 @@ function Today ({ status, open, reload, onSetUp }) {
         </div>
       )}
 
-      {list === null && <p className='muted'>Loading...</p>}
-      {list && list.length === 0 && (
+      {loadErr && (
+        <div className='banner' role='alert'>
+          PearCare could not load today's list.
+          <button className='btn secondary' style={{ marginTop: 12, marginBottom: 0 }} onClick={refresh}>Try again</button>
+        </div>
+      )}
+      {list === null && !loadErr && <p className='muted'>Loading...</p>}
+      {!loadErr && list && list.length === 0 && (
         <section className='note'>
           <p className='voice'>Nothing due today yet.</p>
           <span className='due'>{pet ? 'You can add their tasks below.' : helped || forOther ? 'You can add their pills below.' : 'Add your first pill below.'}</span>
@@ -878,23 +887,32 @@ function Today ({ status, open, reload, onSetUp }) {
 function DidIt ({ title, items, careId, onDone, onOpen }) {
   const [last, setLast] = useState(null) // { item, slot, date, time }
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
   const note = async (item) => {
     setBusy(true)
+    setErr('')
     const date = todayYmd()
     const time = nowTime()
-    const r = await call('log:did', { itemId: item.itemId, date, time, care: careId }).catch(() => null)
+    const r = await call('log:did', { itemId: item.itemId, date, time, care: careId }).catch((e) => ({ error: e }))
     setBusy(false)
-    if (r && r.ok) { setLast({ item, slot: r.slot, date, time }); onDone() }
+    if (r && r.ok) { setLast({ item, slot: r.slot, date, time }); onDone() } else setErr(item.name + ' was not noted. ' + plainError(r && r.error))
   }
   const undo = async () => {
     const l = last
+    setErr('')
+    try {
+      await call('log:mark', { date: l.date, itemId: l.item.itemId, slot: l.slot, status: null, care: careId })
+    } catch (e) {
+      setErr('Could not undo. ' + plainError(e))
+      return
+    }
     setLast(null)
-    await call('log:mark', { date: l.date, itemId: l.item.itemId, slot: l.slot, status: null, care: careId }).catch(() => {})
     onDone()
   }
   return (
     <>
       <h2>{title}</h2>
+      {err && <div className='banner' role='alert'>{err}</div>}
       {last && (
         <div className='banner' role='status'>
           {last.item.name} noted at {timeWords(last.time)}.
@@ -1078,7 +1096,7 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
       if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule: { times: t } })
       else await call('item:add', { type, name, detail, schedule: { times: t } })
         done()
-    } catch (e) { setMsg(e.message) }
+    } catch (e) { setMsg(plainError(e)) }
   }
 
   return (
@@ -1117,7 +1135,8 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
       {item && (
         <BottomSheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title={'Delete ' + item.name + '?'}>
           <p style={{ textAlign: 'center' }}>Its reminders stop.</p>
-          <button className='btn danger solid' data-haptic='warn' onClick={async () => { await call('item:delete', { itemId: item.itemId }).catch(() => {}); done() }}>Yes, delete it</button>
+          {msg && <p className='banner' role='alert'>{msg}</p>}
+          <button className='btn danger solid' data-haptic='warn' onClick={async () => { setMsg(''); try { await call('item:delete', { itemId: item.itemId }) } catch (e) { setMsg(plainError(e)); return } done() }}>Yes, delete it</button>
           <button className='btn secondary' onClick={() => setConfirmDelete(false)}>No, keep it</button>
         </BottomSheet>
       )}
@@ -1313,12 +1332,19 @@ function People ({ status, reload, part }) {
       await reload()
       call('shell:reminders:sync', {}).catch(() => {})
       setAdding(false)
-    } catch (e) { setMsg(e.message) }
+    } catch (e) { setMsg(plainError(e)) }
     setBusy(false)
   }
   const stop = async () => {
     setBusy(true)
-    await call('profile:archive', { care: cur.id }).catch((e) => setMsg(e.message))
+    setMsg('')
+    try {
+      await call('profile:archive', { care: cur.id })
+    } catch (e) {
+      setMsg(plainError(e))
+      setBusy(false)
+      return
+    }
     await reload()
     call('shell:reminders:sync', {}).catch(() => {})
     setBusy(false); setStopping(false)

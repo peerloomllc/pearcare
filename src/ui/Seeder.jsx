@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Trash } from '@phosphor-icons/react'
-import { call, on } from './ipc.js'
+import { call, on, plainError } from './ipc.js'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import Scanner from './Scanner.jsx'
 
@@ -53,6 +53,7 @@ export default function SeederSection () {
   const [link, setLink] = useState('')
   const [scanning, setScanning] = useState(false)
   const [stopping, setStopping] = useState(null)
+  const [stopErr, setStopErr] = useState('')
 
   const pair = async (text) => {
     setSheet('busy')
@@ -65,8 +66,14 @@ export default function SeederSection () {
   }
   const stop = async () => {
     const s = stopping
+    setStopErr('')
+    try {
+      await call('seeder:stop', { seederKey: s.seederKey })
+    } catch (e) {
+      setStopErr(plainError(e))
+      return
+    }
     setStopping(null)
-    await call('seeder:stop', { seederKey: s.seederKey }).catch(() => {})
     refresh()
   }
 
@@ -78,7 +85,7 @@ export default function SeederSection () {
       {(list || []).map((s) => (
         <div className='card' key={s.seederKey}>
           <CardHead title={'Seeder ' + s.seederKey.slice(0, 8)}>
-            <RoundIcon icon={Trash} label='Stop using this seeder' tone='danger' onClick={() => setStopping(s)} />
+            <RoundIcon icon={Trash} label='Stop using this seeder' tone='danger' onClick={() => { setStopErr(''); setStopping(s) }} />
           </CardHead>
           <div className='muted'>{s.paired ? 'Backs up your care logs' : 'Added on another of your phones'}</div>
         </div>
@@ -119,6 +126,7 @@ export default function SeederSection () {
 
       <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title='Stop using this seeder?'>
         <p style={{ textAlign: 'center' }}>Your phones stop backing up to it, and it is asked to delete what it holds in 7 days.</p>
+        {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
         <button className='btn danger solid' data-haptic='warn' onClick={stop}>Yes, stop using it</button>
         <button className='btn secondary' onClick={() => setStopping(null)}>No, keep it</button>
       </BottomSheet>

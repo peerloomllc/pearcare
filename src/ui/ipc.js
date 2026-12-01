@@ -47,7 +47,7 @@ export function call (method, args) {
   return new Promise((resolve, reject) => {
     const id = nextId++
     const ms = UNBOUNDED.has(method) ? 0 : SLOW.has(method) ? 150_000 : CALL_TIMEOUT_MS
-    const timer = ms > 0 ? setTimeout(() => { if (pending.delete(id)) reject(new Error(method + ' timed out')) }, ms) : null
+    const timer = ms > 0 ? setTimeout(() => { if (pending.delete(id)) reject(Object.assign(new Error('PearCare is taking too long. Try again in a moment.'), { method, timeout: true })) }, ms) : null
     pending.set(id, {
       resolve: (r) => { clearTimeout(timer); if (RESYNC_AFTER.has(method)) scheduleResync(); resolve(r) },
       reject: (e) => { clearTimeout(timer); reject(e) },
@@ -66,3 +66,15 @@ export function on (event, fn) {
 }
 
 export function haptic (kind = 'light') { call('shell:haptic', { kind }).catch(() => {}) }
+
+// One plain sentence for a failed call. Errors the worklet writes for people
+// are full sentences ("This invite is more than a day old. Ask them for a new
+// one.") and are shown as they are; anything else (a timeout, "unknown
+// profile", "the link is incomplete") becomes the fallback.
+export const TRY_AGAIN = 'PearCare could not do that. Try again in a moment.'
+export function plainError (e, fallback = TRY_AGAIN) {
+  const m = String((e && e.message) || '')
+  if (/^[A-Z][^]*[.!?]$/.test(m) && m.length < 200) return m
+  if (/link|invite/i.test(m)) return 'That link does not look right. Copy all of it and try again.'
+  return fallback
+}

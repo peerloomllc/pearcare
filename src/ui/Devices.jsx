@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Check, PencilSimple, Trash } from '@phosphor-icons/react'
-import { call, on, haptic } from './ipc.js'
+import { call, on, haptic, plainError } from './ipc.js'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
 import { QrImage } from './Sharing.jsx'
 import { MONO } from './theme.js'
@@ -73,7 +73,7 @@ function LinkSheet ({ onDone }) {
 
   const show = async () => {
     setMsg('')
-    try { setCode(await call('device:startPairing', {})) } catch (e) { setMsg(e.message) }
+    try { setCode(await call('device:startPairing', {})) } catch (e) { setMsg(plainError(e)) }
   }
 
   if (linked) {
@@ -140,7 +140,7 @@ export default function YourDevices ({ status, reload }) {
       setNote(res && res.personal && !res.personalMoved
         ? 'Removed. It can no longer change anything, but it can still receive new entries until your other devices have the newest PearCare. Update them, then remove it again.'
         : '')
-    } catch (e) { setMsg(e.message) }
+    } catch (e) { setMsg(plainError(e)) }
     setBusy(false)
     refresh()
   }
