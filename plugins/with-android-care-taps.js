@@ -26,6 +26,16 @@
 // alarms scheduled from now on name this subclass too; it inherits all of expo's
 // handling, so nothing else changes.
 //
+// Time zone changes (TODO audit 2026-11-30): reminders are fixed instants, so
+// after travel an 8:00 pill would ring at the old zone's 8:00 until PearCare is
+// opened. The same receiver also takes android.intent.action.TIMEZONE_CHANGED
+// (allowed for manifest receivers) and moves every pending 'occ:' reminder and
+// the 'keep:open' notice to the same clock time in the new zone (CareZone). One
+// that lands in the past is dropped, as the JS sync would. 'later:' repeats and
+// 'see:' viewer alerts keep their instant. The zone the reminders were made in
+// is kept in SharedPreferences: written on every schedule, on an app update and
+// after each move.
+//
 // Debug builds only: a file files/debug-later-ms (written with `adb shell run-as`)
 // shortens "Later" for testing. Release builds are not debuggable and always use
 // 10 minutes.
@@ -44,6 +54,24 @@ import expo.modules.notifications.service.NotificationsService
 
 ${HEADER}
 class PearCareNotificationsService : NotificationsService() {
+    override fun handleIntent(context: Context, intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_TIMEZONE_CHANGED -> {
+                try { CareZone.follow(context, getSchedulingDelegate(context)) } catch (e: Throwable) { android.util.Log.w("PearCare", "time zone move failed: " + e.message) }
+                return
+            }
+            // expo's own receiver sets the alarms up again after an update; here
+            // only note the zone, for phones updating from a build without it.
+            Intent.ACTION_MY_PACKAGE_REPLACED -> { CareZone.noteIfMissing(context); return }
+        }
+        super.handleIntent(context, intent)
+    }
+
+    override fun onScheduleNotification(context: Context, intent: Intent) {
+        super.onScheduleNotification(context, intent)
+        CareZone.note(context)
+    }
+
     override fun onReceiveNotificationResponse(context: Context, intent: Intent) {
         val response = try { NotificationsService.getNotificationResponseFromBroadcastIntent(intent) } catch (e: Throwable) { null }
         if (response != null) {
@@ -165,6 +193,68 @@ object CareTaps {
 }
 `
 
+const ZONE_KT = (pkg) => `package ${pkg}
+
+import android.content.Context
+import android.util.Log
+import expo.modules.notifications.notifications.model.NotificationRequest
+import expo.modules.notifications.notifications.triggers.DateTrigger
+import expo.modules.notifications.service.interfaces.SchedulingDelegate
+import java.util.Calendar
+import java.util.TimeZone
+
+${HEADER}
+object CareZone {
+    private const val PREFS = "pearcare-zone"
+    private const val KEY = "zone"
+    private val lock = Any()
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun note(ctx: Context) {
+        synchronized(lock) { prefs(ctx).edit().putString(KEY, TimeZone.getDefault().id).apply() }
+    }
+
+    fun noteIfMissing(ctx: Context) {
+        synchronized(lock) { if (prefs(ctx).getString(KEY, null) == null) prefs(ctx).edit().putString(KEY, TimeZone.getDefault().id).apply() }
+    }
+
+    // The same clock time and date in another zone. A time the new zone skips
+    // (a DST gap) moves forward, as Calendar does.
+    fun sameClock(ms: Long, from: TimeZone, to: TimeZone): Long {
+        val a = Calendar.getInstance(from).apply { timeInMillis = ms }
+        val b = Calendar.getInstance(to)
+        b.clear()
+        b.set(a.get(Calendar.YEAR), a.get(Calendar.MONTH), a.get(Calendar.DAY_OF_MONTH), a.get(Calendar.HOUR_OF_DAY), a.get(Calendar.MINUTE), a.get(Calendar.SECOND))
+        return b.timeInMillis
+    }
+
+    private fun follows(id: String) = id.startsWith("occ:") || id == "keep:open"
+
+    fun follow(ctx: Context, scheduling: SchedulingDelegate) {
+        synchronized(lock) {
+            val now = TimeZone.getDefault()
+            val was = prefs(ctx).getString(KEY, null)
+            if (was == null || was == now.id) { prefs(ctx).edit().putString(KEY, now.id).apply(); return }
+            val old = TimeZone.getTimeZone(was)
+            var moved = 0
+            var dropped = 0
+            for (req in scheduling.getAllScheduledNotifications()) {
+                if (!follows(req.identifier)) continue
+                val t = req.trigger as? DateTrigger ?: continue
+                val next = sameClock(t.timestamp, old, now)
+                if (next == t.timestamp) continue
+                if (next <= System.currentTimeMillis()) dropped++ else moved++
+                // expo drops a request whose time has passed.
+                scheduling.scheduleNotification(NotificationRequest(req.identifier, req.content, DateTrigger(t.channelId, next)))
+            }
+            prefs(ctx).edit().putString(KEY, now.id).apply()
+            Log.i("PearCare", "time zone " + was + " -> " + now.id + ": moved " + moved + ", dropped " + dropped)
+        }
+    }
+}
+`
+
 const MODULE_KT = (pkg) => `package ${pkg}
 
 import com.facebook.react.bridge.Promise
@@ -228,6 +318,7 @@ function withSource (config) {
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'PearCareNotificationsService.kt'), SERVICE_KT(pkg))
     fs.writeFileSync(path.join(dir, 'CareTaps.kt'), TAPS_KT(pkg))
+    fs.writeFileSync(path.join(dir, 'CareZone.kt'), ZONE_KT(pkg))
     fs.writeFileSync(path.join(dir, 'CareTapsModule.kt'), MODULE_KT(pkg))
     fs.writeFileSync(path.join(dir, 'CareTapsPackage.kt'), PACKAGE_KT(pkg))
     return cfg
@@ -258,6 +349,11 @@ function withReceiver (config) {
         'intent-filter': [{
           $: { 'android:priority': '0' },
           action: [{ $: { 'android:name': 'expo.modules.notifications.NOTIFICATION_EVENT' } }],
+        }, {
+          action: [
+            { $: { 'android:name': 'android.intent.action.TIMEZONE_CHANGED' } },
+            { $: { 'android:name': 'android.intent.action.MY_PACKAGE_REPLACED' } },
+          ],
         }],
       })
     }
