@@ -25,7 +25,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 - **Can help** - a helper can mark pills and tasks done from their own phone, once you approve them. You can stop it any time, and a helper can leave on their own
 - **Your own devices** - link a second phone or tablet and they stay in step
 - **Travel** - on Android, reminders keep their clock time when you change time zone
-- **Easy to read** - three text sizes and a light or dark look
+- **Easy to read** - four text sizes and a light or dark look
 - **No accounts** - your identity is a key pair made on your phone, not an email or phone number
 
 ---
