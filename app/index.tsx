@@ -24,7 +24,7 @@ import {
   setupNotifications, notificationsGranted, requestNotifications, exactAlarmStatus,
   openExactAlarmSettings, syncReminders, remindLater,
 } from '../lib/reminders'
-import { drainTaps, onTapQueued } from '../lib/taps'
+import { drainTaps, onTapQueued, clearTaps } from '../lib/taps'
 import { notifyHelpRequest } from '../lib/helpAlerts'
 import { syncKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
 
@@ -195,6 +195,9 @@ async function restartWorklet (): Promise<string | null> {
   _workletStarted = false
   _initError = null
   _initDone = false
+  // Settle every call still waiting on the old worklet, so a reminder sync or
+  // tap drain in flight finishes instead of hanging until the app is closed.
+  for (const resolve of [..._pending.values()]) { try { resolve({ error: 'PearCare was reset' }) } catch {} }
   _pending.clear()
   return startWorklet()
 }
@@ -522,6 +525,7 @@ export default function Shell () {
           try { await AsyncStorage.clear() } catch {}
           try { await Notifications.cancelAllScheduledNotificationsAsync() } catch {}
           try { await Notifications.dismissAllNotificationsAsync() } catch {}
+          try { await clearTaps() } catch {}
           reply(id, { ok: erased, filesGone, reason: w?.error || null })
           if (erased) {
             const err = await restartWorklet()

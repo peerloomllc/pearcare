@@ -460,3 +460,34 @@ test('the owner\'s name falls back to the Myself profile on a phone set up befor
   await engine.localDb.del('personal:pref:me').catch(() => {})
   assert.deepEqual(await call('me:get', {}), { name: 'Ann' })
 })
+
+// Last in this file: it leaves the worklet's remembered offset set.
+test('a tap for an item that is nowhere is refused, and shares follow the clock', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-methods-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('profile:create', { kind: 'self' })
+  await call('item:add', { type: 'pill', name: 'Heart pill', schedule: { times: ['08:00'] } })
+
+  // A notification tap (no care) for an item deleted elsewhere: not filed
+  // under the profile shown.
+  await assert.rejects(call('log:mark', { date: '20261128', itemId: 'ab'.repeat(16), slot: '0800', status: 'done' }), /no such item/)
+  await assert.rejects(call('log:did', { date: '20261128', time: '08:05', itemId: 'ab'.repeat(16) }), /no such item/)
+
+  // The screen last spoke on an old date, with its offset. A refresh later
+  // with no date (the worklet alone, overnight) writes today's real day: row.
+  const share = await call('share:create', { scope: 'pills', label: 'Anna', date: '20200101', tz: 0 })
+  await call('share:refresh', {})
+  const now = new Date()
+  const today = String(now.getUTCFullYear()) + String(now.getUTCMonth() + 1).padStart(2, '0') + String(now.getUTCDate()).padStart(2, '0')
+  const vb = engine.bases.get(share.shareId)
+  assert.ok((await vb.view.get('day:' + today))?.value, 'day:' + today + ' written from the clock')
+})

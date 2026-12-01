@@ -105,7 +105,7 @@ export function NewShare ({ myName, onNamed, onMade, person }) {
     setBusy(true)
     try {
       if (askName) { await call('profile:update', { name: me.trim() }); onNamed && onNamed() }
-      const r = await call('share:create', { scope, names: scope === 'daily' && names, alerts: alerts ? { graceMinutes: 120 } : null, label, date: todayYmd() })
+      const r = await call('share:create', { scope, names: scope === 'daily' && names, alerts: alerts ? { graceMinutes: 120 } : null, label, date: todayYmd(), tz: new Date().getTimezoneOffset() })
       onMade(r)
     } catch (e) { setMsg(plainError(e)) }
     setBusy(false)
