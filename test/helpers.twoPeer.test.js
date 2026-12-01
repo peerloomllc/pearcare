@@ -229,9 +229,11 @@ test('a helper asks with a link, waits, is approved by the owner and helps; reus
   assert.equal(await O.call('raw:get', { groupId: res.movedTo, key }), null)
   assert.equal(H.engine.bases.get(res.movedTo), undefined)
   // Rose's log came along.
-  const t2 = await O.call('today:get', { date: DATE })
-  assert.equal(t2[0].name, 'Heart pill (small)')
-  assert.equal(t2[0].status, 'skipped')
+  // Find the 8:00 pill by its slot: the 'x' row above sorts by the clock time
+  // the test runs at, so before 8:00 it comes first.
+  const pill = (await O.call('today:get', { date: DATE })).find((o) => o.slot === '0800')
+  assert.equal(pill.name, 'Heart pill (small)')
+  assert.equal(pill.status, 'skipped')
 })
 
 function strip (row) { const { sig, signer, updatedAt, v, ...keep } = row; return keep }
