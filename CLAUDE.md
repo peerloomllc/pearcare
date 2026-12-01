@@ -112,7 +112,10 @@ iPhone invite links open the app when built with `PEARCARE_ASSOCIATED_DOMAINS=1`
   `src/ui/Characters.jsx`): your name, who, their name, tour, stage or voice,
   notifications, alarms, share the care, all set.
 
-- Opt-in PeerLoom Seeder (`src/seeders.js`, Settings > Seeder in
+- The blind relay (`src/relay.js`, PearList's): direct first, the relay only
+  after the punch fails, "Connect anywhere" switch (device-local, on by default).
+  Proposal 2026-11-30.
+- Opt-in PeerLoom Seeder (`src/seeders.js`, Settings > Connection in
   `src/ui/Seeder.jsx`): personal row `seeders`, profile.seeders for helpers,
   per-viewer `seeder` on the `view:` row. DECISIONS 2026-11-30.
 

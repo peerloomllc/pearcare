@@ -1242,7 +1242,7 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
       )}
 
       {own && (
-        <Collapsible title='Seeder' icon={HardDrives} {...sec('seeder')}>
+        <Collapsible title='Connection' icon={HardDrives} {...sec('connection')}>
           <SeederSection />
         </Collapsible>
       )}

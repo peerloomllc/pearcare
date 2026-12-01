@@ -39,8 +39,22 @@ try {
   mark('autobase:appendSpinFix', { applied: fixed })
 } catch (e) { mark('autobase:appendSpinFix', { applied: false, err: (e && e.message) || String(e) }) }
 
+const Hyperswarm = require('hyperswarm')
+const relay = require('./relay')
+
 const engine = createGroupEngine({
   mark,
+  // The relay backstop (proposals/2026-11-30-blind-relay-adoption.md, as in
+  // PearList): direct first always, the relay only after the punch fails, and
+  // only while "Connect anywhere" is on. relayThrough is read on every dial.
+  // createSwarm is sync, so the switch is read in the background; until then
+  // nothing is relayed.
+  createSwarm: ({ keyPair }) => {
+    relay.hydrate(engine.localDb).catch(() => {})
+    const swarm = new Hyperswarm({ keyPair, relayThrough: relay.swarmRelayThrough })
+    swarm.dht = relay.relayingDht(swarm.dht)
+    return swarm
+  },
   appId: 'pearcare',
   applyOps: applyCareOp,
   methods: careMethods,

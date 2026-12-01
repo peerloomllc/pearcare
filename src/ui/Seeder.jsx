@@ -1,4 +1,5 @@
-// Settings > Seeder: the opt-in PeerLoom Seeder (wire protocol section 9,
+// Settings > Connection: "Connect anywhere" (the relay switch,
+// proposals/2026-11-30-blind-relay-adoption.md) and the opt-in PeerLoom Seeder (wire protocol section 9,
 // src/seeders.js; same flow as PearPetal's). Off until the person adds one:
 // a plain warning first (with the switch for showing PearCare's name), then
 // the seeder's QR code or its link. Each seeder can be stopped (it is asked to
@@ -29,6 +30,22 @@ function errorWords (e) {
   return 'Could not reach the seeder. Check it is on and showing its code, then try again.'
 }
 
+// "Connect anywhere": on by default. Off means direct connections only.
+function ConnectAnywhere () {
+  const [useRelay, setUseRelay] = useState(null)
+  useEffect(() => { call('relay:get', {}).then((r) => setUseRelay(!!r?.useRelay)).catch(() => setUseRelay(true)) }, [])
+  const flip = async () => { const next = !useRelay; setUseRelay(next); await call('relay:set', { on: next }).catch(() => {}) }
+  return (
+    <>
+      <div className='toggle-row'>
+        <span>Connect anywhere</span>
+        <Toggle on={!!useRelay} onChange={flip} label='Connect anywhere' disabled={useRelay === null} />
+      </div>
+      <p className='muted'>Your phones normally connect straight to each other. Some networks block that, and then nothing reaches your family or helpers. With this on, PearCare sends the locked data through a PeerLoom relay instead. The relay cannot read anything and keeps nothing. It only sees that two devices are talking and how much data passed. With this off, your phones only connect directly.</p>
+    </>
+  )
+}
+
 export default function SeederSection () {
   const [list, refresh] = useSeeders()
   const [sheet, setSheet] = useState(null) // null | 'warn' | 'busy' | { done } | { error }
@@ -55,6 +72,8 @@ export default function SeederSection () {
 
   return (
     <>
+      <ConnectAnywhere />
+      <label>Seeder</label>
       <p className='muted'>A PeerLoom Seeder is a small computer that stays on, run by you or someone you trust. It keeps a locked copy of your care logs, so helpers and family get updates while your phone is off. Off unless you add one.</p>
       {(list || []).map((s) => (
         <div className='card' key={s.seederKey}>
