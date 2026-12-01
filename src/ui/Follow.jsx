@@ -257,7 +257,7 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
             if (looksLikeLink(txt)) { setMsg(''); setStep(isPairText(txt) ? 'pair' : 'name') } else setMsg('That QR code is not a PearCare invite.')
           }} />
           <label htmlFor='seelink'>{mode === 'pair' ? 'Or paste the link' : 'Their link'}</label>
-          <textarea id='seelink' rows={4} value={link} autoComplete='off' autoCapitalize='off' spellCheck={false} placeholder={mode === 'pair' ? 'pearcare://pair?...' : LINK_HINT} onChange={(e) => setLink(e.target.value)} style={{ boxSizing: 'border-box', fontSize: 18, wordBreak: 'break-all', resize: 'none' }} />
+          <textarea id='seelink' rows={4} value={link} autoComplete='off' autoCapitalize='off' spellCheck={false} placeholder={mode === 'pair' ? 'pearcare://pair?...' : LINK_HINT} onChange={(e) => setLink(e.target.value)} style={{ boxSizing: 'border-box', fontSize: 19, wordBreak: 'break-all', resize: 'none' }} />
         </>
       )}
       {step === 'pair' && (

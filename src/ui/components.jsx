@@ -40,7 +40,7 @@ export function TabBar ({ active, onChange, home = 'today' }) {
         return (
           <button key={key} onClick={() => onChange(key)} aria-current={on ? 'page' : undefined} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, minHeight: 68, padding: `${sp.sm}px 0`, border: 'none', background: 'none', cursor: 'pointer', color: on ? c.primary : c.text.secondary }}>
             <Icon size={28} weight={on ? 'fill' : 'regular'} />
-            <span style={{ fontSize: 17, fontWeight: on ? 700 : 500 }}>{label}</span>
+            <span style={{ fontSize: 19, fontWeight: on ? 700 : 500 }}>{label}</span>
           </button>
         )
       })}
@@ -168,7 +168,8 @@ export function Collapsible ({ title, icon: Icon, open, onToggle, maxHeight = 60
         </span>
         <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0, transition: 'transform 0.3s', transform: open ? 'rotate(90deg)' : 'rotate(0deg)' }} />
       </button>
-      <div style={{ maxHeight: open ? maxHeight : 0, overflow: 'hidden', transition: 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)' }}>
+      {/* Closed: hidden from screen readers and keyboard focus too, not only from view. */}
+      <div aria-hidden={!open} inert={!open} style={{ maxHeight: open ? maxHeight : 0, overflow: 'hidden', transition: 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)' }}>
         <div style={{ padding: '0 18px 16px' }}>{children}</div>
       </div>
     </div>

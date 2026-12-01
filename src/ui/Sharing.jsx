@@ -140,6 +140,7 @@ export function NewShare ({ myName, onNamed, onMade, person, kind }) {
       {scopesFor(person, kind).map((s) => (
         <button key={s.id} className={'choice' + (scope === s.id ? ' on' : '')} role='radio' aria-checked={scope === s.id} onClick={() => setScope(s.id)}>
           <span className='body'>{s.label}<span className='sub'>{s.sample}</span></span>
+          {scope === s.id && <Check size={28} weight='bold' aria-hidden='true' />}
         </button>
       ))}
       {scope === 'daily' && (

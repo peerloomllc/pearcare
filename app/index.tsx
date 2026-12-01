@@ -48,8 +48,10 @@ const TEXT_SIZE_AUTO_KEY = 'pearcare:textSizeAuto'
 // 80 is the size of the suite's other apps; 100 up is for an older person
 // looking after themselves. Until the person picks one, the UI applies a
 // default by profile without storing it (shell:textSize:set with auto).
-const TEXT_SIZES = [80, 100, 120, 140]
-const cleanTextSize = (n: any) => (TEXT_SIZES.includes(Number(n)) ? Number(n) : 100)
+// Small was 80% until 2026-11-30; it took secondary text under DESIGN.md's
+// 17px floor, so it is now 90% and a stored 80 reads as 90.
+const TEXT_SIZES = [90, 100, 120, 140]
+const cleanTextSize = (n: any) => (Number(n) === 80 ? 90 : TEXT_SIZES.includes(Number(n)) ? Number(n) : 100)
 async function loadTextSize (): Promise<number> {
   try { return cleanTextSize((await AsyncStorage.getItem(TEXT_SIZE_KEY)) ?? (await AsyncStorage.getItem(TEXT_SIZE_AUTO_KEY))) } catch { return 100 }
 }
