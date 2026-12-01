@@ -1,10 +1,16 @@
 // Shell-side reminder scheduling (wire protocol section 7, spikes/reminders).
 //
 // The worklet holds the plan; this file turns it into OS one-shot notifications.
-// It keeps a ROLLING WINDOW: the next few days of occurrences, at most
-// MAX_PENDING in all, because iOS keeps only the next 64 pending notifications
-// per app. It runs again after every plan or log change and on every app open,
-// so the window keeps moving forward.
+// It keeps a ROLLING WINDOW of occurrences. iOS keeps only the next 64 pending
+// notifications per app, so there it is 3 days and at most 60; Android allows
+// about 500 alarms per app, so there it is 14 days and at most 400. It runs again
+// after every plan or log change and on every app open, so the window keeps
+// moving forward. Native Took it / Later never run this code, so someone who
+// only answers from notifications would run out: a last 'keep:open'
+// notification, just after the last scheduled reminder, asks them to open
+// PearCare (audit 2026-11-30). Each run changes only what differs, so a pending
+// reminder is never cancelled and scheduled again (a late Android alarm would
+// otherwise be lost).
 //
 // Every occurrence's notification id is 'occ:{yyyymmdd}:{itemId}:{slot}', so it
 // can be cancelled by the occurrence it belongs to. A "Later" repeat is
@@ -24,10 +30,14 @@ import { syncFollowAlerts } from './followAlerts'
 const schedule = require('../src/schedule')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const voices = require('../src/voices')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { MAX_ALERTS } = require('../src/followAlerts')
 
 export const CHANNEL_ID = 'reminders'
-const WINDOW_DAYS = 3
-const MAX_PENDING = 60
+const WINDOW_DAYS = Platform.OS === 'android' ? 14 : 3
+const MAX_PENDING = Platform.OS === 'android' ? 400 : 60
+const KEEP_OPEN_ID = 'keep:open'
+const KEEP_OPEN_TEXT = 'Open PearCare so your reminders keep coming.'
 
 type Call = (method: string, args?: any) => Promise<any>
 
@@ -120,10 +130,6 @@ export function syncReminders (call: Call): Promise<any> {
 
 async function syncOnce (call: Call) {
   if (!(await notificationsGranted())) return { scheduled: 0, reason: 'notifications off' }
-  let seeCount = 0
-  try { seeCount = await syncFollowAlerts(call, CHANNEL_ID) } catch (e: any) {
-    console.warn('[reminders] follow alerts failed: ' + (e?.message ?? String(e)))
-  }
   const now = Date.now()
   const res = await call('plan:get', { from: schedule.ymdOf(now), days: WINDOW_DAYS })
   if (res?.error) return { error: res.error }
@@ -131,15 +137,29 @@ async function syncOnce (call: Call) {
   const status: Record<string, string> = plan?.status || {}
   const answered = (occId: string) => !!status['log:' + occId.slice('occ:'.length)]
 
+  // Room first: the window this run wants, before the viewer alerts go in, so
+  // iOS (64 at most) never holds more than it keeps and drops some silently.
   const pending = await Notifications.getAllScheduledNotificationsAsync()
   let laterCount = 0
+  const kept = new Map<string, any>()
   for (const n of pending) {
     const id = n.identifier
-    if (id.startsWith('occ:')) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
+    if (id.startsWith('occ:')) kept.set(id, n)
     else if (id.startsWith('later:')) {
       if (answered(id.slice('later:'.length))) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
       else laterCount++
     }
+  }
+  const SEE_ROOM: number = MAX_ALERTS // the most viewer alerts src/followAlerts.js schedules
+  const window = schedule.planWindow(plan?.items || [], { now, days: WINDOW_DAYS, limit: Math.max(0, MAX_PENDING - 1 - laterCount - SEE_ROOM), status })
+  const wanted = new Set(window.map((o: any) => o.id))
+  for (const [id] of kept) {
+    if (!wanted.has(id)) { await Notifications.cancelScheduledNotificationAsync(id).catch(() => {}); kept.delete(id) }
+  }
+
+  let seeCount = 0
+  try { seeCount = await syncFollowAlerts(call, CHANNEL_ID) } catch (e: any) {
+    console.warn('[reminders] follow alerts failed: ' + (e?.message ?? String(e)))
   }
   // A reminder already on screen for something now marked goes away too.
   try {
@@ -149,14 +169,18 @@ async function syncOnce (call: Call) {
     }
   } catch {}
 
-  const window = schedule.planWindow(plan?.items || [], { now, days: WINDOW_DAYS, limit: Math.max(0, MAX_PENDING - laterCount - seeCount), status })
   let scheduled = 0
+  let unchanged = 0
   let failed = 0
   for (const o of window) {
+    const content = contentFor(o, plan)
+    const have = kept.get(o.id)?.content
+    if (have && have.data?.at === o.at && have.title === content.title && have.body === content.body) { unchanged++; continue }
     try {
+      if (have) await Notifications.cancelScheduledNotificationAsync(o.id).catch(() => {})
       await Notifications.scheduleNotificationAsync({
         identifier: o.id,
-        content: contentFor(o, plan),
+        content,
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: o.at, channelId: CHANNEL_ID },
       })
       scheduled++
@@ -165,8 +189,29 @@ async function syncOnce (call: Call) {
       console.warn('[reminders] schedule failed ' + o.id + ': ' + (e?.message ?? String(e)))
     }
   }
-  console.warn('[reminders] items=' + (plan?.items || []).length + ' window=' + window.length + ' scheduled=' + scheduled + ' failed=' + failed + ' later=' + laterCount + ' see=' + seeCount)
-  return { scheduled, failed, later: laterCount, see: seeCount }
+  const keepOpenAt = await syncKeepOpen(window)
+  console.warn('[reminders] items=' + (plan?.items || []).length + ' window=' + window.length + ' scheduled=' + scheduled + ' unchanged=' + unchanged + ' failed=' + failed + ' later=' + laterCount + ' see=' + seeCount + ' keepOpen=' + (keepOpenAt ? new Date(keepOpenAt).toISOString() : 'none'))
+  return { scheduled, unchanged, failed, later: laterCount, see: seeCount, keepOpenAt }
+}
+
+// The last notice: a minute after the last reminder this phone has scheduled.
+// Every sync moves it on, so it only fires when PearCare has not been opened
+// for the whole window. None when nothing is scheduled.
+async function syncKeepOpen (window: any[]): Promise<number | null> {
+  await Notifications.cancelScheduledNotificationAsync(KEEP_OPEN_ID).catch(() => {})
+  if (!window.length) return null
+  const at = window[window.length - 1].at + 60 * 1000
+  try {
+    await Notifications.scheduleNotificationAsync({
+      identifier: KEEP_OPEN_ID,
+      content: { title: 'PearCare', body: KEEP_OPEN_TEXT, sound: 'default', data: { keepOpen: true } },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
+    })
+    return at
+  } catch (e: any) {
+    console.warn('[reminders] keep-open notice failed: ' + (e?.message ?? String(e)))
+    return null
+  }
 }
 
 // "Later" from the Today screen: the same repeat the notification's Later
