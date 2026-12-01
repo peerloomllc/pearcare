@@ -357,6 +357,12 @@ test('one phone, two profiles: own pills plus Mum, each with its own log, shares
   assert.deepEqual((await call('plan:get', { from: '20261201', days: 1 })).items.map((i) => i.name), ['Vitamin D'])
   const mumRow = (await engine.localDb.get('personal:profile:' + mum.profileId)).value
   assert.equal(mumRow.archived, true)
+  // Closed on this phone too, and not reopened on the next start.
+  assert.ok(mumRow.groupId)
+  // Booleans only: a failed assert prints its values, and an open base is a
+  // huge object graph (printing it ran the machine out of memory once).
+  assert.equal(engine.bases.has(mumRow.groupId), false, 'archived care base closed')
+  assert.equal((await engine.localDb.get('groups:joined:' + mumRow.groupId)) === null, true, 'not rejoined on start')
   const shares = (await deviceLink.listPersonal(engine.localDb, 'view:' + mum.profileId + ':')).filter((x) => x.shareId === sh2.shareId)
   assert.equal(shares[0].revoked, true)
   await assert.rejects(call('profile:archive', { care: me.profileId }), /only profile/)

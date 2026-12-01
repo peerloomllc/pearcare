@@ -544,6 +544,13 @@ const methods = {
     }
     const { sig, pubkey, updatedAt, v, ...keep } = row
     await putPersonal(ctx, 'profile', 'profile:' + row.profileId, signPersonal(ctx, { ...keep, archived: true, archivedAt: Date.now() }))
+    // Close it here too. Other own devices drop it through dropStale, but this
+    // phone may have made the base itself (no local:ownbase: key), and with
+    // groups:joined: left it reopened, announced and replicated on every start
+    // (audit 2026-11-30). Its blocks stay on disk; nothing is deleted.
+    await ctx.localDb.del('local:ownbase:' + row.groupId).catch(() => {})
+    await ctx.localDb.del('groups:joined:' + row.groupId).catch(() => {})
+    await ctx.destroyGroup(row.groupId).catch(() => {})
     return { ok: true }
   },
 
