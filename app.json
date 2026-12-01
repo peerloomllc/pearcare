@@ -2,7 +2,7 @@
   "expo": {
     "name": "PearCare",
     "slug": "pearcare",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "newArchEnabled": true,
     "orientation": "portrait",
     "scheme": "pearcare",
@@ -10,15 +10,17 @@
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "com.peerloom.pearcare",
-      "associatedDomains": ["applinks:peerloomllc.com"],
-      "buildNumber": "1",
+      "associatedDomains": [
+        "applinks:peerloomllc.com"
+      ],
+      "buildNumber": "3",
       "infoPlist": {
         "NSCameraUsageDescription": "Used only to scan a PearCare invite QR code. Nothing is recorded or sent."
       }
     },
     "android": {
       "package": "com.peerloom.pearcare",
-      "versionCode": 100,
+      "versionCode": 1000000,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "monochromeImage": "./assets/images/monochrome-icon.png",
