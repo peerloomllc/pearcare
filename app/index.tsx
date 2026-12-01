@@ -204,15 +204,29 @@ function errorHtml (err: string) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /></head><body style="margin:0;background:${BG};color:#2a2620;font:20px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:32px 24px"><h2 style="font-size:26px;margin:0 0 12px">PearCare could not start</h2><p>Your information is still on this phone. Close the app completely and open it again. If it keeps happening, send us the text below.</p><pre style="white-space:pre-wrap;word-break:break-word;background:#eee;border-radius:12px;padding:12px;font:13px/1.5 ui-monospace,monospace">${escapeHtml(err)}</pre></body></html>`
 }
 
-function buildHtml (jsBundle: string, bg: string, textSize = 100) {
+function buildHtml (jsBundle: string, bg: string, textSize = 100, scene: number | null = null) {
   const platform = JSON.stringify(Platform.OS)
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${textSize}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+  const shot = scene != null ? `window.__PEARCARE_SCREENSHOT_SCENE=${scene};` : ''
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${textSize}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};${shot}</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
 }
-async function loadUiHtml (bg: string, textSize = 100) {
+async function loadUiHtml (bg: string, textSize = 100, scene: number | null = null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
   await asset.downloadAsync()
   const js = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.UTF8 })
-  return buildHtml(js, bg, textSize)
+  return buildHtml(js, bg, textSize, scene)
+}
+
+// Store screenshot mode (src/ui/screenshot-fixtures.js): a file named
+// screenshot-scene in the documents folder holds a scene number. Only the
+// capture scripts write it, through `adb shell run-as` (debug builds only) or
+// `xcrun simctl` (Simulator). The UI then runs on canned data, and the shell
+// starts no worklet and asks for no permission.
+async function readScreenshotScene (): Promise<number | null> {
+  try {
+    const txt = await FileSystem.readAsStringAsync(FileSystem.documentDirectory + 'screenshot-scene')
+    const n = parseInt(String(txt).trim(), 10)
+    return Number.isInteger(n) ? n : null
+  } catch { return null }
 }
 
 const call = (method: string, args?: any) => callRaw(method, args)
@@ -301,6 +315,12 @@ export default function Shell () {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
+      const scene = await readScreenshotScene()
+      if (scene != null) {
+        themeRef.current = 'light'
+        if (!cancelled) { setThemeState('light'); setHtml(await loadUiHtml(PAPER.light, 100, scene)) }
+        return
+      }
       const bootTheme = await loadShellTheme()
       const bootText = await loadTextSize()
       if (!cancelled) { themeRef.current = bootTheme; setThemeState(bootTheme); setTextSize(bootText) }

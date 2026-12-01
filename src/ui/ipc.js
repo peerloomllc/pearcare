@@ -2,6 +2,12 @@
 // posts { id, method, args } through ReactNativeWebView; the shell answers with
 // window.__pearResponse and pushes events with window.__pearEvent.
 
+import { SCREENSHOT_SCENE, screenshotCall, installScreenshotEnv } from './screenshot-fixtures.js'
+
+// Store screenshot mode (see screenshot-fixtures.js): canned answers instead
+// of the shell and worklet.
+if (SCREENSHOT_SCENE != null) installScreenshotEnv()
+
 const pending = new Map()
 let nextId = 1
 const listeners = new Map()
@@ -36,6 +42,7 @@ const SLOW = new Set(['profile:create', 'care:status', 'help:remove'])
 const UNBOUNDED = new Set(['shell:notifications:request', 'shell:alarms:open'])
 
 export function call (method, args) {
+  if (SCREENSHOT_SCENE != null) return screenshotCall(method, args || {})
   if (typeof window === 'undefined' || !window.ReactNativeWebView) return Promise.reject(new Error('not running inside the app'))
   return new Promise((resolve, reject) => {
     const id = nextId++

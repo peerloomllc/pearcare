@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives } from '@phosphor-icons/react'
 import { call, on, haptic } from './ipc.js'
+import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import Sharing from './Sharing.jsx'
@@ -128,6 +129,8 @@ export default function App () {
       ])
       if (!st) return
       setSteps(setupSteps({ platform: window.__pearPlatform, alarms }))
+      // Store screenshot mode opens the scene's screen (screenshot-fixtures.js).
+      if (SCREENSHOT_ROUTE) { setScreen(SCREENSHOT_ROUTE); return }
       const start = startScreen({ hasProfile: st.hasProfile, stored: store.get(SETUP_KEY), following: st.following || 0, helping: st.helping || 0 })
       // Opened from a "Can see" link: the join screen first, with it filled in.
       const link = (await call('shell:link:take', {}).catch(() => null))?.url
