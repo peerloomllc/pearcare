@@ -5,7 +5,7 @@
   remove them after they come back.
 - **Tier:** T3 (security, a message on the `pearcare/help/1` channel; no care
   base or personal base row changes).
-- **Status:** draft, waiting for Tim.
+- **Status:** approved by Tim 2026-11-30 (PR #92), all three parts.
 
 ## Today
 
@@ -74,6 +74,6 @@ the same build, so there is no shim. A `left` without `inv` and an unsigned
 Revert. Nothing stored changes shape, so phones on either build keep working
 with each other except for the leave message itself.
 
-## Open for Tim
+## Decided (Tim, 2026-11-30)
 
-- Include part 3 (signed `leftOk`) now, or leave it for later?
+- Part 3 (signed `leftOk`) is built with parts 1 and 2.
