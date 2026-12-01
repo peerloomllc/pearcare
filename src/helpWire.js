@@ -63,17 +63,32 @@ function validRequest (req, groupId, now = Date.now()) {
 }
 
 // A helper leaving on their own phone tells the owner over the help channel:
-//   left    { type: 'helpLeft', groupId, pubkey, ts, v: 1, sig }  signed by the helper
-//   leftOk  { t: 'leftOk', groupId }  from an owner device, so the helper can drop the base
-function signLeft ({ groupId, ts = Date.now() }, identity, pubkeyHex) {
-  return signValue({ type: 'helpLeft', groupId, pubkey: pubkeyHex, ts, v: 1 }, identity.secretKey)
+//   left  { type: 'helpLeft', groupId, inv, pubkey, ts, v: 1, sig }  signed by the helper
+//   ok    { type: 'helpLeftOk', groupId, inv, pubkey, ts, v: 1, sig }  signed by an owner
+//         device (sent as { t: 'leftOk', ok }), so the helper can drop the base
+// `inv` is the invite the helper was admitted through. The owner acts only if
+// it is the one on the helper's member row, so a kept copy cannot remove them
+// after they come back with a new invite (proposals/2026-11-30-left-message-replay.md).
+function signLeft ({ groupId, inv, ts = Date.now() }, identity, pubkeyHex) {
+  return signValue({ type: 'helpLeft', groupId, inv, pubkey: pubkeyHex, ts, v: 1 }, identity.secretKey)
 }
 function validLeft (left, groupId, now = Date.now()) {
   return !!(left && typeof left === 'object' &&
     left.type === 'helpLeft' && left.v === 1 &&
-    left.groupId === groupId && isHex64(left.pubkey) &&
+    left.groupId === groupId && isHex32(left.inv) && isHex64(left.pubkey) &&
     typeof left.ts === 'number' && left.ts <= now + FUTURE_TOLERANCE_MS &&
     verifyValue(left))
+}
+function signLeftOk ({ groupId, inv, ts = Date.now() }, identity, pubkeyHex) {
+  return signValue({ type: 'helpLeftOk', groupId, inv, pubkey: pubkeyHex, ts, v: 1 }, identity.secretKey)
+}
+// A well formed answer to this helper's left. The caller checks that `pubkey`
+// is an owner of the care base.
+function validLeftOk (ok, groupId, inv) {
+  return !!(ok && typeof ok === 'object' &&
+    ok.type === 'helpLeftOk' && ok.v === 1 &&
+    ok.groupId === groupId && isHex32(inv) && ok.inv === inv && isHex64(ok.pubkey) &&
+    typeof ok.ts === 'number' && verifyValue(ok))
 }
 
 function signAnswer ({ groupId, inv, state, ts = Date.now() }, identity, pubkeyHex) {
@@ -157,6 +172,8 @@ module.exports = {
   validRequest,
   signLeft,
   validLeft,
+  signLeftOk,
+  validLeftOk,
   signAnswer,
   validAnswer,
   decideRequest,

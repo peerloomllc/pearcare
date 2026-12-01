@@ -2,6 +2,23 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-30 - A helper's left message is bound to their admission; leftOk is signed
+Tier: T3 (proposals/2026-11-30-left-message-replay.md, PR #92)
+Context: the signed `left` named no invite, `leftOk` was unsigned, and a
+helper sends `left` to every peer on the care base, other helpers included.
+Choice: `left` carries `inv` and the owner acts only if it is the `inv` on the
+helper's member row. `leftOk` is `{ t, ok }` with `ok` signed by an owner
+device for that `inv`; the helper drops its copy only if the signer is an
+owner member (or the device that made the link). A new link for a care base
+this phone is still leaving is refused until the leave finishes. The first
+draft cleared the leave on join instead; that would have let a kept `left`
+remove a helper who rejoined before the owner heard, because no new admission
+reaches the owner in that case. With the leave always finishing, the owner
+moves to a fresh care base and an old `left` names a base no longer in use.
+Consequence: a `left` without `inv` and the old unsigned `leftOk` are ignored;
+no compat shim, since nothing is released. A leaving marker from an older
+build (no `inv`) is dropped.
+
 ## 2026-11-30 - Opt-in PeerLoom Seeder, ported from PearPetal
 Tier: T2 (builds wire protocol section 9 as approved; two additive fields)
 Context: section 9 planned the seeder from the start; nothing was built.

@@ -137,16 +137,28 @@ test('a reminder on a helper phone names the person and uses no voice', () => {
   }
 })
 
-test('signLeft / validLeft: signed by the helper, bound to the base', () => {
+test('signLeft / validLeft: signed by the helper, bound to the base and the invite', () => {
   const sodium = require('sodium-universal')
   const pk = Buffer.alloc(32); const sk = Buffer.alloc(64)
   sodium.crypto_sign_keypair(pk, sk)
   const pub = pk.toString('hex')
   const hwm = require('../src/helpWire')
-  const left = hwm.signLeft({ groupId: 'g1' }, { secretKey: sk }, pub)
+  const INV = 'ab'.repeat(16)
+  const left = hwm.signLeft({ groupId: 'g1', inv: INV }, { secretKey: sk }, pub)
   assert.equal(hwm.validLeft(left, 'g1'), true)
+  assert.equal(left.inv, INV)
   assert.equal(hwm.validLeft(left, 'g2'), false, 'another base')
+  assert.equal(hwm.validLeft({ ...left, inv: 'cd'.repeat(16) }, 'g1'), false, 'inv changed after signing')
+  assert.equal(hwm.validLeft(hwm.signLeft({ groupId: 'g1' }, { secretKey: sk }, pub), 'g1'), false, 'no inv')
   assert.equal(hwm.validLeft({ ...left, pubkey: '0'.repeat(64) }, 'g1'), false, 'not their signature')
   assert.equal(hwm.validLeft({ ...left, ts: Date.now() + 3600000 }, 'g1'), false, 'from the future')
+
+  const ok = hwm.signLeftOk({ groupId: 'g1', inv: INV }, { secretKey: sk }, pub)
+  assert.equal(hwm.validLeftOk(ok, 'g1', INV), true)
+  assert.equal(hwm.validLeftOk(ok, 'g2', INV), false, 'another base')
+  assert.equal(hwm.validLeftOk(ok, 'g1', 'cd'.repeat(16)), false, 'another invite')
+  assert.equal(hwm.validLeftOk(ok, 'g1', undefined), false, 'no invite to match')
+  assert.equal(hwm.validLeftOk({ ...ok, pubkey: '0'.repeat(64) }, 'g1', INV), false, 'not their signature')
+  assert.equal(hwm.validLeftOk({ t: 'leftOk', groupId: 'g1' }, 'g1', INV), false, 'the old unsigned shape')
   assert.equal(hwm.inviteView({ state: 'left' }), 'left')
 })

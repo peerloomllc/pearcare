@@ -26,10 +26,11 @@ Problems:
    matches them and removes them.
    Once an owner handles a `left`, the profile moves to a fresh care base, so
    the old `groupId` no longer matches. That keeps the window narrow.
-2. **Rejoining undoes itself.** `help:join` does not clear the local
-   `local:helpLeaving:` marker, so a helper who leaves and joins the same care
-   base again keeps sending `left` from their own phone. Problem 1 only
-   becomes reachable once this is fixed, which is why both go together.
+2. **Rejoining.** `help:join` does not look at the local `local:helpLeaving:`
+   marker. Today that is what keeps the window shut: the helper's own phone
+   keeps sending `left` and the leave finishes anyway. Clearing the marker on
+   join (the first draft of part 2) would open it, because the owner never
+   sees a new admission and the old `left` still matches.
 3. **`leftOk` is not signed.** Any peer on the channel, another helper for
    example, can send `leftOk` and make the leaver's phone drop its copy and
    stop telling the owner. The owner then keeps listing them as helping until
@@ -43,8 +44,11 @@ Problems:
    The owner acts only if `inv` is the invite on that helper's approved
    `helper:` row. Coming back always takes a new invite, so an old `left` never
    matches the new admission.
-2. **Joining clears leaving.** `help:join` deletes `local:helpLeaving:{groupId}`
-   for that care base before it sends the request.
+2. **A new link waits for the leave.** `help:join` for a care base this phone
+   is still leaving is refused with "PearCare is still telling Rose you left.
+   Once that is done, ask Rose for a new link." The leave always finishes, the
+   owner moves to a fresh care base, and an old `left` names a care base that
+   is no longer used.
 3. **Sign `leftOk`.** An owner device answers
    `{ t: 'leftOk', ok: { type: 'helpLeftOk', groupId, inv, pubkey, ts, v: 1, sig } }`,
    signed by the owner device. The helper drops its copy only if the signature
@@ -62,12 +66,13 @@ the same build, so there is no shim. A `left` without `inv` and an unsigned
 - Unit tests (`test/helpWire.test.js`): `validLeft` refuses a missing or
   wrong `inv`; `validLeftOk` refuses a bad signature, another `inv` and a
   non-owner signer.
-- Two-peer test (`test/helpers.test.js`): the leaver is admitted again with a
-  new invite, a kept copy of the old `left` is sent, and they stay a helper;
+- Two-peer test (`test/helperLeaves.twoPeer.test.js`): a new link while the
+  leave is pending is refused, the leave finishes, and a kept copy of the old
+  `left` sent afterwards changes nothing;
   an unsigned `leftOk` does not make the leaver drop its copy; the existing
   leave tests still pass.
-- Device check: emulator as owner, the TCL as helper. Leave, join again with a
-  new link, still helping.
+- Device check: emulator as owner, the TCL as helper. Leave, the owner shows
+  them as left, join again with a new link, helping.
 
 ## Rollback
 
@@ -77,3 +82,5 @@ with each other except for the leave message itself.
 ## Decided (Tim, 2026-11-30)
 
 - Part 3 (signed `leftOk`) is built with parts 1 and 2.
+- Part 2 changed while building: a new link waits for the leave, instead of
+  clearing it (clearing it would have opened the window).

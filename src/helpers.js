@@ -42,6 +42,8 @@ const helpingKey = (groupId) => 'helping:' + groupId
 // answers 'leftOk' or 30 days pass (proposals/2026-11-30-helper-leaves.md).
 const LEAVING = 'local:helpLeaving:'
 const LEAVING_MAX_MS = 30 * 24 * 60 * 60 * 1000
+// The marker is { at, inv, owner }: the invite the helper was admitted through
+// and the device that made the link, for signing left and checking leftOk.
 async function leavingRows (ctx) {
   const out = []
   for await (const { key, value } of ctx.localDb.createReadStream({ gt: LEAVING, lt: LEAVING + '~' })) out.push({ groupId: String(key).slice(LEAVING.length), at: value?.at || 0 })
@@ -153,8 +155,11 @@ const IDLE = 'idle'
 async function sendRequest (st, groupId, entry) {
   const { ctx } = st
   // Left on this phone: say so until an owner device answers.
-  if (await ctx.localDb.get(LEAVING + groupId).catch(() => null)) {
-    return entry.send({ t: 'left', left: hw.signLeft({ groupId }, ctx.identity, pubkeyHex(ctx)) })
+  const leaving = (await ctx.localDb.get(LEAVING + groupId).catch(() => null))?.value
+  if (leaving) {
+    // A marker from before the invite was kept cannot be answered; drop it.
+    if (!leaving.inv) { await dropLeaving(ctx, groupId); return IDLE }
+    return entry.send({ t: 'left', left: hw.signLeft({ groupId, inv: leaving.inv }, ctx.identity, pubkeyHex(ctx)) })
   }
   const row = await profiles.helpingRow(ctx, groupId)
   if (!row) return IDLE
@@ -192,15 +197,19 @@ async function onMessage (st, groupId, entry, m) {
     st.queue = st.queue.then(() => handleLeft(st, groupId, entry, m.left)).catch(() => {})
     return st.queue
   }
-  if (m.t === 'leftOk' && m.groupId === groupId) {
-    if (await st.ctx.localDb.get(LEAVING + groupId).catch(() => null)) await dropLeaving(st.ctx, groupId)
+  if (m.t === 'leftOk') {
+    st.queue = st.queue.then(() => handleLeftOk(st, groupId, m.ok)).catch(() => {})
+    return st.queue
   }
 }
 
 // Owner: a helper left on their own phone. Same as Stop helping (their writer
 // revoked, a fresh care base they cannot read), then the invite shows "left".
-// Answered 'leftOk' once handled, or straight away if they are no longer a
-// helper here, so their phone can drop its copy.
+// Only for the admission the left names (its inv is on their member row): a
+// kept copy from an earlier admission changes nothing. Answered with a signed
+// 'leftOk' for that inv once handled, or straight away if it does not match,
+// so their phone can drop its copy; a helper who came back holds another inv
+// and ignores it.
 async function handleLeft (st, groupId, entry, left) {
   const { ctx } = st
   if (!hw.validLeft(left, groupId)) return
@@ -208,8 +217,8 @@ async function handleLeft (st, groupId, entry, left) {
   const own = await profiles.ownProfileFor(ctx, groupId)
   const base = ctx.bases.get(groupId)
   const member = base ? await profiles.viewGet(base, wire.memberKey(left.pubkey)) : null
-  if (own && own.groupId === groupId && member && wire.roleOf(member) === 'helper' && member.removed !== true) {
-    const row = (await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':')).find((r) => r.request && r.request.pubkey === left.pubkey && r.state === 'approved')
+  if (own && own.groupId === groupId && member && wire.roleOf(member) === 'helper' && member.removed !== true && member.inv === left.inv) {
+    const row = (await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':')).find((r) => r.inv === left.inv && r.request && r.request.pubkey === left.pubkey && r.state === 'approved')
     await moveCare(ctx, [left.pubkey], own.profileId)
     if (row) {
       const cur = await getPersonal(ctx.localDb, inviteKey(own.profileId, row.inv))
@@ -217,7 +226,21 @@ async function handleLeft (st, groupId, entry, left) {
     }
     ctx.emit('help:changed', { groupId })
   }
-  entry.send({ t: 'leftOk', groupId })
+  entry.send({ t: 'leftOk', ok: hw.signLeftOk({ groupId, inv: left.inv }, ctx.identity, pubkeyHex(ctx)) })
+}
+
+// Helper: an owner device handled our left. Drop the copy only for a leftOk
+// signed by an owner of this care base (or the device that made the link) for
+// the invite we left.
+async function handleLeftOk (st, groupId, ok) {
+  const { ctx } = st
+  const leaving = (await ctx.localDb.get(LEAVING + groupId).catch(() => null))?.value
+  if (!leaving || !hw.validLeftOk(ok, groupId, leaving.inv)) return
+  const base = ctx.bases.get(groupId)
+  const signer = base ? await profiles.viewGet(base, wire.memberKey(ok.pubkey)).catch(() => null) : null
+  const isOwner = signer && wire.roleOf(signer) === 'owner' && signer.removed !== true
+  if (!isOwner && ok.pubkey !== leaving.owner) return
+  await dropLeaving(ctx, groupId)
 }
 
 // What src/careMove.js needs from this file.
@@ -505,6 +528,14 @@ const methods = {
     const same = cur && !cur.removed && cur.inv === parsed.inv
     if (!same && helpLinkExpired(parsed)) throw new Error('This invite is more than a day old. Ask them for a new one.')
     const name = hw.cleanName(displayName)
+    // Left this care log and the owner has not answered yet: the leave
+    // finishes first, so a kept copy of it can never undo a later join
+    // (proposals/2026-11-30-left-message-replay.md, part 2).
+    if (await ctx.localDb.get(LEAVING + parsed.groupId).catch(() => null)) {
+      const base = ctx.bases.get(parsed.groupId)
+      const who = (base ? (await profiles.viewGet(base, 'profile').catch(() => null))?.name : '') || 'them'
+      throw new Error('PearCare is still telling ' + who + ' you left. Once that is done, ask ' + who + ' for a new link.')
+    }
     if (!ctx.bases.get(parsed.groupId)) await ctx.joinGroup({ inviteKey: toInviteKey(parsed), announce: true })
     const row = {
       groupId: parsed.groupId,
@@ -541,7 +572,7 @@ const methods = {
     await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
     // Tell the owner (proposals/2026-11-30-helper-leaves.md): keep the base,
     // hidden, until an owner device answers, then drop it.
-    await ctx.localDb.put(LEAVING + row.groupId, { at: Date.now() })
+    await ctx.localDb.put(LEAVING + row.groupId, { at: Date.now(), inv: row.inv, owner: row.owner })
     const st = ensure(ctx)
     if (st) {
       for (const conn of ctx.swarm?.connections || []) openChannel(st, conn, row.groupId)
