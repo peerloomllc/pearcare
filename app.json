@@ -13,7 +13,7 @@
       "associatedDomains": [
         "applinks:peerloomllc.com"
       ],
-      "buildNumber": "3",
+      "buildNumber": "4",
       "infoPlist": {
         "NSCameraUsageDescription": "Used only to scan a PearCare invite QR code. Nothing is recorded or sent."
       }
