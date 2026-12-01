@@ -2,6 +2,16 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-30 - The about row stays, with checked numbers
+Tier: T3 (proposals/2026-11-30-check-about-row.md, PR #94)
+Context: `about` (weight, height) was accepted from any member with no field
+checks, and nothing uses it yet.
+Choice: Tim kept it for a later use such as a protein goal. `weightKg` must be
+a finite number above 0 and at most 1000 (pets have profiles too), `heightCm`
+above 0 and at most 300; both optional, tombstones allowed, other fields left
+alone as in the other rows. Removing it was the other option.
+Consequence: no build ever wrote the row, so nothing stored is affected.
+
 ## 2026-11-30 - A helper's left message is bound to their admission; leftOk is signed
 Tier: T3 (proposals/2026-11-30-left-message-replay.md, PR #92)
 Context: the signed `left` named no invite, `leftOk` was unsigned, and a
