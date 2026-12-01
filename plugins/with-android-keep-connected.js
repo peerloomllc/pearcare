@@ -72,10 +72,20 @@ class KeepConnectedService : Service() {
             .setOngoing(true)
             .setContentIntent(pi)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID, n)
+        // Android 14/15 can refuse (a start from the background, or dataSync's
+        // 6 hours in 24 used up). Stop quietly instead of crashing; the shell
+        // reads running/timedOut and starts it again on the next open.
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+        } catch (e: Exception) {
+            running = false
+            timedOut = e.javaClass.simpleName == "ForegroundServiceStartNotAllowedException"
+            stopSelf()
+            return START_NOT_STICKY
         }
         running = true
         timedOut = false

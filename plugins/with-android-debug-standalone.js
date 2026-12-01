@@ -40,6 +40,10 @@ module.exports = function withAndroidDebugStandalone (config) {
       contents = contents.replace(/(\nreact \{\n)/, '$1    debuggableVariants = []\n')
     }
 
+    // Both must hold, or debug builds collide with the store app or need Metro
+    // (suite rule 5). Fail the prebuild if a new Expo template moved the anchors.
+    if (!contents.includes('applicationIdSuffix "')) throw new Error('with-android-debug-standalone: could not add applicationIdSuffix (buildTypes { debug { anchor not found)')
+    if (!/debuggableVariants\s*=\s*\[\s*\]/.test(contents)) throw new Error('with-android-debug-standalone: could not set debuggableVariants = [] (react { anchor not found)')
     cfg.modResults.contents = contents
     return cfg
   })
