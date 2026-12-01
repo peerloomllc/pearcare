@@ -122,7 +122,13 @@ function openChannel (st, conn, groupId) {
       sendRequest(st, groupId, entry).catch(() => {})
       // Owner: this base was moved; a member who stayed may be on the other end.
       move.pointerFor(ctx, groupId).then((row) => { if (row) entry.send({ t: 'moved', row }) }).catch(() => {})
-      timer = setInterval(() => { sendRequest(st, groupId, entry).catch(() => {}) }, RESEND_MS)
+      // Resend while a request is open; stop once there is nothing to ask on
+      // this base (an owner's own base, or a helper already answered), so an
+      // idle connection does not wake the worklet every 10 s. help:leave sends
+      // on open channels itself.
+      timer = setInterval(() => {
+        sendRequest(st, groupId, entry).then((r) => { if (r === IDLE && timer) { clearInterval(timer); timer = null } }).catch(() => {})
+      }, RESEND_MS)
       if (timer && typeof timer.unref === 'function') timer.unref()
     },
     onclose () {
@@ -140,6 +146,10 @@ function openChannel (st, conn, groupId) {
 }
 
 // Joiner: send our request if this care base has one still waiting.
+// sendRequest's answer when this base has nothing to ask, now or later on this
+// connection.
+const IDLE = 'idle'
+
 async function sendRequest (st, groupId, entry) {
   const { ctx } = st
   // Left on this phone: say so until an owner device answers.
@@ -147,7 +157,7 @@ async function sendRequest (st, groupId, entry) {
     return entry.send({ t: 'left', left: hw.signLeft({ groupId }, ctx.identity, pubkeyHex(ctx)) })
   }
   const row = await profiles.helpingRow(ctx, groupId)
-  if (!row) return false
+  if (!row) return IDLE
   const base = ctx.bases.get(groupId)
   if (!base || !base.local) return false
   // Followed a move: ask to write on the new base, bound to the member row
@@ -157,7 +167,7 @@ async function sendRequest (st, groupId, entry) {
     return entry.send({ t: 'rejoin', req: mw.signRejoin({ groupId, writerKey: b4a.toString(base.local.key, 'hex') }, ctx.identity) })
   }
   const info = await profiles.helpingInfo(ctx, row)
-  if (info.state !== 'waiting') return false // helping, refused or removed: nothing to ask
+  if (info.state !== 'waiting') return IDLE // helping, refused or removed: nothing to ask
   const req = hw.signRequest({ groupId, inv: row.inv, writerKey: b4a.toString(base.local.key, 'hex'), displayName: row.displayName }, ctx.identity, pubkeyHex(ctx))
   return entry.send({ t: 'req', req })
 }

@@ -33,6 +33,8 @@ ssh "$MAC_MINI" "bash -lc '
   xcrun simctl bootstatus \"\$SIM\" -b >/dev/null
   DATA=\$(xcrun simctl get_app_container \"\$SIM\" $BUNDLE_ID data)
   mkdir -p \"\$DATA/Documents\"
+  # If a step fails, do not leave the Simulator in screenshot mode.
+  trap \"rm -f \\\"\$DATA/Documents/screenshot-scene\\\"; xcrun simctl status_bar \\\"\$SIM\\\" clear\" EXIT
   rm -rf $REMOTE_OUT && mkdir -p $REMOTE_OUT
   xcrun simctl ui \"\$SIM\" appearance light
   xcrun simctl status_bar \"\$SIM\" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100

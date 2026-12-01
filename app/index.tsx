@@ -72,8 +72,15 @@ let _webViewRef: { current: any } | null = null
 const _pending = new Map<number, (msg: any) => void>()
 let _nextId = 1
 
-function sendToWorklet (msg: object) {
-  _worklet?.IPC.write(b4a.from(JSON.stringify(msg) + '\n'))
+function sendToWorklet (msg: any) {
+  // No worklet (not started, or being replaced): answer at once instead of
+  // letting the call wait out its whole timeout.
+  if (!_worklet) {
+    const done = msg && msg.id != null ? _pending.get(msg.id) : null
+    if (done) { _pending.delete(msg.id); done({ id: msg.id, error: 'the engine is not running yet' }) }
+    return
+  }
+  _worklet.IPC.write(b4a.from(JSON.stringify(msg) + '\n'))
 }
 // Every worklet call is bounded, so a stalled worklet shows an error instead of
 // a screen that never loads.
@@ -133,8 +140,15 @@ async function storeMnemonic (mnemonic: string) {
   }
 }
 
-async function startWorklet (): Promise<string | null> {
-  if (_workletStarted) return _initError
+// One start at a time: a second caller (a remounted Shell during boot) waits
+// for the same start instead of getting a false "started" while it runs.
+let _startPromise: Promise<string | null> | null = null
+function startWorklet (): Promise<string | null> {
+  if (!_startPromise) _startPromise = startWorkletOnce()
+  return _startPromise
+}
+
+async function startWorkletOnce (): Promise<string | null> {
   _workletStarted = true
   const asset = Asset.fromModule(
     Platform.OS === 'ios' ? require('../assets/bare-ios.bundle') : require('../assets/bare-universal.bundle')
@@ -195,6 +209,7 @@ async function restartWorklet (): Promise<string | null> {
   try { _worklet?.terminate() } catch {}
   _worklet = null
   _workletStarted = false
+  _startPromise = null
   _initError = null
   _initDone = false
   // Settle every call still waiting on the old worklet, so a reminder sync or
