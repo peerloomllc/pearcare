@@ -103,7 +103,7 @@ b{font-weight:700}
    bottom even when the step is short, and the status bar strip is covered. */
 .setup{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .setup::before{content:'';position:fixed;top:0;left:0;right:0;height:var(--pear-safe-top);background:var(--color-surface-base);z-index:50;pointer-events:none}
-.setup>.foot{margin-top:auto}
+.setup>.foot{margin-top:auto;position:static}
 .setup>.stage{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:18px;text-align:center;padding:16px 8px}
 .setup>.bottom .btn:first-child{margin-top:0}
 .disc{border-radius:50%;background:var(--color-primary-tint);color:var(--color-primary);display:flex;align-items:center;justify-content:center;flex-shrink:0}

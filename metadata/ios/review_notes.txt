@@ -1,5 +1,25 @@
-PearCare is free: no accounts, no server, no ads, no in-app purchases and no donation options on iOS.
+SCREEN RECORDING
+Attached to this App Review Information section: a recording made on a physical iPhone running the latest iOS. It starts at app launch and shows setup, adding a pill, the reminder with Took it and Later, and the Today screen. The two-minute wait for the reminder is cut, and the rest of the lock screen behind the PearCare notification is blurred for privacy. PearCare has no accounts, no login, no user-generated content shared publicly and nothing paid, so there are no registration, deletion, reporting or purchase flows to show.
 
-To try it: open the app and follow setup (your name, who you look after, a voice), allow notifications, then add a pill with a time a minute or two ahead. The reminder offers Took it and Later, and the Today screen shows the result.
+PURPOSE AND AUDIENCE
+PearCare is a reminder app for daily care: pills, movement, meals and simple tasks, each reminder worded in a friendly voice the person picks. It is for older adults looking after themselves, family members who care for a parent, partner or child, and pet owners. One phone can hold several profiles (myself, someone else, a child, a pet). It solves forgotten doses and the worry of not knowing whether a parent took their pills, without asking anyone to make an account or hand their care data to a company. Family can optionally see whether pills were taken (Can see) or help mark them from their own phone (Can help).
 
-Sharing (Can see, Can help) and linking a second device need a second device running PearCare. The other person opens an invite link or scans its QR code; phones connect directly, peer to peer.
+HOW TO USE IT
+No login, credentials or sample files are needed.
+1. Open the app and follow setup: your name, who you look after (Myself is the simplest), a short tour, a voice, then allow notifications.
+2. Tap Add my first pill at the end of setup (or Add a pill on Today), type a name, set a time one or two minutes ahead and tap Save.
+3. When the reminder arrives, tap Took it or Later on the notification. The Today screen and the 14-day care log show the result.
+4. Settings > Family creates a Can see or Can help invite link or QR code. Opening it needs a second device running PearCare; the two phones then connect directly.
+5. Settings > Your devices links a second phone or tablet of your own.
+
+EXTERNAL SERVICES
+PearCare uses no accounts, analytics, ads, AI, payment or data-provider services. Reminders are local notifications scheduled on the device. For the optional sharing features, phones find each other through the public Hyperswarm/HyperDHT peer-to-peer network (open source, by Holepunch) and connect directly, end-to-end encrypted. If a direct connection is blocked, a PeerLoom relay forwards the still-encrypted traffic and cannot read it; the user can turn this off with Settings > Connection > Connect anywhere. A user can also choose to pair their own PeerLoom Seeder for backup; it stores only encrypted data and is off unless the user sets one up.
+
+REGIONS
+PearCare works the same in every region. There are no regional differences in features or content.
+
+REGULATED INDUSTRY
+PearCare is a reminder and logging tool. It does not diagnose, treat or recommend medicines or doses, gives no medical advice and does not connect to any health provider or pharmacy. The person enters their own items and times. It contains no protected third-party material.
+
+PRICE
+PearCare is free: no in-app purchases, no ads and no donation options on iOS.
