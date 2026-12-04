@@ -124,6 +124,9 @@ export default function YourDevices ({ status, reload }) {
   const [renaming, setRenaming] = useState(null)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  // A removal can wait up to 20 s for a device that has not finished joining
+  // (device-link 0.4.0), so after a few seconds say why it is still going.
+  const [slow, setSlow] = useState(false)
   const [msg, setMsg] = useState('')
   const [note, setNote] = useState('')
   const rings = status?.ownRemind !== false
@@ -132,6 +135,8 @@ export default function YourDevices ({ status, reload }) {
     const d = removing
     setBusy(true)
     setMsg('')
+    setSlow(false)
+    const slowTimer = setTimeout(() => setSlow(true), 4000)
     try {
       const res = await call('device:remove', { pubkey: d.pubkey })
       setRemoving(null)
@@ -141,6 +146,8 @@ export default function YourDevices ({ status, reload }) {
         ? 'Removed. It can no longer change anything, but it can still receive new entries until your other devices have the newest PearCare. Update them, then remove it again.'
         : '')
     } catch (e) { setMsg(plainError(e)) }
+    clearTimeout(slowTimer)
+    setSlow(false)
     setBusy(false)
     refresh()
   }
@@ -192,6 +199,7 @@ export default function YourDevices ({ status, reload }) {
         <p style={{ textAlign: 'center' }}>It can no longer change anything or see anything new. It keeps what is already on it. PearCare moves your care log to a new one it cannot open.</p>
         <p className='muted' style={{ textAlign: 'center' }}>Family's shares are not changed. To close one to that phone, stop it and share again in Settings, Family. To link the phone again later, clear PearCare's data on it first.</p>
         {msg && <p className='banner'>{msg}</p>}
+        {busy && slow && <p className='muted' style={{ textAlign: 'center' }}>Waiting for your other devices to catch up. This can take up to half a minute.</p>}
         <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={remove}>{busy ? 'Moving the care log...' : 'Yes, remove it'}</button>
         <button className='btn secondary' disabled={busy} onClick={() => setRemoving(null)}>No, keep it</button>
       </BottomSheet>
