@@ -109,13 +109,29 @@ function swarmRelayThrough (force, swarm) {
 // Hyperswarm does not count, so it retried direct until it gave up and never
 // tried the relay. Field report 2026-10-15: an Android and an iPhone, both on
 // mobile data, joined a space but never synced until both were put on one wifi.
-// The last three codes are those other punch failures. Each one means the two
-// phones found each other but could not open a direct path, which is exactly
-// what the relay is for.
-const PUNCH_FAILED = new Set([
-  'HOLEPUNCH_ABORTED', 'HOLEPUNCH_DOUBLE_RANDOMIZED_NATS', 'REMOTE_NOT_HOLEPUNCHABLE',
-  'HOLEPUNCH_PROBE_TIMEOUT', 'REMOTE_NOT_HOLEPUNCHING', 'REMOTE_ABORTED',
+//
+// A FIXED LIST WAS NOT ENOUGH (PearList #272, 2026-12-04): the same PearList user
+// wrote back with the six codes in place. hyperdht can end a direct attempt in
+// more ways: CANNOT_HOLEPUNCH when the other phone reports no holepunch relays, a
+// dht-rpc REQUEST_TIMEOUT in the middle of a probe round, a punch that seems to
+// land and then never finishes the Noise handshake. So ANY failed dial to a peer
+// switches it to the relay, except the failures below, where the other phone was
+// never reached or nothing about the path is wrong, so a relay cannot help.
+// Direct still goes first, and again after every network change.
+const NOT_A_PATH_FAILURE = new Set([
+  'PEER_NOT_FOUND', 'PEER_CONNECTION_FAILED', 'SUSPENDED', 'NODE_DESTROYED',
+  'DUPLICATE_CONNECTION', 'SERVER_INCOMPATIBLE', 'SERVER_ERROR',
+  'KEYPAIR_ALREADY_USED', 'ALREADY_LISTENING',
 ])
+// The newest failed direct dial, for Settings, so a field report can say what
+// actually happened.
+let lastFailure = null
+let relayDials = 0
+function lastDirectFailure () { return lastFailure }
+// How many dials THIS phone sent through the relay. hyperdht's own relaying
+// counters only climb on the side that accepted, so the dialling phone read 0.
+function relayDialCount () { return relayDials }
+
 // `relayKey` is overridable for TESTS ONLY, so a test can relay through its own
 // node on a local testnet.
 function relayingDht (dht, { relayKey = RELAY_PUBLIC_KEY } = {}) {
@@ -129,8 +145,20 @@ function relayingDht (dht, { relayKey = RELAY_PUBLIC_KEY } = {}) {
     const relayThrough = prefs.hydrated
       ? relayThroughFor({ force: failed.has(key), randomized: !!dht.randomized, useRelay: prefs.useRelay, relayKey })
       : null
+    const viaRelay = !!(relayThrough || opts.relayThrough)
+    if (viaRelay) relayDials++
     const socket = dht.connect(remotePublicKey, relayThrough ? { ...opts, relayThrough } : opts)
-    socket.on('error', (err) => { if (err && PUNCH_FAILED.has(err.code)) failed.add(key) })
+    let opened = false
+    socket.on('open', () => { opened = true })
+    socket.on('error', (err) => {
+      // A connection that opened and later dropped found its path; only a dial
+      // that never opened says anything about the route.
+      if (opened || viaRelay) return
+      const code = (err && err.code) || 'UNKNOWN'
+      if (NOT_A_PATH_FAILURE.has(code)) return
+      failed.add(key)
+      lastFailure = { code, at: Date.now() }
+    })
     return socket
   }
   return new Proxy(dht, {
@@ -143,7 +171,7 @@ function relayingDht (dht, { relayKey = RELAY_PUBLIC_KEY } = {}) {
 }
 
 // Test-only: drop back to the pre-hydration state.
-function _reset () { prefs.useRelay = true; prefs.hydrated = false }
+function _reset () { prefs.useRelay = true; prefs.hydrated = false; lastFailure = null; relayDials = 0 }
 
 module.exports = {
   RELAY_PUBLIC_KEY,
@@ -152,6 +180,8 @@ module.exports = {
   relayThroughFor,
   swarmRelayThrough,
   relayingDht,
+  lastDirectFailure,
+  relayDialCount,
   hydrate,
   setUseRelay,
   getUseRelay,
