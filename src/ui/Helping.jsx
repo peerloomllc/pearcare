@@ -274,7 +274,7 @@ export function HelperList ({ myName, onNamed, person }) {
               <CardHead title={nameOf(h)}>
                 <RoundIcon icon={Trash} label={'Stop ' + nameOf(h) + ' helping'} tone='danger' onClick={() => { setStopErr(''); setStopping(h) }} />
               </CardHead>
-              <div className='muted'>Helping</div>
+              <div className='muted'>{h.devices > 1 ? 'Helping, ' + h.devices + ' devices' : 'Helping'}</div>
             </>
           )}
           {h.state === 'open' && (
@@ -408,7 +408,11 @@ export function PeopleIHelp ({ onChange }) {
             <Toggle on={h.remind} onChange={(v) => setRemind(h, v)} label={'Remind me too, for ' + (h.name || 'them')} />
           </div>
           <p className='muted' style={{ marginTop: 0 }}>{h.remind ? 'This phone rings for their reminders too.' : 'Only their phone rings. Turn this on to get their reminders here too.'}</p>
-          <button className='btn plain' style={{ marginBottom: 0 }} onClick={() => setLeaving(h)}>Stop helping {h.name || 'them'}</button>
+          {/* Admitted through the device that joined: stopping is done there
+              (proposals/2026-12-04-helper-linked-device-writes.md). */}
+          {h.linked
+            ? <p className='muted' style={{ marginBottom: 0 }}>You joined on your other device. To stop helping, use that one.</p>
+            : <button className='btn plain' style={{ marginBottom: 0 }} onClick={() => setLeaving(h)}>Stop helping {h.name || 'them'}</button>}
         </div>
       ))}
       {elsewhere.map((h) => (

@@ -121,6 +121,11 @@ async function runOnce (st) {
   await finishOwnMove(ctx)
   const announced = await announce(ctx).catch(() => false)
   const admitted = await sweep(st).catch(() => 0)
+  // A helper's other devices (proposals/2026-12-04-helper-linked-device-
+  // writes.md): vouch, ask and tell the owner about removed devices; on an
+  // owner device, remove vouched devices whose helper is gone.
+  await helpers.deviceWork(ctx).catch(() => 0)
+  for (const own of await profiles.ownProfiles(ctx).catch(() => [])) await helpers.sweepVouched(ctx, own).catch(() => 0)
   // Not a writer on the personal base yet (just linked): ask again soon, for
   // a minute or so; after that the 15 s tick keeps trying.
   if (announced) st.retries = 0
@@ -332,15 +337,19 @@ async function finishOneMove (ctx, own) {
   return true
 }
 
-// This phone's writer keys on the bases the person owns.
+// This phone's writer keys on the bases the person owns, and on the care
+// bases another own device helps on, so that device can vouch for it
+// (proposals/2026-12-04-helper-linked-device-writes.md).
 async function myWriters (ctx) {
   const out = {}
+  const ids = []
   for (const own of await profiles.ownProfiles(ctx)) {
-    const ids = [own.groupId, ...(await activeShares(ctx, own)).map((s) => s.shareId)]
-    for (const g of ids) {
-      const base = ctx.bases.get(g)
-      if (base && base.local) out[g] = b4a.toString(base.local.key, 'hex')
-    }
+    ids.push(own.groupId, ...(await activeShares(ctx, own)).map((s) => s.shareId))
+  }
+  for (const r of await profiles.helpingRows(ctx)) if (!profiles.madeHere(ctx, r)) ids.push(r.groupId)
+  for (const g of ids) {
+    const base = ctx.bases.get(g)
+    if (base && base.local) out[g] = b4a.toString(base.local.key, 'hex')
   }
   return out
 }

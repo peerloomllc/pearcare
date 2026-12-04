@@ -10,6 +10,9 @@
 //                           writerKey and inv (added 2026-11-29, helpers): the
 //                           helper's Autobase writer key on this base and the
 //                           invite they came with. Set by an owner only.
+//                           via (added 2026-12-04): on a helper's other
+//                           device, the helper who vouched for it. Set by an
+//                           owner only.
 //   item:{itemId}      -> { itemId, type, name, detail?, schedule, active,
 //                           updatedAt, deleted?, by }
 //   log:{yyyymmdd}:{itemId}:{slot} -> { status: 'done'|'skipped', at, by,
@@ -145,6 +148,9 @@ function careDecision (key, incoming, existing, ctx = {}) {
       // The writer key decides who the owner's device admits (src/admission.js),
       // so a helper must never be able to point it at someone else's key.
       if (incoming.writerKey !== existing.writerKey || incoming.inv !== existing.inv) return 'reject'
+      // Nor change `via` (a helper's other device, proposals/2026-12-04-helper-
+      // linked-device-writes.md): the owner removes such a device by it.
+      if (incoming.via !== existing.via) return 'reject'
       return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
     }
     return 'reject'

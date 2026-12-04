@@ -162,3 +162,198 @@ test('signLeft / validLeft: signed by the helper, bound to the base and the invi
   assert.equal(hwm.validLeftOk({ t: 'leftOk', groupId: 'g1' }, 'g1', INV), false, 'the old unsigned shape')
   assert.equal(hwm.inviteView({ state: 'left' }), 'left')
 })
+
+// --- a helper's other devices (proposals/2026-12-04-helper-linked-device-writes.md)
+
+const { signValue: signRow } = require('@peerloom/core/records')
+const { careDecision } = require('../src/careWire')
+const { expandRemoved } = require('../src/moveWire')
+
+const devA = generateKeypair() // the helper the owner approved
+const devB = generateKeypair() // the helper's tablet
+const devX = generateKeypair() // someone else
+const A = hex(devA)
+const B = hex(devB)
+const WK = 'e'.repeat(64)
+const T0 = NOW - 60_000
+const DAY = 24 * 60 * 60 * 1000
+
+function scene (over = {}) {
+  const voucher = hw.signVoucher({ groupId: GID, inv: INV, device: B, writerKey: WK, ts: T0 }, devA, A)
+  const req = hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: WK, ts: T0 }, devB, B)
+  return {
+    req,
+    voucher,
+    groupId: GID,
+    currentGroupId: GID,
+    helperMember: { pubkey: A, role: 'helper', inv: INV, writerKey: 'f'.repeat(64) },
+    invite: { inv: INV, state: 'approved' },
+    deviceMember: null,
+    viaCount: 0,
+    now: NOW,
+    ...over,
+  }
+}
+const decide = (over) => hw.decideDevice(scene(over))
+
+test('voucher, request and off: signed, bound to one base, one invite and one device', () => {
+  const v = hw.signVoucher({ groupId: GID, inv: INV, device: B, writerKey: WK, ts: T0 }, devA, A)
+  assert.deepEqual(Object.keys(v).sort(), ['device', 'exp', 'groupId', 'helper', 'inv', 'sig', 'ts', 'type', 'v', 'writerKey'])
+  assert.equal(v.exp, T0 + 30 * DAY)
+  assert.equal(hw.validVoucher(v, GID, NOW), true)
+  assert.equal(hw.validVoucher(v, 'another-group-id-0000000', NOW), false, 'another base')
+  assert.equal(hw.validVoucher({ ...v, device: hex(devX) }, GID, NOW), false, 'device changed after signing')
+  assert.equal(hw.validVoucher({ ...v, writerKey: 'd'.repeat(64) }, GID, NOW), false, 'writer key changed')
+  assert.equal(hw.validVoucher({ ...v, exp: v.exp + DAY }, GID, NOW), false, 'longer than 30 days')
+  assert.equal(hw.validVoucher({ ...v, helper: hex(devX) }, GID, NOW), false, 'not the helper\'s signature')
+  const forged = hw.signVoucher({ groupId: GID, inv: INV, device: B, writerKey: WK, ts: T0 }, devX, A)
+  assert.equal(hw.validVoucher(forged, GID, NOW), false, 'signed by someone else in the helper\'s name')
+  const later = hw.signVoucher({ groupId: GID, inv: INV, device: B, writerKey: WK, ts: NOW + 10 * 60_000 }, devA, A)
+  assert.equal(hw.validVoucher(later, GID, NOW), false, 'from the future')
+
+  const r = hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: WK, ts: T0 }, devB, B)
+  assert.equal(hw.validDeviceRequest(r, GID, NOW), true)
+  assert.equal(r.pubkey, B)
+  assert.equal(hw.validDeviceRequest({ ...r, writerKey: 'd'.repeat(64) }, GID, NOW), false)
+  assert.equal(hw.validDeviceRequest(r, 'another-group-id-0000000', NOW), false)
+
+  const off = hw.signDeviceOff({ groupId: GID, inv: INV, device: B, ts: T0 }, devA, A)
+  assert.equal(hw.validDeviceOff(off, GID, NOW), true)
+  assert.equal(hw.validDeviceOff({ ...off, device: hex(devX) }, GID, NOW), false, 'device changed after signing')
+  assert.equal(hw.validDeviceOff(hw.signDeviceOff({ groupId: GID, inv: INV, device: B, ts: T0 }, devX, A), GID, NOW), false, 'not the helper')
+
+  const ok = hw.signDeviceOffOk({ groupId: GID, inv: INV, device: B }, owner, hex(owner))
+  assert.equal(hw.validDeviceOffOk(ok, GID, INV, B), true)
+  assert.equal(hw.validDeviceOffOk(ok, GID, INV, hex(devX)), false, 'another device')
+  assert.equal(hw.validDeviceOffOk(ok, GID, 'cd'.repeat(16), B), false, 'another invite')
+  assert.equal(hw.validDeviceOffOk({ ...ok, pubkey: hex(devX) }, GID, INV, B), false, 'not the owner\'s signature')
+  assert.ok(hw.ANSWERS.includes('full'))
+  assert.equal(hw.HELPER_DEVICES, true, 'on by default')
+})
+
+test('decideDevice: a vouched device is admitted; the owner\'s checks refuse the rest', () => {
+  assert.deepEqual(decide(), { admit: true, answer: 'approved', reason: 'admit' })
+  // Forged voucher (1, 4).
+  const forged = hw.signVoucher({ groupId: GID, inv: INV, device: B, writerKey: WK, ts: T0 }, devX, A)
+  assert.deepEqual(decide({ voucher: forged }), { admit: false, answer: null, reason: 'bad-voucher' })
+  const byStranger = hw.signVoucher({ groupId: GID, inv: INV, device: B, writerKey: WK, ts: T0 }, devX, hex(devX))
+  assert.equal(decide({ voucher: byStranger, helperMember: null }).admit, false, 'a stranger vouching')
+  assert.equal(decide({ voucher: byStranger, helperMember: null }).reason, 'helper-gone')
+  // Request not signed by B, or not matching the voucher (1).
+  const reqByX = hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: WK, ts: T0 }, devX, hex(devX))
+  assert.equal(decide({ req: reqByX }).reason, 'mismatch', 'someone else holding B\'s voucher')
+  const otherKey = hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: 'd'.repeat(64), ts: T0 }, devB, B)
+  assert.equal(decide({ req: otherKey }).reason, 'mismatch', 'B asking with another writer key')
+  const otherInv = hw.signDeviceRequest({ groupId: GID, inv: 'cd'.repeat(16), writerKey: WK, ts: T0 }, devB, B)
+  assert.equal(decide({ req: otherInv }).reason, 'mismatch')
+  // Voucher sent to another group (1, 2).
+  assert.equal(decide({ groupId: 'another-group-id-0000000', currentGroupId: 'another-group-id-0000000' }).reason, 'bad-request')
+  // A base the owner moved away from (2): the removed helper's device.
+  assert.deepEqual(decide({ currentGroupId: 'the-new-base-group-id-01' }), { admit: false, answer: 'gone', reason: 'old-base' })
+  // Expired voucher (3).
+  assert.deepEqual(decide({ now: T0 + 30 * DAY }), { admit: false, answer: 'expired', reason: 'expired' })
+  assert.equal(decide({ now: T0 + 30 * DAY - 1 }).admit, true)
+  // Removed helper's device (4): helper row removed, or another invite.
+  assert.equal(decide({ helperMember: { pubkey: A, role: 'helper', inv: INV, removed: true } }).reason, 'helper-gone')
+  assert.equal(decide({ helperMember: { pubkey: A, role: 'helper', inv: 'cd'.repeat(16) } }).reason, 'helper-gone')
+  assert.equal(decide({ helperMember: { pubkey: A, role: 'owner', inv: INV } }).reason, 'helper-gone')
+  assert.equal(decide({ invite: { inv: INV, state: 'removed' } }).reason, 'invite')
+  assert.equal(decide({ invite: null }).answer, 'gone')
+  // B is the helper itself, or an owner device (5).
+  const self = { voucher: hw.signVoucher({ groupId: GID, inv: INV, device: A, writerKey: WK, ts: T0 }, devA, A), req: hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: WK, ts: T0 }, devA, A) }
+  assert.equal(decide(self).reason, 'self')
+  assert.equal(decide({ deviceMember: { pubkey: B, role: 'owner' } }).reason, 'owner')
+  // B's member row (6): removed never comes back, same key is a repeat,
+  // another key is someone else's admission.
+  assert.deepEqual(decide({ deviceMember: { pubkey: B, role: 'helper', writerKey: WK, removed: true, via: A } }), { admit: false, answer: 'gone', reason: 'removed' })
+  assert.deepEqual(decide({ deviceMember: { pubkey: B, role: 'helper', writerKey: WK, via: A } }), { admit: false, answer: 'approved', reason: 'already' })
+  assert.deepEqual(decide({ deviceMember: { pubkey: B, role: 'helper', writerKey: 'd'.repeat(64), via: A } }), { admit: false, answer: 'used', reason: 'other-key' })
+})
+
+test('decideDevice: a replayed voucher only re-admits the same device, never after removal or expiry', () => {
+  const s = scene()
+  // The same voucher and request again, once admitted: approved, nothing written.
+  assert.equal(hw.decideDevice({ ...s, deviceMember: { pubkey: B, role: 'helper', writerKey: WK, via: A } }).admit, false)
+  // Someone who copied the voucher cannot use it: the request must be B's.
+  const req = hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: WK, ts: T0 }, devX, hex(devX))
+  assert.equal(hw.decideDevice({ ...s, req }).admit, false)
+  // After the device was removed.
+  assert.equal(hw.decideDevice({ ...s, deviceMember: { pubkey: B, role: 'helper', writerKey: WK, via: A, removed: true } }).answer, 'gone')
+  // After it ran out.
+  assert.equal(hw.decideDevice({ ...s, now: T0 + 31 * DAY }).answer, 'expired')
+})
+
+test('decideDevice: at most 4 other devices per helper', () => {
+  assert.equal(hw.MAX_HELPER_DEVICES, 4)
+  assert.equal(decide({ viaCount: 3 }).admit, true)
+  assert.deepEqual(decide({ viaCount: 4 }), { admit: false, answer: 'full', reason: 'full' })
+  assert.equal(decide({ viaCount: 9 }).answer, 'full')
+  // A device already admitted is still answered approved at the cap.
+  assert.equal(decide({ viaCount: 4, deviceMember: { pubkey: B, role: 'helper', writerKey: WK, via: A } }).answer, 'approved')
+})
+
+test('decideDeviceOff: only the vouching helper turns off its own device', () => {
+  const off = hw.signDeviceOff({ groupId: GID, inv: INV, device: B, ts: T0 }, devA, A)
+  const base = { off, groupId: GID, currentGroupId: GID, helperMember: { pubkey: A, role: 'helper', inv: INV }, invite: { inv: INV, state: 'approved' }, now: NOW }
+  const member = { pubkey: B, role: 'helper', writerKey: WK, via: A }
+  assert.deepEqual(hw.decideDeviceOff({ ...base, deviceMember: member }), { revoke: true, ok: true, reason: 'off' })
+  // Already removed, or never admitted: nothing to do, but answer so A stops.
+  assert.deepEqual(hw.decideDeviceOff({ ...base, deviceMember: { ...member, removed: true } }), { revoke: false, ok: true, reason: 'not-a-member' })
+  assert.deepEqual(hw.decideDeviceOff({ ...base, deviceMember: null }), { revoke: false, ok: true, reason: 'not-a-member' })
+  // Another helper's device, or an owner device: never.
+  assert.equal(hw.decideDeviceOff({ ...base, deviceMember: { ...member, via: hex(devX) } }).revoke, false)
+  assert.equal(hw.decideDeviceOff({ ...base, deviceMember: { pubkey: B, role: 'owner' } }).revoke, false)
+  // Forged: no answer at all.
+  const forged = hw.signDeviceOff({ groupId: GID, inv: INV, device: B, ts: T0 }, devX, A)
+  assert.deepEqual(hw.decideDeviceOff({ ...base, off: forged, deviceMember: member }), { revoke: false, ok: false, reason: 'bad-off' })
+  // A base the owner moved away from: no answer, A sends it on the new one.
+  assert.deepEqual(hw.decideDeviceOff({ ...base, currentGroupId: 'the-new-base-group-id-01', deviceMember: member }), { revoke: false, ok: false, reason: 'old-base' })
+  // The helper is gone already (their devices went with them): answered.
+  assert.deepEqual(hw.decideDeviceOff({ ...base, helperMember: { pubkey: A, role: 'helper', inv: INV, removed: true }, deviceMember: member }), { revoke: false, ok: true, reason: 'helper-gone' })
+})
+
+test('needsVoucher: sign once per device and key, again near expiry until admitted', () => {
+  const v = hw.signVoucher({ groupId: GID, inv: INV, device: B, writerKey: WK, ts: T0 }, devA, A)
+  const at = { groupId: GID, inv: INV, writerKey: WK, admitted: false }
+  assert.equal(hw.needsVoucher(null, { ...at, now: NOW }), true)
+  assert.equal(hw.needsVoucher(v, { ...at, now: NOW }), false)
+  assert.equal(hw.needsVoucher(v, { ...at, writerKey: 'd'.repeat(64), now: NOW }), true, 'B has a new key')
+  assert.equal(hw.needsVoucher(v, { ...at, groupId: 'the-new-base-group-id-01', now: NOW }), true, 'after a move')
+  assert.equal(hw.needsVoucher(v, { ...at, now: T0 + 16 * DAY }), true, 'under 15 days left')
+  assert.equal(hw.needsVoucher(v, { ...at, admitted: true, now: T0 + 29 * DAY }), false, 'admitted: no renewal')
+})
+
+test('careDecision keeps via on a member row; a device cannot change its own via', () => {
+  const OWNER = hex(owner)
+  let clock = NOW - 10_000
+  const row = (kp, value) => signRow({ ...value, v: 1, signer: hex(kp), updatedAt: ++clock }, kp.secretKey)
+  const ownerMember = row(owner, { pubkey: OWNER, role: 'owner', addedBy: OWNER, addedAt: 1 })
+  const bRow = row(owner, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV, displayName: 'Ben', via: A })
+  assert.equal(careDecision('member:' + B, bRow, undefined, { signerMember: ownerMember, anyMember: true, now: NOW }), 'accept')
+  assert.equal(bRow.via, A)
+  const ctxB = { signerMember: bRow, anyMember: true, now: NOW }
+  const rename = row(devB, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV, displayName: 'Ben tablet', via: A })
+  assert.equal(careDecision('member:' + B, rename, bRow, ctxB), 'accept', 'its name only')
+  const escape = row(devB, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV, displayName: 'Ben' })
+  assert.equal(careDecision('member:' + B, escape, bRow, ctxB), 'reject', 'dropping via')
+  const other = row(devB, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV, displayName: 'Ben', via: hex(devX) })
+  assert.equal(careDecision('member:' + B, other, bRow, ctxB), 'reject', 'pointing via elsewhere')
+  // A helper cannot write another helper's device row.
+  const aRow = row(owner, { pubkey: A, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: 'f'.repeat(64), inv: INV })
+  const byA = row(devA, { pubkey: B, role: 'helper', addedBy: A, addedAt: 3, writerKey: WK, inv: INV, via: A })
+  assert.equal(careDecision('member:' + B, byA, undefined, { signerMember: aRow, anyMember: true, now: NOW }), 'reject')
+})
+
+test('expandRemoved: removing a helper takes every device on the same invite', () => {
+  const members = [
+    { pubkey: 'o'.repeat(64), role: 'owner' },
+    { pubkey: A, role: 'helper', inv: INV },
+    { pubkey: B, role: 'helper', inv: INV, via: A },
+    { pubkey: 'c'.repeat(64), role: 'helper', inv: 'cd'.repeat(16) },
+    { pubkey: 'd'.repeat(64), role: 'helper', inv: INV, via: A, removed: true },
+  ]
+  assert.deepEqual(expandRemoved(members, [A]), [A, B])
+  assert.deepEqual(expandRemoved(members, ['c'.repeat(64)]), ['c'.repeat(64)])
+  assert.deepEqual(expandRemoved(members, ['o'.repeat(64)]), ['o'.repeat(64)], 'an own device has no invite')
+  assert.deepEqual(expandRemoved(members, [B]), [B], 'a vouched device going does not take the helper')
+})

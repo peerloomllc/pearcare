@@ -199,7 +199,27 @@ function stillPending (pending, members, movedAt, now = Date.now()) {
   })
 }
 
+// Removing a helper (Stop helping or Leave) removes every helper member
+// admitted through the same invite: the helper and their other devices
+// (proposals/2026-12-04-helper-linked-device-writes.md). `members` are the
+// member rows of the base. Pure; returns the full list, `removed` first.
+function expandRemoved (members, removed) {
+  const out = [...new Set(removed || [])]
+  const invs = new Set()
+  for (const m of members || []) {
+    // Only from the helper the owner approved: a device admitted on a
+    // voucher (`via`) going does not take the helper with it.
+    if (m && out.includes(m.pubkey) && m.role === 'helper' && !m.via && typeof m.inv === 'string') invs.add(m.inv)
+  }
+  for (const m of members || []) {
+    if (!m || m.role !== 'helper' || m.removed === true || !invs.has(m.inv)) continue
+    if (!out.includes(m.pubkey)) out.push(m.pubkey)
+  }
+  return out
+}
+
 module.exports = {
+  expandRemoved,
   MOVED_KEY,
   MOVE_WAIT_MS,
   sealFor,
