@@ -215,3 +215,18 @@ test('a leftOk that is not signed by an owner does not make the leaver drop its 
   await waitFor('the owner shows Ben as left', async () => (await listState(O, 'Ben')) === 'left', 90000)
   await waitFor('Ben dropped the old base', () => ben.H.engine.bases.get(group) === undefined, 60000)
 })
+
+test('a helper the owner removed taps Remove: the old copy goes at once', async (t) => {
+  const { O, helpers: [ben] } = await setUp(t, ['Ben'])
+  const group = ben.groupId
+
+  await O.call('help:remove', { inv: ben.inv })
+  await waitFor('Ben sees he was removed', async () => (await ben.H.call('help:mine', {}))[0]?.state === 'removed')
+
+  // The owner has already moved off this base and will never answer a leave.
+  await ben.H.call('help:leave', { groupId: group })
+  assert.deepEqual(await ben.H.call('help:mine', {}), [], 'gone from the list')
+  assert.equal(await ben.H.call('raw:leaving', { groupId: group }), false, 'no leave waiting for an answer')
+  assert.equal(ben.H.engine.bases.get(group) === undefined, true, 'the old base is closed at once')
+  assert.equal(!!(await ben.H.engine.localDb.get('groups:joined:' + group).catch(() => null)), false, 'and not opened again on the next start')
+})

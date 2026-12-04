@@ -74,7 +74,19 @@ async function dropLeaving (ctx, groupId) {
   await ctx.destroyGroup(groupId).catch(() => {})
 }
 async function sweepLeaving (ctx, now = Date.now()) {
-  for (const r of await leavingRows(ctx)) if (now - r.at >= LEAVING_MAX_MS) await dropLeaving(ctx, r.groupId)
+  for (const r of await leavingRows(ctx)) {
+    if (now - r.at >= LEAVING_MAX_MS || await removedHere(ctx, r.groupId)) await dropLeaving(ctx, r.groupId)
+  }
+}
+// The owner removed this device as a helper on this care base and did not
+// hand it to another of the person's devices (no replacedBy). Removing always
+// moves the profile to a fresh base, so no owner device is left on this one to
+// answer a leave: the copy can go at once.
+async function removedHere (ctx, groupId) {
+  const base = ctx.bases.get(groupId)
+  if (!base) return false
+  const mine = await profiles.viewGet(base, wire.memberKey(pubkeyHex(ctx))).catch(() => null)
+  return !!mine && mine.role === 'helper' && mine.removed === true && !dw.isHex64(mine.replacedBy)
 }
 // RCA: one line per decision, keys cut to 8 characters.
 function rca (line) { try { console.log('[pearcare] ' + line) } catch {} }
@@ -1102,7 +1114,10 @@ const methods = {
       // Only the device that joined can tell the owner it left.
       throw new Error('You help them from your other device. Stop helping there.')
     }
+    const gone = await removedHere(ctx, row.groupId)
     await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
+    // Already removed: nobody will answer a leave, so forget the base now.
+    if (gone) { await dropLeaving(ctx, row.groupId); return { ok: true } }
     // Tell the owner (proposals/2026-11-30-helper-leaves.md): keep the base,
     // hidden, until an owner device answers, then drop it.
     await ctx.localDb.put(LEAVING + row.groupId, { at: Date.now(), inv: row.inv, owner: row.owner })
