@@ -10,6 +10,10 @@
 //     list them as `seeders` on the care base's `profile` row, so a helper's
 //     phone fetches from them too and catches up while the owner's phone is
 //     off. (An extra field: older builds keep it and ignore it.)
+//   - A care base this phone helps on, or a view base it follows: the seeders
+//     its owner names (profile.seeders, share:meta.seeders). The device that
+//     joined copies them onto its helping: or follow: row, so the person's
+//     other devices can fetch before the base has anything.
 //   - A view base only when the owner turned the seeder on for that viewer:
 //     `seeder: true` on the personal `view:` row, and the keys in that view
 //     base's `share:meta.seeders`, so the viewer's phone fetches from them.
@@ -40,12 +44,17 @@ async function ownSeeders (localDb) {
 // The seeders another person's base names: share:meta.seeders on a view base,
 // profile.seeders on a care base this phone helps on.
 async function baseSeeders (base) {
+  return (await namedSeeders(base)) || []
+}
+
+// The same, or null while the base has neither row yet (just opened).
+async function namedSeeders (base) {
   try {
     const meta = (await base.view.get('share:meta'))?.value
     if (meta) return cleanKeys(meta.seeders)
     const profile = (await base.view.get('profile'))?.value
-    return cleanKeys(profile && profile.seeders)
-  } catch { return [] }
+    return profile ? cleanKeys(profile.seeders) : null
+  } catch { return null }
 }
 
 function personalId (base) { return PERSONAL + b4a.toString(base.key, 'hex') }
@@ -60,7 +69,13 @@ async function seedersFor (engine, id, base) {
   if (archived) return []
   const share = (await listPersonal(engine.localDb, 'view:').catch(() => [])).find((v) => v && v.shareId === id)
   if (share) return share.seeder === true && !share.revoked ? ownSeeders(engine.localDb) : []
-  return baseSeeders(base)
+  const named = await namedSeeders(base)
+  if (named) return named
+  // Opened on another own device from a helping: or follow: row, before
+  // anything arrived: the seeders the device that joined copied onto the row,
+  // so this one can fetch from them alone.
+  const row = await getPersonal(engine.localDb, 'helping:' + id).catch(() => null) || await getPersonal(engine.localDb, 'follow:' + id).catch(() => null)
+  return row && !row.removed ? cleanKeys(row.seeders) : []
 }
 
 function getSeeding (engine) {
@@ -86,4 +101,4 @@ function getSeeding (engine) {
   return s
 }
 
-module.exports = { getSeeding, ownSeeders, baseSeeders, cleanKeys, personalId, seedersFor }
+module.exports = { getSeeding, ownSeeders, baseSeeders, namedSeeders, cleanKeys, personalId, seedersFor }

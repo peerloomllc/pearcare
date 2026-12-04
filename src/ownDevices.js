@@ -45,6 +45,7 @@ const { getDeviceLink, putPersonal, getPersonal, listPersonal, republishMirror, 
 const profiles = require('./careProfiles')
 const move = require('./careMove')
 const helpers = require('./helpers')
+const seeders = require('./seeders')
 
 const TICK_MS = 15_000
 const CONSUME_TIMEOUT_MS = 90_000
@@ -53,6 +54,12 @@ const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 // A care base this phone mounted for the own profile (seedGroups or mount), so
 // one the profile has since moved away from can be dropped.
 const OWN_MOUNT = 'local:ownbase:'
+// A care base another own device helps on, or a view base another own device
+// follows, opened here from the personal row (proposals/2026-12-04-helping-
+// follows-your-devices.md, part 1). LINKED_GONE: the helper this person was
+// there was removed, so this phone never opens that base again.
+const LINKED_MOUNT = 'local:linkedMount:'
+const LINKED_GONE = 'local:linkedGone:'
 const viewGet = profiles.viewGet
 
 function signPersonal (ctx, value) {
@@ -109,6 +116,7 @@ function kick (ctx, delay = 300) {
 async function runOnce (st) {
   const { ctx } = st
   await mount(ctx)
+  await stampSeeders(ctx).catch(() => 0)
   watchBases(st)
   await finishOwnMove(ctx)
   const announced = await announce(ctx).catch(() => false)
@@ -144,10 +152,106 @@ const inviteFor = (g) => toInviteKey({ groupId: g.groupId, groupKey: g.groupKey,
 // view base whose share was stopped on another device.
 async function mount (ctx) {
   const all = await profiles.ownProfiles(ctx)
-  if (!all.length) return 0
   let n = 0
-  await dropStale(ctx, all)
-  for (const own of all) n += await mountOne(ctx, own)
+  if (all.length) {
+    await dropStale(ctx, all)
+    for (const own of all) n += await mountOne(ctx, own)
+  }
+  n += await mountLinked(ctx, all).catch(() => 0)
+  return n
+}
+
+// The people this person helps and the shares they follow, joined on another
+// own device: open each base here too, read only (src/careProfiles.js
+// madeHere), and close it once the row is removed or no row names it.
+// Following a move is the joining device's job: this one follows the new
+// helping: row it writes, and closes the old base once that row is removed.
+async function mountLinked (ctx, own) {
+  const me = pubkeyHex(ctx)
+  const mine = new Set()
+  for (const o of own) { mine.add(o.groupId); if (o.movedFrom) mine.add(o.movedFrom) }
+  const keep = new Set()
+  const drop = new Set()
+  const want = []
+  for (const r of await listPersonal(ctx.localDb, 'helping:')) {
+    // Rows made here are handled by src/helpers.js (a Leave keeps the base
+    // until the owner answers).
+    if (!r || !r.groupId || profiles.madeHere(ctx, r)) continue
+    if (r.removed) { drop.add(r.groupId); continue }
+    keep.add(r.groupId)
+    for (const g of [r.movedFrom, ...(Array.isArray(r.alsoFrom) ? r.alsoFrom : [])]) if (g) keep.add(g)
+    if (r.groupKey && r.careBaseKey && r.careEncKey) want.push({ id: r.groupId, maker: r.pubkey, inv: { groupId: r.groupId, groupKey: r.groupKey, encryptionKey: r.careEncKey, bootstrap: r.careBaseKey } })
+  }
+  for (const r of await listPersonal(ctx.localDb, 'follow:')) {
+    if (!r || !r.shareId) continue
+    if (r.removed) { drop.add(r.shareId); continue }
+    keep.add(r.shareId)
+    if (r.groupKey && r.viewBaseKey && r.viewEncKey) want.push({ id: r.shareId, maker: null, inv: { groupId: r.shareId, groupKey: r.groupKey, encryptionKey: r.viewEncKey, bootstrap: r.viewBaseKey } })
+  }
+  for await (const { key } of ctx.localDb.createReadStream({ gt: LINKED_MOUNT, lt: LINKED_MOUNT + '~' })) {
+    const g = String(key).slice(LINKED_MOUNT.length)
+    if (!keep.has(g)) drop.add(g)
+  }
+  let n = 0
+  for (const g of drop) {
+    if (keep.has(g) || mine.has(g)) continue
+    if (await closeLinked(ctx, g)) n++
+  }
+  for (const w of want) {
+    if (mine.has(w.id)) continue
+    if ((await ctx.localDb.get(LINKED_GONE + w.id).catch(() => null))?.value) { await closeLinked(ctx, w.id); continue }
+    let base = ctx.bases.get(w.id)
+    if (!base) {
+      await ctx.localDb.put(LINKED_MOUNT + w.id, { at: Date.now() })
+      try { await ctx.joinGroup({ inviteKey: inviteFor(w.inv), announce: true }) } catch { continue }
+      base = ctx.bases.get(w.id)
+      n++
+      ctx.emit(w.maker ? 'help:changed' : 'care:changed', { groupId: w.id })
+    }
+    // The helper this person was there has been removed: the owner moved on
+    // without them. Close it here and never open it again.
+    if (w.maker && base && w.maker !== me) {
+      const m = await viewGet(base, wire.memberKey(w.maker))
+      if (m && m.role === 'helper' && m.removed === true) {
+        await ctx.localDb.put(LINKED_GONE + w.id, { at: Date.now() })
+        await closeLinked(ctx, w.id)
+      }
+    }
+  }
+  return n
+}
+
+async function closeLinked (ctx, g) {
+  await ctx.localDb.del(LINKED_MOUNT + g).catch(() => {})
+  if (!ctx.bases.get(g)) return false
+  await ctx.localDb.del('groups:joined:' + g).catch(() => {})
+  await ctx.destroyGroup(g).catch(() => {})
+  ctx.emit('help:changed', { groupId: g })
+  ctx.emit('care:changed', { groupId: g })
+  return true
+}
+
+// The device that joined: copy the seeders the owner names onto its
+// helping: or follow: row, so the person's other devices can fetch from them
+// before the base has anything (src/seeders.js).
+async function stampSeeders (ctx) {
+  let n = 0
+  for (const [type, idOf] of [['helping', (r) => r.groupId], ['follow', (r) => r.shareId]]) {
+    for (const r of await listPersonal(ctx.localDb, type + ':')) {
+      if (!r || r.removed || !r.pubkey || !profiles.madeHere(ctx, r)) continue
+      const id = idOf(r)
+      const base = id && ctx.bases.get(id)
+      if (!base) continue
+      const list = await seeders.namedSeeders(base)
+      if (!list || list.join(',') === seeders.cleanKeys(r.seeders).join(',')) continue
+      // Read again just before writing: another method may have written it.
+      const cur = await getPersonal(ctx.localDb, type + ':' + id)
+      if (!cur || cur.removed || cur.updatedAt !== r.updatedAt) continue
+      const { sig, pubkey, updatedAt, v, ...keep } = cur
+      await putPersonal(ctx, type, type + ':' + id, signPersonal(ctx, { ...keep, seeders: list }))
+      n++
+    }
+  }
   return n
 }
 
@@ -353,7 +457,7 @@ function makeGroupPlugin (ctx) {
 
 deviceLink.setGroupPluginFactory(makeGroupPlugin)
 deviceLink.setMirrorHook((ctx, type) => {
-  if (type === 'device' || type === 'profile' || type === 'view') kick(ctx)
+  if (type === 'device' || type === 'profile' || type === 'view' || type === 'helping' || type === 'follow') kick(ctx)
 })
 
 // Called from care:status (boot) and every device: method.

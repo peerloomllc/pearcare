@@ -178,7 +178,9 @@ const methods = {
       const f = await publicFollow(ctx, row, ymd)
       if (!f.revoked) ensureMember(ctx, row.shareId, row.displayName).catch(() => {})
       // Remember their name, so the card still has it if the base never opens again.
-      if (f.ownerName && f.ownerName !== (row.ownerName || '')) {
+      // Only the device that followed writes its row: a copy written here from
+      // an older row could bring back a follow removed on another device.
+      if (f.ownerName && f.ownerName !== (row.ownerName || '') && (!row.pubkey || row.pubkey === pubkeyHex(ctx))) {
         const { sig, pubkey, updatedAt, v, ...keep } = row
         await putPersonal(ctx, 'follow', followKey(row.shareId), signPersonal(ctx, { ...keep, ownerName: f.ownerName })).catch(() => {})
       }
