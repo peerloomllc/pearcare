@@ -178,9 +178,11 @@ async function mountLinked (ctx, own) {
   const keep = new Set()
   const drop = new Set()
   const want = []
+  const madeHere = new Set()
   for (const r of await listPersonal(ctx.localDb, 'helping:')) {
     // Rows made here are handled by src/helpers.js (a Leave keeps the base
     // until the owner answers).
+    if (r && r.groupId && !r.removed && profiles.madeHere(ctx, r)) madeHere.add(r.groupId)
     if (!r || !r.groupId || profiles.madeHere(ctx, r)) continue
     if (r.removed) { drop.add(r.groupId); continue }
     keep.add(r.groupId)
@@ -195,6 +197,10 @@ async function mountLinked (ctx, own) {
   }
   for await (const { key } of ctx.localDb.createReadStream({ gt: LINKED_MOUNT, lt: LINKED_MOUNT + '~' })) {
     const g = String(key).slice(LINKED_MOUNT.length)
+    // This device took over as the helper and wrote the row as its own
+    // (proposals/2026-12-04-removing-a-helper-device-from-another.md): the
+    // base stays open, now src/helpers.js's to look after.
+    if (madeHere.has(g)) { await ctx.localDb.del(key).catch(() => {}); continue }
     if (!keep.has(g)) drop.add(g)
   }
   let n = 0
@@ -202,9 +208,20 @@ async function mountLinked (ctx, own) {
     if (keep.has(g) || mine.has(g)) continue
     if (await closeLinked(ctx, g)) n++
   }
+  // This device and the other active ones: a helper replaced by one of them
+  // is not gone (proposals/2026-12-04-removing-a-helper-device-from-another.md).
+  const ownSet = new Set([me])
+  for (const r of await deviceRows(ctx)) if (dw.deviceState(r) === 'active') ownSet.add(r.device)
   for (const w of want) {
     if (mine.has(w.id)) continue
-    if ((await ctx.localDb.get(LINKED_GONE + w.id).catch(() => null))?.value) { await closeLinked(ctx, w.id); continue }
+    const goneMark = (await ctx.localDb.get(LINKED_GONE + w.id).catch(() => null))?.value
+    if (goneMark) {
+      // Closed for the helper this row named. A row another device wrote since
+      // (it took over) opens the base again; the check below closes it again
+      // if that helper is gone too.
+      if (goneMark.maker === w.maker) { await closeLinked(ctx, w.id); continue }
+      await ctx.localDb.del(LINKED_GONE + w.id).catch(() => {})
+    }
     let base = ctx.bases.get(w.id)
     if (!base) {
       await ctx.localDb.put(LINKED_MOUNT + w.id, { at: Date.now() })
@@ -217,8 +234,8 @@ async function mountLinked (ctx, own) {
     // without them. Close it here and never open it again.
     if (w.maker && base && w.maker !== me) {
       const m = await viewGet(base, wire.memberKey(w.maker))
-      if (m && m.role === 'helper' && m.removed === true) {
-        await ctx.localDb.put(LINKED_GONE + w.id, { at: Date.now() })
+      if (m && m.role === 'helper' && m.removed === true && !(dw.isHex64(m.replacedBy) && ownSet.has(m.replacedBy))) {
+        await ctx.localDb.put(LINKED_GONE + w.id, { at: Date.now(), maker: w.maker })
         await closeLinked(ctx, w.id)
       }
     }
@@ -673,6 +690,9 @@ const methods = {
         }
       }
       ctx.emit('care:changed', { devices: true })
+      // A helped care log where the removed device was the helper: another
+      // device takes over on the next run (src/helpers.js anchorWork).
+      kick(ctx)
       return out
     })
   },

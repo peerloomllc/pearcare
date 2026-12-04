@@ -264,6 +264,10 @@ const activeHelper = (m, inv) => !!(m && m.role === 'helper' && m.removed !== tr
 function helperChecks ({ inv, helper, groupId, currentGroupId, helperMember, invite }) {
   if (groupId !== currentGroupId) return { answer: 'gone', reason: 'old-base' }
   if (!activeHelper(helperMember, inv) || helperMember.pubkey !== helper) return { answer: 'gone', reason: 'helper-gone' }
+  // A device admitted on a voucher is not the helper: it can vouch for no
+  // one and send no off (proposals/2026-12-04-removing-a-helper-device-from-
+  // another.md, the smaller fixes).
+  if (helperMember.via) return { answer: 'gone', reason: 'vouched-helper' }
   if (!invite || invite.state !== 'approved' || invite.inv !== inv) return { answer: 'gone', reason: 'invite' }
   return null
 }
@@ -318,6 +322,87 @@ function needsVoucher (voucher, { groupId, inv, writerKey, admitted, now = Date.
   return voucher.exp - now < VOUCHER_RENEW_MS
 }
 
+// --- removing the helper's device from another of their devices ------------------
+//
+// proposals/2026-12-04-removing-a-helper-device-from-another.md. Ben removes
+// his phone A (the helper the owner approved) from his tablet B or any other
+// device. The remaining device that was admitted earliest on A's voucher
+// tells the owner:
+//
+//   anchorOff  { type: 'helpAnchorOff', v: 1, groupId, inv, removed: A, by: B, ts, sig }
+//              signed by B, sent as { t: 'anchorOff', off }
+//   anchorOk   { type: 'helpAnchorOk', v: 1, groupId, inv, removed: A, pubkey, ts, sig }
+//              signed by an owner device, sent as { t: 'anchorOffOk', ok }
+//
+// The owner then makes B the helper: B's member row loses `via`, every other
+// device on A's voucher gets `via: B`, A's row is removed with `replacedBy: B`
+// and A's writer is revoked. No move.
+
+// Rollback switch. Off: no device sends anchorOff and owners ignore it.
+// Read at call time, so a test can turn it off on one phone.
+const HELPER_REANCHOR = true
+// How long B keeps telling the owner without an answer.
+const ANCHOR_OFF_MAX_MS = 30 * 24 * 60 * 60 * 1000
+
+function signAnchorOff ({ groupId, inv, removed, ts = Date.now() }, identity, byHex) {
+  return signValue({ type: 'helpAnchorOff', v: 1, groupId, inv, removed, by: byHex, ts }, identity.secretKey)
+}
+
+function validAnchorOff (off, groupId, now = Date.now()) {
+  return !!(off && typeof off === 'object' &&
+    off.type === 'helpAnchorOff' && off.v === 1 &&
+    off.groupId === groupId && isHex32(off.inv) &&
+    isHex64(off.removed) && isHex64(off.by) && off.removed !== off.by &&
+    typeof off.ts === 'number' && off.ts <= now + FUTURE_TOLERANCE_MS &&
+    verifyValueWithSigner(off, 'by'))
+}
+
+function signAnchorOk ({ groupId, inv, removed, ts = Date.now() }, identity, pubkeyHex) {
+  return signValue({ type: 'helpAnchorOk', v: 1, groupId, inv, removed, pubkey: pubkeyHex, ts }, identity.secretKey)
+}
+
+// A well formed answer to B's anchorOff. The caller checks that `pubkey` is
+// an owner of the care base.
+function validAnchorOk (ok, groupId, inv, removed) {
+  return !!(ok && typeof ok === 'object' &&
+    ok.type === 'helpAnchorOk' && ok.v === 1 &&
+    ok.groupId === groupId && isHex32(inv) && ok.inv === inv &&
+    isHex64(removed) && ok.removed === removed && isHex64(ok.pubkey) &&
+    typeof ok.ts === 'number' && verifyValue(ok))
+}
+
+// What an owner device does with { t: 'anchorOff', off }. Pure.
+//   removedMember  A's member row (off.removed)
+//   byMember       B's member row (off.by)
+//   invite         the owner's helper:{profileId}:{inv} row
+// Returns { reanchor, ok, reason }: reanchor makes B the helper; ok answers
+// so B stops sending. A refusal that will not change on a resend answers ok.
+function decideAnchorOff ({ off, groupId, currentGroupId, removedMember, byMember, invite, now = Date.now() }) {
+  if (!validAnchorOff(off, groupId, now)) return { reanchor: false, ok: false, reason: 'bad-off' }
+  if (groupId !== currentGroupId) return { reanchor: false, ok: false, reason: 'old-base' }
+  // Already done (by this off or by another device's): change nothing.
+  if (removedMember && removedMember.removed === true && isHex64(removedMember.replacedBy)) {
+    return { reanchor: false, ok: true, reason: removedMember.replacedBy === off.by ? 'already' : 'replaced' }
+  }
+  // A must be the helper the owner approved, still active, on this invite.
+  if (!activeHelper(removedMember, off.inv) || removedMember.pubkey !== off.removed || removedMember.via) return { reanchor: false, ok: true, reason: 'helper-gone' }
+  if (!invite || invite.state !== 'approved' || invite.inv !== off.inv) return { reanchor: false, ok: true, reason: 'invite' }
+  // B must be an admitted device on A's voucher.
+  if (!activeHelper(byMember, off.inv) || byMember.pubkey !== off.by || byMember.via !== off.removed || !isHex64(byMember.writerKey)) return { reanchor: false, ok: false, reason: 'not-vouched' }
+  return { reanchor: true, ok: true, reason: 'reanchor' }
+}
+
+// Which of the helper's remaining devices takes over when `maker` (the
+// helper the owner approved) was removed from the person's devices: the
+// admitted device on its voucher with the earliest addedAt, pubkey breaking
+// a tie, among `own` (the person's active devices, this one included).
+// Pure; returns a pubkey or null when none is admitted.
+function pickAnchor ({ maker, inv, members, own }) {
+  const c = (members || []).filter((m) => activeHelper(m, inv) && m.via === maker && isHex64(m.writerKey) && own.has(m.pubkey) && m.pubkey !== maker)
+  c.sort((a, b) => ((a.addedAt || 0) - (b.addedAt || 0)) || (a.pubkey < b.pubkey ? -1 : a.pubkey > b.pubkey ? 1 : 0))
+  return c.length ? c[0].pubkey : null
+}
+
 // The short key prefixes the RCA lines use.
 const short = (s) => String(s || '').slice(0, 8)
 
@@ -354,5 +439,13 @@ module.exports = {
   decideDevice,
   decideDeviceOff,
   needsVoucher,
+  HELPER_REANCHOR,
+  ANCHOR_OFF_MAX_MS,
+  signAnchorOff,
+  validAnchorOff,
+  signAnchorOk,
+  validAnchorOk,
+  decideAnchorOff,
+  pickAnchor,
   short,
 }

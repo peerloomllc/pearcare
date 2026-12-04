@@ -357,3 +357,161 @@ test('expandRemoved: removing a helper takes every device on the same invite', (
   assert.deepEqual(expandRemoved(members, ['o'.repeat(64)]), ['o'.repeat(64)], 'an own device has no invite')
   assert.deepEqual(expandRemoved(members, [B]), [B], 'a vouched device going does not take the helper')
 })
+
+// --- removing the helper's device from another of their devices -----------------
+// (proposals/2026-12-04-removing-a-helper-device-from-another.md)
+
+const devD = generateKeypair() // a third device of the helper
+const D = hex(devD)
+const WKA = 'f'.repeat(64)
+const WKD = '9'.repeat(64)
+
+function anchorScene (over = {}) {
+  return {
+    off: hw.signAnchorOff({ groupId: GID, inv: INV, removed: A, ts: T0 }, devB, B),
+    groupId: GID,
+    currentGroupId: GID,
+    removedMember: { pubkey: A, role: 'helper', inv: INV, writerKey: WKA },
+    byMember: { pubkey: B, role: 'helper', inv: INV, writerKey: WK, via: A },
+    invite: { inv: INV, state: 'approved' },
+    now: NOW,
+    ...over,
+  }
+}
+const decideAnchor = (over) => hw.decideAnchorOff(anchorScene(over))
+
+test('anchorOff: signed by the device taking over, bound to one base, one invite and the removed helper', () => {
+  const off = hw.signAnchorOff({ groupId: GID, inv: INV, removed: A, ts: T0 }, devB, B)
+  assert.equal(hw.validAnchorOff(off, GID, NOW), true)
+  assert.equal(off.by, B)
+  assert.equal(hw.validAnchorOff(off, 'another-group-id-0000000000', NOW), false)
+  assert.equal(hw.validAnchorOff({ ...off, removed: D }, GID, NOW), false, 'tampered')
+  assert.equal(hw.validAnchorOff(hw.signAnchorOff({ groupId: GID, inv: INV, removed: A, ts: T0 }, devX, B), GID, NOW), false, 'forged')
+  assert.equal(hw.validAnchorOff(hw.signAnchorOff({ groupId: GID, inv: INV, removed: B, ts: T0 }, devB, B), GID, NOW), false, 'cannot name itself')
+  assert.equal(hw.validAnchorOff(hw.signAnchorOff({ groupId: GID, inv: INV, removed: A, ts: NOW + 10 * 60_000 }, devB, B), GID, NOW), false, 'from the future')
+  const ok = hw.signAnchorOk({ groupId: GID, inv: INV, removed: A, ts: NOW }, owner, hex(owner))
+  assert.equal(hw.validAnchorOk(ok, GID, INV, A), true)
+  assert.equal(hw.validAnchorOk(ok, GID, INV, D), false)
+  assert.equal(hw.validAnchorOk(ok, GID, 'cd'.repeat(16), A), false)
+})
+
+test('decideAnchorOff: B, admitted on A\'s voucher, takes over once', () => {
+  assert.deepEqual(decideAnchor(), { reanchor: true, ok: true, reason: 'reanchor' })
+  // Already done by this off, or by another device first (both remove at once).
+  assert.deepEqual(decideAnchor({ removedMember: { pubkey: A, role: 'helper', inv: INV, removed: true, replacedBy: B } }), { reanchor: false, ok: true, reason: 'already' })
+  assert.deepEqual(decideAnchor({ removedMember: { pubkey: A, role: 'helper', inv: INV, removed: true, replacedBy: D } }), { reanchor: false, ok: true, reason: 'replaced' })
+  // The owner removed Ben already: nothing to take over.
+  assert.deepEqual(decideAnchor({ removedMember: { pubkey: A, role: 'helper', inv: INV, removed: true } }), { reanchor: false, ok: true, reason: 'helper-gone' })
+  assert.equal(decideAnchor({ invite: { inv: INV, state: 'removed' } }).reanchor, false)
+  // An old base: no answer, B sends on the one it follows next.
+  assert.deepEqual(decideAnchor({ currentGroupId: 'the-new-base-group-id-01' }), { reanchor: false, ok: false, reason: 'old-base' })
+  // Forged or replayed with other fields: no answer.
+  assert.equal(decideAnchor({ off: hw.signAnchorOff({ groupId: GID, inv: INV, removed: A, ts: T0 }, devX, B) }).reason, 'bad-off')
+  // A replay after a new invite names the old inv.
+  assert.equal(decideAnchor({ removedMember: { pubkey: A, role: 'helper', inv: 'cd'.repeat(16), writerKey: WKA } }).reanchor, false)
+  // B not admitted yet (no writer key) or on another helper's voucher: keep asking.
+  assert.deepEqual(decideAnchor({ byMember: { pubkey: B, role: 'helper', inv: INV, via: A } }), { reanchor: false, ok: false, reason: 'not-vouched' })
+  assert.equal(decideAnchor({ byMember: { pubkey: B, role: 'helper', inv: INV, writerKey: WK, via: hex(devX) } }).reanchor, false)
+  assert.equal(decideAnchor({ byMember: { pubkey: B, role: 'owner', writerKey: WK } }).reanchor, false)
+})
+
+test('abuse: a removed device cannot remove the others, leave for the helper or take over back', () => {
+  // After the re-anchor A's row is removed, replaced by B; D is on B's voucher.
+  const aRow = { pubkey: A, role: 'helper', inv: INV, writerKey: WKA, removed: true, replacedBy: B }
+  const bRow = { pubkey: B, role: 'helper', inv: INV, writerKey: WK, anchoredFrom: A }
+  const dRow = { pubkey: D, role: 'helper', inv: INV, writerKey: WKD, via: B }
+  // deviceOff from A for B or D: refused (A is not an active helper).
+  for (const [dev, m] of [[B, bRow], [D, dRow]]) {
+    const off = hw.signDeviceOff({ groupId: GID, inv: INV, device: dev, ts: T0 }, devA, A)
+    const d = hw.decideDeviceOff({ off, groupId: GID, currentGroupId: GID, helperMember: aRow, invite: { inv: INV, state: 'approved' }, deviceMember: m, now: NOW })
+    assert.equal(d.revoke, false)
+    assert.equal(d.reason, 'helper-gone')
+  }
+  // A vouching for a new device: refused.
+  const v = hw.signVoucher({ groupId: GID, inv: INV, device: hex(devX), writerKey: WK, ts: T0 }, devA, A)
+  const req = hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: WK, ts: T0 }, devX, hex(devX))
+  assert.equal(hw.decideDevice({ req, voucher: v, groupId: GID, currentGroupId: GID, helperMember: aRow, invite: { inv: INV, state: 'approved' }, deviceMember: null, viaCount: 0, now: NOW }).admit, false)
+  // A claiming B was removed, to take over back: refused, A is not admitted.
+  const back = hw.signAnchorOff({ groupId: GID, inv: INV, removed: B, ts: T0 }, devA, A)
+  const d = hw.decideAnchorOff({ off: back, groupId: GID, currentGroupId: GID, removedMember: bRow, byMember: aRow, invite: { inv: INV, state: 'approved' }, now: NOW })
+  assert.equal(d.reanchor, false)
+  assert.equal(d.reason, 'not-vouched')
+  // Leave from A: handleLeft acts only on an active member row (src/helpers.js);
+  // A's row is removed, so a Leave from it ends nothing (multi-peer test).
+  assert.equal(aRow.removed, true)
+})
+
+test('abuse: a device on a voucher still cannot end the helping', () => {
+  // Leaving for the helper: a device with via is never the one that spreads.
+  const members = [
+    { pubkey: A, role: 'helper', inv: INV },
+    { pubkey: B, role: 'helper', inv: INV, via: A },
+    { pubkey: D, role: 'helper', inv: INV, via: A },
+  ]
+  assert.deepEqual(expandRemoved(members, [B]), [B])
+  // D (on A's voucher) naming B, which is not the helper: refused.
+  const off = hw.signAnchorOff({ groupId: GID, inv: INV, removed: B, ts: T0 }, devD, D)
+  const d = hw.decideAnchorOff({ off, groupId: GID, currentGroupId: GID, removedMember: { pubkey: B, role: 'helper', inv: INV, writerKey: WK, via: A }, byMember: { pubkey: D, role: 'helper', inv: INV, writerKey: WKD, via: A }, invite: { inv: INV, state: 'approved' }, now: NOW })
+  assert.equal(d.reanchor, false)
+  assert.equal(d.reason, 'helper-gone')
+  // Taking over keeps the helping going: after it, removing B takes D too.
+  const after = [
+    { pubkey: A, role: 'helper', inv: INV, removed: true, replacedBy: B },
+    { pubkey: B, role: 'helper', inv: INV, anchoredFrom: A },
+    { pubkey: D, role: 'helper', inv: INV, via: B },
+  ]
+  assert.deepEqual(expandRemoved(after, [B]), [B, D])
+})
+
+test('smaller fix: a device on a voucher cannot vouch or send an off (no chained vouching)', () => {
+  const bRow = { pubkey: B, role: 'helper', inv: INV, writerKey: WK, via: A }
+  const v = hw.signVoucher({ groupId: GID, inv: INV, device: D, writerKey: WKD, ts: T0 }, devB, B)
+  const req = hw.signDeviceRequest({ groupId: GID, inv: INV, writerKey: WKD, ts: T0 }, devD, D)
+  const d = hw.decideDevice({ req, voucher: v, groupId: GID, currentGroupId: GID, helperMember: bRow, invite: { inv: INV, state: 'approved' }, deviceMember: null, viaCount: 0, now: NOW })
+  assert.equal(d.admit, false)
+  assert.equal(d.reason, 'vouched-helper')
+  const off = hw.signDeviceOff({ groupId: GID, inv: INV, device: D, ts: T0 }, devB, B)
+  const o = hw.decideDeviceOff({ off, groupId: GID, currentGroupId: GID, helperMember: bRow, invite: { inv: INV, state: 'approved' }, deviceMember: { pubkey: D, role: 'helper', inv: INV, writerKey: WKD, via: B }, now: NOW })
+  assert.equal(o.revoke, false)
+  // Once B took over (no via), it vouches as the helper.
+  const d2 = hw.decideDevice({ req, voucher: v, groupId: GID, currentGroupId: GID, helperMember: { ...bRow, via: undefined }, invite: { inv: INV, state: 'approved' }, deviceMember: null, viaCount: 0, now: NOW })
+  assert.equal(d2.admit, true)
+})
+
+test('pickAnchor: the earliest admitted device on the voucher, among the person\'s active devices', () => {
+  const own = new Set([B, D])
+  const members = [
+    { pubkey: A, role: 'helper', inv: INV, writerKey: WKA, addedAt: 1 },
+    { pubkey: D, role: 'helper', inv: INV, writerKey: WKD, via: A, addedAt: 5 },
+    { pubkey: B, role: 'helper', inv: INV, writerKey: WK, via: A, addedAt: 9 },
+  ]
+  assert.equal(hw.pickAnchor({ maker: A, inv: INV, members, own }), D)
+  assert.equal(hw.pickAnchor({ maker: A, inv: INV, members, own: new Set([B]) }), B, 'D is not one of ours any more')
+  const tie = members.map((m) => ({ ...m, addedAt: 5 }))
+  assert.equal(hw.pickAnchor({ maker: A, inv: INV, members: tie, own }), B < D ? B : D, 'pubkey breaks a tie')
+  // Not admitted yet (no writer key), removed, or on another invite: none.
+  const none = [
+    { pubkey: B, role: 'helper', inv: INV, via: A, addedAt: 2 },
+    { pubkey: D, role: 'helper', inv: INV, writerKey: WKD, via: A, removed: true },
+  ]
+  assert.equal(hw.pickAnchor({ maker: A, inv: INV, members: none, own }), null)
+  assert.equal(hw.pickAnchor({ maker: A, inv: 'cd'.repeat(16), members, own }), null)
+})
+
+test('careDecision keeps replacedBy and anchoredFrom; an owner may drop via; a helper still cannot', () => {
+  const OWNER = hex(owner)
+  let clock = NOW - 10_000
+  const row = (kp, value) => signRow({ ...value, v: 1, signer: hex(kp), updatedAt: ++clock }, kp.secretKey)
+  const ownerMember = row(owner, { pubkey: OWNER, role: 'owner', addedBy: OWNER, addedAt: 1 })
+  const octx = { signerMember: ownerMember, anyMember: true, now: NOW }
+  const bVia = row(owner, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV, via: A })
+  const bAnchor = row(owner, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV, anchoredFrom: A, anchoredAt: NOW - 5 })
+  assert.equal(careDecision('member:' + B, bAnchor, bVia, octx), 'accept')
+  assert.equal(bAnchor.anchoredFrom, A)
+  const aGone = row(owner, { pubkey: A, role: 'helper', addedBy: OWNER, addedAt: 1, writerKey: WKA, inv: INV, removed: true, replacedBy: B, replacedAt: NOW - 5 })
+  assert.equal(careDecision('member:' + A, aGone, undefined, octx), 'accept')
+  assert.equal(aGone.replacedBy, B)
+  // B on its own cannot drop its via (only the owner's re-anchor does).
+  const self = row(devB, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV })
+  assert.equal(careDecision('member:' + B, self, bVia, { signerMember: bVia, anyMember: true, now: NOW }), 'reject')
+})
