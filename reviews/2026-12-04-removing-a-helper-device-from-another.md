@@ -18,5 +18,9 @@ is not on A's row, and a device on a voucher can no longer vouch or send an
 off. Rollback switch `HELPER_REANCHOR` in `src/helpWire.js`. Tests: unit tests
 for the message and every abuse case in `test/helpWire.test.js`, and
 `test/helperReanchor.multiPeer.test.js` (its main test fails on main).
-`npm run verify` green three times, 206 tests. Emulator check: see the PR.
+`npm run verify` green three times, 206 tests. Checked on the Pixel_8a
+emulator as the tablet, with two host engines on the real DHT and a local
+seeder: B admitted, B removed A, the owner swapped within a second, B's Took it
+reached the owner, A's next write was refused and the owner's list carried the
+swap date (all five steps passed).
 Sign-off: pending Tim's sign-off on the PR.
