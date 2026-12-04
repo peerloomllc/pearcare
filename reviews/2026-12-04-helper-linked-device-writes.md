@@ -12,5 +12,6 @@ leaving, removes every device on that invite. A device carried over by a move
 rejoins for itself. The owner's Sharing list shows "Helping, 2 devices".
 Rollback switch `HELPER_DEVICES` in `src/helpWire.js`. Tests: unit tests for
 the voucher, request, off and every abuse case, and
-`test/helperDevices.multiPeer.test.js` (fails on main). Sign-off: pending
-Tim's sign-off on the PR.
+`test/helperDevices.multiPeer.test.js` (fails on main). Checked on the Pixel_8a emulator
+as the tablet with two engines and a seeder (all four steps passed).
+Sign-off: Tim, 2026-12-04, by merging PR #107.
