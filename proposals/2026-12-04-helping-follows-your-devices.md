@@ -45,24 +45,30 @@ not on that row, so the row's keys let it read Rose's log but not write.
    `req`, `rejoin` or `left` for it and writes its `answer`. Without this the
    tablet would ask with Ben's spent invite, get `used` and write that
    answer over Ben's row in the personal base.
-5. `helpingInfo` reads the member row of every device that belongs to Ben,
-   so the tablet shows "Helping" while it reads only. Until Part 2 it shows
-   the person and the day, without Took it.
+5. On the tablet `helpingInfo` reads the member row of the device that
+   joined. As built: Settings > People I help says "You help Rose from your
+   other device", with no Remind me too and no Stop helping. Rose is not a
+   profile the tablet can open until Part 2, so there is no Took it to fail.
 6. A followed share needs nothing new to write. Rose's device admits any
    device that says hello on a view base (the link is the consent), and the
    tablet writes its own `member:` row with the same display name.
 
+7. Found while building: a device that just opened a base cannot know its
+   seeders, which are named inside that base. The device that joined copies
+   them onto its `helping:` or `follow:` row (`seeders`, an extra field older
+   builds keep), and the others fetch from those until the base has its own.
+
 **Part 2, let the tablet help (T3).** Decided, not yet approved to build;
 T3, needs its own review.
 
-7. The tablet adds the helped base to the writers in its `device:` row.
+8. The tablet adds the helped base to the writers in its `device:` row.
    Ben's phone, while it is a current helper there, signs a voucher
    `{ type: 'helpDevice', groupId, inv, pubkey, writerKey, ts, v: 1, sig }`
    and puts it on the `helping:` row as `devices: { [pubkey]: voucher }`.
-8. The tablet sends `{ t: 'device', req, voucher }` on the help channel, with
+9. The tablet sends `{ t: 'device', req, voucher }` on the help channel, with
    `req` signed by the tablet for the same `groupId` and `writerKey`. Ben's
    phone does not need to be online for this.
-9. An owner device admits it if both signatures are good, the voucher signer
+10. An owner device admits it if both signatures are good, the voucher signer
    is a current helper whose member row has that `inv`, and the invite is
    still `approved`: a member row for the tablet (role helper, the same
    `inv`, `via` = Ben's pubkey) and an addWriter with role helper. A voucher

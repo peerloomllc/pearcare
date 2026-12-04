@@ -79,16 +79,31 @@ async function helpingRow (ctx, groupId) {
   return r && !r.removed ? r : null
 }
 
-// Where this phone stands with one person it asked to help.
+// A helping: or follow: row reaches every own device through the personal
+// base, but only the device that joined (the row's signer) asked, was
+// admitted and talks to the owner about it. The others open the base to read
+// (src/ownDevices.js, proposals/2026-12-04-helping-follows-your-devices.md).
+// A row with no signer key is treated as this device's own.
+function madeHere (ctx, row) {
+  return !!row && (!row.pubkey || row.pubkey === pubkeyHex(ctx))
+}
+
+// Where this phone stands with one person it (or another own device) asked
+// to help. On another own device the state is 'other' while the device that
+// joined is a current helper, else 'other-pending'; either way read only.
 async function helpingInfo (ctx, row) {
   const base = ctx.bases.get(row.groupId)
-  const member = base ? await viewGet(base, wire.memberKey(pubkeyHex(ctx))) : null
+  const here = madeHere(ctx, row)
+  const member = base ? await viewGet(base, wire.memberKey(here ? pubkeyHex(ctx) : row.pubkey)) : null
   const profile = base ? await viewGet(base, 'profile') : null
+  const state = here
+    ? joinerState({ row, member, writable: !!(base && base.writable) })
+    : (member && wire.roleOf(member) === 'helper' && member.removed !== true ? 'other' : 'other-pending')
   return {
     id: row.groupId,
     own: false,
     groupId: row.groupId,
-    state: joinerState({ row, member, writable: !!(base && base.writable) }),
+    state,
     name: profile?.name || row.ownerName || '',
     kind: profile?.kind || 'self',
     displayName: row.displayName || '',
@@ -178,4 +193,4 @@ async function setRemind (ctx, id, on) {
   await ctx.localDb.put(REMIND_KEY, { ...(await remindMap(ctx)), [id]: { on: !!on }, updatedAt: Date.now() })
 }
 
-module.exports = { findEntry, entryById, ownProfiles, ownProfileRow, ownProfileFor, ownProfileById, ownTarget, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }
+module.exports = { madeHere, findEntry, entryById, ownProfiles, ownProfileRow, ownProfileFor, ownProfileById, ownTarget, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }

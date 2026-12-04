@@ -384,7 +384,9 @@ async function followMove (ctx, deps, from, row) {
 
 async function _followMove (ctx, deps, from, row) {
   const helping = await profiles.helpingRow(ctx, from)
-  if (!helping) return null
+  // Only the device that joined follows a move; another own device follows
+  // the helping: row that one writes (src/ownDevices.js).
+  if (!helping || !profiles.madeHere(ctx, helping)) return null
   const base = ctx.bases.get(from)
   if (!base || !row || !verifyValueWithSigner(row, 'signer')) return null
   // Only an owner of the old base may move it.
@@ -423,6 +425,7 @@ async function finishFollow (ctx, row) {
 }
 
 async function _finishFollow (ctx, row) {
+  if (!profiles.madeHere(ctx, row)) return false
   const to = row.groupId
   const from = row.movedFrom
   const nb = ctx.bases.get(to)

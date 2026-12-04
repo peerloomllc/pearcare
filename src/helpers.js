@@ -163,6 +163,9 @@ async function sendRequest (st, groupId, entry) {
   }
   const row = await profiles.helpingRow(ctx, groupId)
   if (!row) return IDLE
+  // Joined on another own device: that device asks, never this one (it would
+  // ask with a spent invite and get 'used').
+  if (!profiles.madeHere(ctx, row)) return IDLE
   const base = ctx.bases.get(groupId)
   if (!base || !base.local) return false
   // Followed a move: ask to write on the new base, bound to the member row
@@ -277,7 +280,7 @@ function watchHelpedBase (st, groupId) {
 async function checkHelped (st, groupId) {
   const { ctx } = st
   const row = await profiles.helpingRow(ctx, groupId)
-  if (!row) return
+  if (!row || !profiles.madeHere(ctx, row)) return
   const base = ctx.bases.get(groupId)
   if (!base) return
   if (row.movedFrom && base.writable) await move.finishFollow(ctx, row)
@@ -330,6 +333,8 @@ async function handleAnswer (st, groupId, ans) {
   const { ctx } = st
   const row = await profiles.helpingRow(ctx, groupId)
   if (!row || !hw.validAnswer(ans, groupId, row.inv)) return
+  // Never write the answer onto a row another own device made.
+  if (!profiles.madeHere(ctx, row)) return
   // Only an owner of this care base (its member rows are readable here) or
   // the device that made the link may answer.
   const base = ctx.bases.get(groupId)
@@ -525,6 +530,7 @@ const methods = {
     const own = await profiles.ownProfileFor(ctx, parsed.groupId)
     if (own) throw new Error('This is your own helper link. Send it to the person who will help you.')
     const cur = await getPersonal(ctx.localDb, helpingKey(parsed.groupId))
+    if (cur && !cur.removed && !profiles.madeHere(ctx, cur)) throw new Error('You already help them from your other device.')
     const same = cur && !cur.removed && cur.inv === parsed.inv
     if (!same && helpLinkExpired(parsed)) throw new Error('This invite is more than a day old. Ask them for a new one.')
     const name = hw.cleanName(displayName)
@@ -569,6 +575,8 @@ const methods = {
   'help:leave': async ({ groupId } = {}, ctx) => {
     const row = await profiles.helpingRow(ctx, String(groupId))
     if (!row) return { ok: true, already: true }
+    // Only the device that joined can tell the owner it left.
+    if (!profiles.madeHere(ctx, row)) throw new Error('You help them from your other device. Stop helping there.')
     await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
     // Tell the owner (proposals/2026-11-30-helper-leaves.md): keep the base,
     // hidden, until an owner device answers, then drop it.

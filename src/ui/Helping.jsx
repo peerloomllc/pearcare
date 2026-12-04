@@ -337,7 +337,9 @@ const ENDED = {
 //             out of date (it still says "Helping Rose"), so reload it.
 export function MyHelpCards ({ onChange, activeId }) {
   const [list, refresh] = useMyHelp(onChange)
-  const shown = (list || []).filter((h) => h.state !== 'helping' && h.state !== 'moving')
+  // 'other' and 'other-pending': joined on another own device, which shows
+  // these cards and their buttons itself.
+  const shown = (list || []).filter((h) => h.state !== 'helping' && h.state !== 'moving' && h.state !== 'other' && h.state !== 'other-pending')
   const stale = !!activeId && shown.some((h) => h.groupId === activeId)
   useEffect(() => { if (stale && onChange) onChange() }, [stale])
   if (!shown.length) return null
@@ -377,7 +379,10 @@ export function PeopleIHelp ({ onChange }) {
   const [list, refresh] = useMyHelp(onChange)
   const [leaving, setLeaving] = useState(null)
   const helping = (list || []).filter((h) => h.state === 'helping')
-  if (!helping.length) return null
+  // Helping from another own device: this one reads only, so no Remind me too
+  // and no Stop helping here (proposals/2026-12-04-helping-follows-your-devices.md).
+  const elsewhere = (list || []).filter((h) => h.state === 'other')
+  if (!helping.length && !elsewhere.length) return null
   const setRemind = async (h, v) => {
     if (v) await call('shell:notifications:request', {}).catch(() => {})
     await call('remind:set', { id: h.id, on: v }).catch(() => {})
@@ -404,6 +409,12 @@ export function PeopleIHelp ({ onChange }) {
           </div>
           <p className='muted' style={{ marginTop: 0 }}>{h.remind ? 'This phone rings for their reminders too.' : 'Only their phone rings. Turn this on to get their reminders here too.'}</p>
           <button className='btn plain' style={{ marginBottom: 0 }} onClick={() => setLeaving(h)}>Stop helping {h.name || 'them'}</button>
+        </div>
+      ))}
+      {elsewhere.map((h) => (
+        <div className='card' key={h.groupId}>
+          <div style={{ fontWeight: 700 }}>{h.name || 'Someone'}</div>
+          <p className='muted' style={{ marginBottom: 0 }}>You help {h.name || 'them'} from your other device. Use that device to mark things for them or to stop helping.</p>
         </div>
       ))}
       <BottomSheet open={!!leaving} onClose={() => setLeaving(null)} title={'Stop helping ' + (leaving?.name || 'them') + '?'}>
