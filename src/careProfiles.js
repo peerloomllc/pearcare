@@ -18,7 +18,7 @@
 
 const b4a = require('b4a')
 const wire = require('./careWire')
-const { joinerState } = require('./helpWire')
+const { joinerState, pickAnchor } = require('./helpWire')
 const { listPersonal, getPersonal } = require('./deviceLink')
 
 const ACTIVE_KEY = 'local:active'
@@ -103,6 +103,16 @@ async function helpingInfo (ctx, row) {
   let state = here
     ? joinerState({ row, member, writable: !!(base && base.writable) })
     : (member && wire.roleOf(member) === 'helper' && member.removed !== true ? 'other' : 'other-pending')
+  // 'lost': the device that joined was removed from this person's devices,
+  // and none of the others is admitted to take over from it (proposals/2026-
+  // 12-04-removing-a-helper-device-from-another.md). Nothing can tell the
+  // owner, so the person is asked to get a new invite.
+  if (state === 'other' && base && !member.via && await makerRemoved(ctx, row.pubkey)) {
+    const own = await ownDeviceSet(ctx)
+    const members = []
+    for await (const { value } of base.view.createReadStream(wire.MEMBER_RANGE)) members.push(value)
+    if (!pickAnchor({ maker: row.pubkey, inv: row.inv, members, own })) state = 'lost'
+  }
   if (state === 'other' && base && base.writable) {
     const mine = await viewGet(base, wire.memberKey(pubkeyHex(ctx)))
     if (wire.roleOf(mine) === 'helper' && mine.via === row.pubkey) state = 'helping'
@@ -119,6 +129,21 @@ async function helpingInfo (ctx, row) {
     base,
     row,
   }
+}
+
+// Was the device `pk` removed from this person's devices (a device: row)?
+async function makerRemoved (ctx, pk) {
+  const r = await getPersonal(ctx.localDb, 'device:' + pk)
+  return !!(r && r.device === pk && r.removed === true)
+}
+
+// This device and the person's other active devices.
+async function ownDeviceSet (ctx) {
+  const out = new Set([pubkeyHex(ctx)])
+  for (const r of await listPersonal(ctx.localDb, 'device:')) {
+    if (r && r.removed !== true && r.pubkey === r.device && typeof r.device === 'string') out.add(r.device)
+  }
+  return out
 }
 
 // Every profile this phone can open now, own first.

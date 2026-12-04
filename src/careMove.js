@@ -128,6 +128,7 @@ async function writeMembers (ctx, oldBase, newGroupId, m) {
     // A helper's other device stays one (proposals/2026-12-04-helper-linked-
     // device-writes.md); it rejoins with its own sealed box.
     if (value.via) row.via = value.via
+    if (value.anchoredFrom) row.anchoredFrom = value.anchoredFrom
     await putCare(ctx, newGroupId, wire.memberKey(value.pubkey), row)
   }
   return stay
@@ -271,7 +272,9 @@ async function moveInvites (ctx, m) {
   for (const row of await listPersonal(ctx.localDb, 'helper:' + m.profileId + ':')) {
     if (row.groupId !== m.from) continue
     let next = null
-    if (row.request && (m.removed || []).includes(row.request.pubkey)) {
+    // row.anchor: another of the helper's devices took over (proposals/
+    // 2026-12-04-removing-a-helper-device-from-another.md).
+    if (row.request && ((m.removed || []).includes(row.request.pubkey) || (row.anchor && (m.removed || []).includes(row.anchor)))) {
       if (row.state !== 'removed') next = { ...stripPersonal(row), state: 'removed', endedAt: Date.now() }
     } else if (row.state === 'approved') next = { ...stripPersonal(row), groupId: m.to.groupId }
     else if (row.state === 'open' || row.state === 'waiting') next = { ...stripPersonal(row), groupId: m.to.groupId, state: 'declined', endedAt: Date.now() }

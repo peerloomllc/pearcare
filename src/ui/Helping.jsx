@@ -18,6 +18,8 @@ const untilWords = (ms) => {
   return (sameDay ? 'today' : 'tomorrow') + ' at ' + clockWords(ms)
 }
 const nameOf = (h) => h.name || h.label || 'Someone'
+// "4 Dec": the quiet line when another of a helper's devices took over.
+const dayMonth = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 // help:list (owner), kept current while shown.
 export function useHelpers () {
@@ -275,6 +277,8 @@ export function HelperList ({ myName, onNamed, person }) {
                 <RoundIcon icon={Trash} label={'Stop ' + nameOf(h) + ' helping'} tone='danger' onClick={() => { setStopErr(''); setStopping(h) }} />
               </CardHead>
               <div className='muted'>{h.devices > 1 ? 'Helping, ' + h.devices + ' devices' : 'Helping'}</div>
+              {/* proposals/2026-12-04-removing-a-helper-device-from-another.md */}
+              {h.replacedAt && <div className='muted'>They removed a device on {dayMonth(h.replacedAt)}. Another of their devices took over.</div>}
             </>
           )}
           {h.state === 'open' && (
@@ -330,6 +334,8 @@ const ENDED = {
   used: () => 'Someone else already used this invite. Ask them for a new one.',
   gone: () => 'This invite was cancelled. Ask them for a new one.',
   removed: (n) => n + ' stopped your help. You can no longer change anything.',
+  // The device you joined on was removed and no other device can take over.
+  lost: (n) => 'The device you joined on was removed. To help ' + (n === 'They' ? 'them' : n) + ' again, ask them to stop your help and send you a new invite.',
 }
 // 'moving' is not shown: the old care log stays on screen until the new one
 // is ready.
