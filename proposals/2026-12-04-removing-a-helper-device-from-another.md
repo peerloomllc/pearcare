@@ -5,7 +5,7 @@
   keep helping without a new invite.
 - **Tier:** T3 (a new message on `pearcare/help/1`, a new way to change which
   device the owner treats as the approved helper).
-- **Status:** Proposed, awaiting Tim's approval.
+- **Status:** Approved 2026-12-04 by Tim.
 - **Background:** follows proposals/2026-12-04-helper-linked-device-writes.md
   (Part 2, PR #107). Ben's phone A joined Rose's care log by invite, his tablet
   B was admitted on A's voucher (`via: A`), Rose's phone is C.
@@ -135,14 +135,12 @@ Helper: `anchor <sent|adopted|lost> g=<8> old=<8>`. The member rows keep
 - **Device check:** the emulator as B, host engines on the real DHT as A and
   C, as for Part 2.
 
-## Open questions for Tim
+## Decided (Tim, 2026-12-04)
 
-1. **Re-anchor on its own, or ask Rose?** Recommend on its own, with the quiet
-   Sharing line. Asking Rose would leave a stolen A writing until she answers,
-   and a thief on B already keeps writing today.
-2. **Move Rose's care log when the anchor is removed?** Recommend no, as
-   decided for `deviceOff`. Rose removing Ben cuts a stolen device off fully.
-3. **Notify Rose when a device replaces another?** Recommend no, the quiet line
-   only, as for Part 2's "2 devices".
-4. **Ship the two smaller fixes here?** Recommend yes: both are a few lines
-   and close holes the same tests cover.
+1. The owner's phone does the swap on its own, without asking.
+2. The care log does not move to a fresh copy when the helper's main device
+   is removed (as decided for Part 2).
+3. The owner is told by a quiet line on their Sharing list, with no
+   notification.
+4. The two small fixes (the missed device off after a move, and vouched
+   devices vouching for more) ship in this change.
