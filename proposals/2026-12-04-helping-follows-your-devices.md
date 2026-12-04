@@ -6,7 +6,8 @@
 - **Tier:** T3. Part 1 (opening the bases) is T2 on its own: existing rows,
   existing join paths. Part 2 (the tablet marking Rose's pills) needs a new
   admission step on the `pearcare/help/1` channel, so the proposal is T3.
-- **Status:** draft for Tim.
+- **Status:** Part 1 approved 2026-12-04 by Tim. Part 2 decided, not yet
+  approved to build; T3, needs its own review.
 
 ## Today
 
@@ -29,7 +30,7 @@ not on that row, so the row's keys let it read Rose's log but not write.
 
 ## Proposal
 
-**Part 1, open the bases (T2).**
+**Part 1, open the bases (T2).** Approved 2026-12-04 by Tim.
 
 1. `mount` also walks `helping:` and `follow:` rows. An active row whose base
    is not open is joined with the keys on the row. The device records each
@@ -51,7 +52,8 @@ not on that row, so the row's keys let it read Rose's log but not write.
    device that says hello on a view base (the link is the consent), and the
    tablet writes its own `member:` row with the same display name.
 
-**Part 2, let the tablet help (T3).**
+**Part 2, let the tablet help (T3).** Decided, not yet approved to build;
+T3, needs its own review.
 
 7. The tablet adds the helped base to the writers in its `device:` row.
    Ben's phone, while it is a current helper there, signs a voucher
@@ -117,10 +119,10 @@ two devices.
 Revert. Vouchers and the tablet's member rows stay on the bases and do
 nothing.
 
-## Open questions for Tim
+## Decided (Tim, 2026-12-04)
 
-1. Ship Part 1 alone first (read only, T2), or both parts together?
-2. Should Rose's phone add Ben's tablet without asking, or show "Ben wants to
-   add a device" for her to approve?
-3. When Ben removes the tablet, should Rose's phone also move to a fresh care
-   log (as for own devices), or only revoke its writer?
+1. Part 1 ships alone first. Part 2 waits for its own review.
+2. Part 2: the owner's phone lets a vouched helper device in on its own,
+   without asking.
+3. Part 2: when a helper removes one of their devices, only that device's
+   writer is revoked. No move to a fresh care log.
