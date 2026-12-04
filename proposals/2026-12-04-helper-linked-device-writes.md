@@ -4,7 +4,7 @@
   without Rose approving each device and without Ben's phone being online.
 - **Tier:** T3 (two new messages on `pearcare/help/1`, a signed voucher, a new
   way to admit a care base writer).
-- **Status:** Proposed, awaiting Tim's approval.
+- **Status:** Approved 2026-12-04 by Tim.
 - **Background:** Part 2 of proposals/2026-12-04-helping-follows-your-devices.md.
   Part 1 (merged, PR #105) opens the helped base on Ben's other devices, read
   only. Tim decided 2026-12-04: the owner admits a vouched device on its own,
@@ -151,9 +151,10 @@ shows who admitted which device and when.
 - **Device check:** the emulator as B, host engines on the real DHT as A and
   C, as for Part 1.
 
-## Open questions for Tim
+## Decided (Tim, 2026-12-04)
 
-1. The cap: 4 extra devices per helper?
-2. Should Rose's phone tell her when a helper adds a device (a quiet line on
-   the list, or a notification)?
-3. Rollback: keep devices already admitted, or have the sweep remove them?
+1. The cap is 4 extra devices per helper.
+2. The person helped is told by a quiet line on their Sharing list ("2
+   devices"), with no notification.
+3. Rollback keeps devices already admitted. The sweep that removes them runs
+   only if a real problem shows up.
