@@ -16,6 +16,14 @@
 //   help:mine     the people this phone helps or asked to help
 //   help:leave    stop helping on this phone (or clear a refused request)
 //
+// A helper's other devices (proposals/2026-12-04-helper-linked-device-
+// writes.md): the device that joined (A) vouches for each other own device
+// (B) on its helping: row; B sends the voucher to an owner device, which
+// admits B as a helper with the same inv and `via: A`, no prompt, at most 4
+// per helper. When the person removes B from their devices, A tells the owner
+// (deviceOff) and B's writer is revoked, with no move. deviceWork below runs
+// from src/ownDevices.js on every tick.
+//
 // The request travels over a Protomux channel 'pearcare/help/1' (id = the care
 // base's group id) on the swarm connections core already has. No core change:
 // core's pair hello carries only a writer key, and the owner has to know which
@@ -25,6 +33,8 @@ const b4a = require('b4a')
 const Protomux = require('protomux')
 const c = require('compact-encoding')
 const { signValue } = require('@peerloom/core/records')
+const dw = require('./deviceWire')
+const { signAddWriter, mintRevokeWriter } = require('./admission')
 const { newEntityId } = require('@peerloom/core/ids')
 const wire = require('./careWire')
 const hw = require('./helpWire')
@@ -57,12 +67,29 @@ async function dropLeaving (ctx, groupId) {
 async function sweepLeaving (ctx, now = Date.now()) {
   for (const r of await leavingRows(ctx)) if (now - r.at >= LEAVING_MAX_MS) await dropLeaving(ctx, r.groupId)
 }
+// RCA: one line per decision, keys cut to 8 characters.
+function rca (line) { try { console.log('[pearcare] ' + line) } catch {} }
+const short = hw.short
+// After 30 tries a device asks every 10 minutes (the proposal's resend rule).
+const DEVICE_FAST_TRIES = 30
+const DEVICE_SLOW_MS = 10 * 60 * 1000
+// The 10 s resend, the 15 s tick and every base update can each call these
+// senders; on one connection they send at most once per this gap.
+const DEVICE_GAP_MS = 5000
+function spaced (entry, kind, now = Date.now()) {
+  const k = 'last' + kind
+  if (entry[k] && now - entry[k] < DEVICE_GAP_MS) return false
+  entry[k] = now
+  return true
+}
+const isHex32 = (s) => typeof s === 'string' && /^[0-9a-f]{32}$/.test(s)
 const cleanLabel = (s) => String(s == null ? '' : s).trim().slice(0, 40)
 
 function signPersonal (ctx, value) {
   return signValue({ ...value, v: 1, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
 }
 function strip (row) { const { sig, pubkey, updatedAt, v, ...keep } = row; return keep }
+function stripCare (row) { const { sig, signer, updatedAt, v, ...keep } = row; return keep }
 async function putCare (ctx, groupId, key, value) {
   const me = pubkeyHex(ctx)
   const row = signValue({ ...value, v: wire.WIRE_VERSION, signer: me, updatedAt: Date.now() }, ctx.identity.secretKey)
@@ -85,13 +112,21 @@ function stateFor (ctx) {
   if (!swarm) return null
   let st = states.get(swarm)
   if (st) return st
-  st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new Set(), helped: new Set(), refresh: null }
+  st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new Set(), helped: new Set(), refresh: null, asks: new Map(), rows: Promise.resolve() }
   states.set(swarm, st)
   sweepLeaving(ctx).catch(() => {})
   const onConn = (conn) => attachConn(st, conn)
   if (typeof swarm.on === 'function') swarm.on('connection', onConn)
   for (const conn of swarm.connections || []) attachConn(st, conn)
   return st
+}
+
+// One read-modify-write of a helping: row at a time on this phone (an answer
+// and a voucher can arrive together).
+function rowLock (st, fn) {
+  const next = st.rows.catch(() => {}).then(fn)
+  st.rows = next.catch(() => {})
+  return next
 }
 
 function attachConn (st, conn) {
@@ -153,6 +188,13 @@ function openChannel (st, conn, groupId) {
 const IDLE = 'idle'
 
 async function sendRequest (st, groupId, entry) {
+  // Devices the person removed: tell the owner until an owner device answers.
+  const offs = await sendDeviceOffs(st, groupId, entry).catch(() => 0)
+  const r = await sendMain(st, groupId, entry)
+  return offs && r === IDLE ? false : r
+}
+
+async function sendMain (st, groupId, entry) {
   const { ctx } = st
   // Left on this phone: say so until an owner device answers.
   const leaving = (await ctx.localDb.get(LEAVING + groupId).catch(() => null))?.value
@@ -164,8 +206,9 @@ async function sendRequest (st, groupId, entry) {
   const row = await profiles.helpingRow(ctx, groupId)
   if (!row) return IDLE
   // Joined on another own device: that device asks, never this one (it would
-  // ask with a spent invite and get 'used').
-  if (!profiles.madeHere(ctx, row)) return IDLE
+  // ask with a spent invite and get 'used'). This one may ask to write with
+  // the voucher that device signed for it.
+  if (!profiles.madeHere(ctx, row)) return sendDevice(st, groupId, entry, row)
   const base = ctx.bases.get(groupId)
   if (!base || !base.local) return false
   // Followed a move: ask to write on the new base, bound to the member row
@@ -204,6 +247,288 @@ async function onMessage (st, groupId, entry, m) {
     st.queue = st.queue.then(() => handleLeftOk(st, groupId, m.ok)).catch(() => {})
     return st.queue
   }
+  if (m.t === 'device') {
+    st.queue = st.queue.then(() => handleDevice(st, groupId, entry, m)).catch(() => {})
+    return st.queue
+  }
+  if (m.t === 'deviceOff') {
+    st.queue = st.queue.then(() => handleDeviceOff(st, groupId, entry, m.off)).catch(() => {})
+    return st.queue
+  }
+  if (m.t === 'deviceOffOk') {
+    st.queue = st.queue.then(() => handleDeviceOffOk(st, groupId, m.ok)).catch(() => {})
+    return st.queue
+  }
+}
+
+// --- a helper's other devices ---------------------------------------------------
+
+// Active helper members admitted on `helper`'s voucher.
+async function viaCount (base, helper) {
+  let n = 0
+  for await (const { value } of base.view.createReadStream(wire.MEMBER_RANGE)) {
+    if (value && wire.roleOf(value) === 'helper' && value.via === helper) n++
+  }
+  return n
+}
+
+// Owner: B asks to write, with A's voucher. Checks in hw.decideDevice; on
+// admit the member row (role helper, A's inv and name, via A), then the
+// owner-signed addWriter with role helper. No prompt, no notification.
+async function handleDevice (st, groupId, entry, m) {
+  const { ctx } = st
+  if (!hw.HELPER_DEVICES) return // rollback: as an older owner, no answer
+  const req = m && m.req
+  const voucher = m && m.voucher
+  if (!req || typeof req !== 'object' || !voucher || typeof voucher !== 'object') return
+  if (!(await amOwner(ctx, groupId))) return
+  const own = await profiles.ownProfileFor(ctx, groupId)
+  const base = ctx.bases.get(groupId)
+  if (!own || !base) return
+  const helper = dw.isHex64(voucher.helper) ? voucher.helper : null
+  const device = dw.isHex64(req.pubkey) ? req.pubkey : null
+  const d = hw.decideDevice({
+    req,
+    voucher,
+    groupId,
+    currentGroupId: own.groupId,
+    helperMember: helper ? await profiles.viewGet(base, wire.memberKey(helper)) : null,
+    invite: isHex32(voucher.inv) ? await getPersonal(ctx.localDb, inviteKey(own.profileId, voucher.inv)) : null,
+    deviceMember: device ? await profiles.viewGet(base, wire.memberKey(device)) : null,
+    viaCount: helper ? await viaCount(base, helper) : 0,
+  })
+  if (d.admit) {
+    const helperMember = await profiles.viewGet(base, wire.memberKey(helper))
+    const member = { pubkey: device, role: 'helper', addedBy: pubkeyHex(ctx), addedAt: Date.now(), writerKey: req.writerKey, inv: voucher.inv, via: helper }
+    if (helperMember && helperMember.displayName) member.displayName = helperMember.displayName
+    await putCare(ctx, groupId, wire.memberKey(device), member)
+    await ctx.append(groupId, signAddWriter(req.writerKey, { groupId, identity: ctx.identity, role: 'helper' }))
+    ctx.emit('help:changed', { groupId })
+  }
+  rca('helpDevice ' + (d.admit ? 'admit' : 'refuse:' + d.reason) + ' g=' + short(groupId) + ' helper=' + short(helper) + ' device=' + short(device))
+  if (d.answer) entry.send({ t: 'ans', ans: hw.signAnswer({ groupId, inv: voucher.inv, state: d.answer }, ctx.identity, pubkeyHex(ctx)) })
+}
+
+// Owner: A says the person removed device B. B's member row is marked removed
+// and its writer revoked. No move: B keeps what it already read.
+async function handleDeviceOff (st, groupId, entry, off) {
+  const { ctx } = st
+  if (!off || typeof off !== 'object') return
+  if (!(await amOwner(ctx, groupId))) return
+  const own = await profiles.ownProfileFor(ctx, groupId)
+  const base = ctx.bases.get(groupId)
+  if (!own || !base) return
+  const helper = dw.isHex64(off.helper) ? off.helper : null
+  const device = dw.isHex64(off.device) ? off.device : null
+  const deviceMember = device ? await profiles.viewGet(base, wire.memberKey(device)) : null
+  const d = hw.decideDeviceOff({
+    off,
+    groupId,
+    currentGroupId: own.groupId,
+    helperMember: helper ? await profiles.viewGet(base, wire.memberKey(helper)) : null,
+    invite: isHex32(off.inv) ? await getPersonal(ctx.localDb, inviteKey(own.profileId, off.inv)) : null,
+    deviceMember,
+  })
+  if (d.revoke) {
+    await putCare(ctx, groupId, wire.memberKey(device), { ...stripCare(deviceMember), removed: true })
+    if (dw.isHex64(deviceMember.writerKey)) await ctx.append(groupId, mintRevokeWriter(deviceMember.writerKey, { groupId, identity: ctx.identity }))
+    ctx.emit('help:changed', { groupId })
+  }
+  rca('helpDevice ' + (d.revoke ? 'off' : 'off-refuse:' + d.reason) + ' g=' + short(groupId) + ' helper=' + short(helper) + ' device=' + short(device))
+  if (d.ok) entry.send({ t: 'deviceOffOk', ok: hw.signDeviceOffOk({ groupId, inv: off.inv, device: off.device }, ctx.identity, pubkeyHex(ctx)) })
+}
+
+// Helper (A): the device-offs this phone still owes on this care base.
+async function deviceOffMarkers (ctx, groupId) {
+  const prefix = move.DEVICE_OFF + groupId + ':'
+  const out = []
+  for await (const { key, value } of ctx.localDb.createReadStream({ gt: prefix, lt: prefix + '~' })) if (value) out.push({ key, ...value })
+  return out
+}
+
+async function sendDeviceOffs (st, groupId, entry) {
+  const { ctx } = st
+  const now = Date.now()
+  const live = []
+  for (const mk of await deviceOffMarkers(ctx, groupId)) {
+    if (now - (mk.at || 0) >= hw.DEVICE_OFF_MAX_MS || !isHex32(mk.inv) || !dw.isHex64(mk.device)) { await ctx.localDb.del(mk.key).catch(() => {}); continue }
+    live.push(mk)
+  }
+  if (!live.length || !spaced(entry, 'Off', now)) return live.length
+  for (const mk of live) entry.send({ t: 'deviceOff', off: hw.signDeviceOff({ groupId, inv: mk.inv, device: mk.device }, ctx.identity, pubkeyHex(ctx)) })
+  return live.length
+}
+
+// Helper (A): an owner device handled our device-off.
+async function handleDeviceOffOk (st, groupId, ok) {
+  const { ctx } = st
+  if (!ok || typeof ok !== 'object' || !dw.isHex64(ok.device)) return
+  const key = move.DEVICE_OFF + groupId + ':' + ok.device
+  const mk = (await ctx.localDb.get(key).catch(() => null))?.value
+  if (!mk || !hw.validDeviceOffOk(ok, groupId, mk.inv, mk.device)) return
+  const base = ctx.bases.get(groupId)
+  const signer = base ? await profiles.viewGet(base, wire.memberKey(ok.pubkey)) : null
+  const row = await profiles.helpingRow(ctx, groupId)
+  if (wire.roleOf(signer) !== 'owner' && !(row && ok.pubkey === row.owner)) return
+  await ctx.localDb.del(key).catch(() => {})
+}
+
+// Another own device (B): ask an owner device to write, with the voucher the
+// device that joined (A) put on its row for this one. A member row carried
+// over by a move (no writer key yet) asks with rejoin instead.
+async function sendDevice (st, groupId, entry, row) {
+  const { ctx } = st
+  const me = pubkeyHex(ctx)
+  const base = ctx.bases.get(groupId)
+  if (!base || !base.local || base.writable) return IDLE
+  const writerKey = b4a.toString(base.local.key, 'hex')
+  const mine = await profiles.viewGet(base, wire.memberKey(me))
+  if (mine && mine.removed === true) return IDLE
+  if (wire.roleOf(mine) === 'helper' && !mine.writerKey && mine.via === row.pubkey) {
+    if (!spaced(entry, 'Device')) return false
+    return entry.send({ t: 'rejoin', req: mw.signRejoin({ groupId, writerKey }, ctx.identity) })
+  }
+  if (!hw.HELPER_DEVICES) return IDLE
+  const voucher = row.devices && typeof row.devices === 'object' ? row.devices[me] : null
+  if (!hw.validVoucher(voucher, groupId) || voucher.device !== me || voucher.writerKey !== writerKey || voucher.helper !== row.pubkey) return IDLE
+  let a = st.asks.get(groupId)
+  if (!a || a.sig !== voucher.sig) { a = { sig: voucher.sig, tries: 0, last: 0, final: false, answer: null }; st.asks.set(groupId, a) }
+  if (a.final) return IDLE
+  const now = Date.now()
+  if (a.tries >= DEVICE_FAST_TRIES && now - a.last < DEVICE_SLOW_MS) return false
+  if (!spaced(entry, 'Device', now)) return false
+  if (a.tries === 0) rca('device sent g=' + short(groupId) + ' helper=' + short(voucher.helper) + ' device=' + short(me))
+  a.tries++
+  a.last = now
+  const req = hw.signDeviceRequest({ groupId, inv: voucher.inv, writerKey }, ctx.identity, me)
+  return entry.send({ t: 'device', req, voucher })
+}
+
+// Another own device (B): an owner device answered our device request.
+async function handleDeviceAnswer (st, groupId, row, ans) {
+  const { ctx } = st
+  const base = ctx.bases.get(groupId)
+  const signer = base ? await profiles.viewGet(base, wire.memberKey(ans.pubkey)) : null
+  if (wire.roleOf(signer) !== 'owner' && ans.pubkey !== row.owner) return
+  const a = st.asks.get(groupId)
+  if (!a) return
+  if (a.answer !== ans.state) rca('device answer:' + ans.state + ' g=' + short(groupId) + ' helper=' + short(row.pubkey) + ' device=' + short(pubkeyHex(ctx)))
+  a.answer = ans.state
+  // approved: the addWriter arrives next. gone, used, expired: nothing more
+  // to do with this voucher (a new one asks again). full: ask slowly.
+  if (['approved', 'gone', 'used', 'expired', 'declined'].includes(ans.state)) a.final = true
+  else if (ans.state === 'full') a.tries = Math.max(a.tries, DEVICE_FAST_TRIES)
+  ctx.emit('help:changed', { groupId })
+}
+
+// Helper (A): vouch for each other own device that names a writer key on a
+// care base this phone helps on, and drop the vouchers of devices the person
+// removed (then tell the owner). Returns the groups whose row changed.
+async function vouch (st, row, active) {
+  const { ctx } = st
+  const me = pubkeyHex(ctx)
+  const g = row.groupId
+  const base = ctx.bases.get(g)
+  const cur = row.devices && typeof row.devices === 'object' && !Array.isArray(row.devices) ? row.devices : {}
+  const next = { ...cur }
+  let changed = false
+  let offs = 0
+  for (const pk of Object.keys(cur)) {
+    if (active.has(pk)) continue
+    delete next[pk]
+    changed = true
+    if (dw.isHex64(pk) && isHex32(row.inv)) {
+      await ctx.localDb.put(move.DEVICE_OFF + g + ':' + pk, { at: Date.now(), inv: row.inv, device: pk })
+      offs++
+    }
+    rca('voucher dropped g=' + short(g) + ' helper=' + short(me) + ' device=' + short(pk))
+  }
+  if (hw.HELPER_DEVICES && base && base.writable && !row.movedFrom && isHex32(row.inv)) {
+    const mine = await profiles.viewGet(base, wire.memberKey(me))
+    if (wire.roleOf(mine) === 'helper' && mine.inv === row.inv) {
+      for (const d of active.values()) {
+        const wk = d.writers[g]
+        if (!wk) continue
+        const m = await profiles.viewGet(base, wire.memberKey(d.pubkey))
+        if (m && (m.removed === true || m.role === 'owner')) continue
+        const admitted = !!(m && wire.roleOf(m) === 'helper' && m.writerKey === wk)
+        if (!hw.needsVoucher(cur[d.pubkey], { groupId: g, inv: row.inv, writerKey: wk, admitted })) continue
+        next[d.pubkey] = hw.signVoucher({ groupId: g, inv: row.inv, device: d.pubkey, writerKey: wk }, ctx.identity, me)
+        changed = true
+        rca('voucher signed g=' + short(g) + ' helper=' + short(me) + ' device=' + short(d.pubkey))
+      }
+    }
+  }
+  if (changed) {
+    // Read again just before writing: another method may have written it.
+    await rowLock(st, async () => {
+      const fresh = await profiles.helpingRow(ctx, g)
+      if (fresh && fresh.updatedAt === row.updatedAt) {
+        await putPersonal(ctx, 'helping', helpingKey(g), signPersonal(ctx, { ...strip(fresh), devices: next }))
+      }
+    })
+  }
+  return offs
+}
+
+// Called from src/ownDevices.js on every run: vouch and drop on the device
+// that joined, ask on the others. Returns how many rows it acted on.
+async function deviceWork (ctx) {
+  const st = stateFor(ctx)
+  if (!st) return 0
+  const me = pubkeyHex(ctx)
+  const active = new Map(dw.otherDevices(await listPersonal(ctx.localDb, 'device:'), me).map((d) => [d.pubkey, d]))
+  let n = 0
+  for (const row of await profiles.helpingRows(ctx)) {
+    const g = row.groupId
+    let send = false
+    if (profiles.madeHere(ctx, row)) {
+      await vouch(st, row, active).catch(() => 0)
+      if ((await deviceOffMarkers(ctx, g)).length) send = true
+    } else if (ctx.bases.get(g)) send = true
+    if (!send) continue
+    n++
+    for (const conn of ctx.swarm?.connections || []) openChannel(st, conn, g)
+    for (const e of st.channels.get(g) || []) sendRequest(st, g, e).catch(() => {})
+  }
+  return n
+}
+
+// Owner: helper members admitted on a voucher that should be gone. Run on
+// every tick for the case an older owner device removed the helper and
+// carried their devices into the move: a device whose invite is no longer
+// approved, or whose helper is removed here, is removed (writer revoked, no
+// move). With { all: true } every such device goes: the rollback sweep, run
+// only if a real problem shows up (proposal, Rollback).
+async function sweepVouched (ctx, own, { all = false } = {}) {
+  const base = own && ctx.bases.get(own.groupId)
+  if (!base || !base.writable || !(await amOwner(ctx, own.groupId))) return 0
+  let n = 0
+  for (const { value } of await readMembers(base)) {
+    if (!value || wire.roleOf(value) !== 'helper' || !dw.isHex64(value.via)) continue
+    let gone = all
+    if (!gone && isHex32(value.inv)) {
+      const invite = await getPersonal(ctx.localDb, inviteKey(own.profileId, value.inv))
+      if (invite && ['removed', 'left', 'declined'].includes(invite.state)) gone = true
+    }
+    if (!gone) {
+      const helper = await profiles.viewGet(base, wire.memberKey(value.via))
+      if (helper && helper.removed === true) gone = true
+    }
+    if (!gone) continue
+    await putCare(ctx, own.groupId, wire.memberKey(value.pubkey), { ...stripCare(value), removed: true })
+    if (dw.isHex64(value.writerKey)) await ctx.append(own.groupId, mintRevokeWriter(value.writerKey, { groupId: own.groupId, identity: ctx.identity }))
+    rca('helpDevice off g=' + short(own.groupId) + ' helper=' + short(value.via) + ' device=' + short(value.pubkey) + (all ? ' rollback' : ' sweep'))
+    n++
+  }
+  if (n) ctx.emit('help:changed', { groupId: own.groupId })
+  return n
+}
+
+async function readMembers (base) {
+  const out = []
+  for await (const r of base.view.createReadStream(wire.MEMBER_RANGE)) out.push(r)
+  return out
 }
 
 // Owner: a helper left on their own phone. Same as Stop helping (their writer
@@ -220,7 +545,9 @@ async function handleLeft (st, groupId, entry, left) {
   const own = await profiles.ownProfileFor(ctx, groupId)
   const base = ctx.bases.get(groupId)
   const member = base ? await profiles.viewGet(base, wire.memberKey(left.pubkey)) : null
-  if (own && own.groupId === groupId && member && wire.roleOf(member) === 'helper' && member.removed !== true && member.inv === left.inv) {
+  // A device admitted on a helper's voucher (`via`) cannot leave for the
+  // helper: only the helper the owner approved can.
+  if (own && own.groupId === groupId && member && wire.roleOf(member) === 'helper' && member.removed !== true && member.inv === left.inv && !member.via) {
     const row = (await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':')).find((r) => r.inv === left.inv && r.request && r.request.pubkey === left.pubkey && r.state === 'approved')
     await moveCare(ctx, [left.pubkey], own.profileId)
     if (row) {
@@ -333,17 +660,22 @@ async function handleAnswer (st, groupId, ans) {
   const { ctx } = st
   const row = await profiles.helpingRow(ctx, groupId)
   if (!row || !hw.validAnswer(ans, groupId, row.inv)) return
-  // Never write the answer onto a row another own device made.
-  if (!profiles.madeHere(ctx, row)) return
+  // Never write the answer onto a row another own device made. On such a
+  // device it answers this device's own request (sendDevice).
+  if (!profiles.madeHere(ctx, row)) return handleDeviceAnswer(st, groupId, row, ans)
   // Only an owner of this care base (its member rows are readable here) or
   // the device that made the link may answer.
   const base = ctx.bases.get(groupId)
   const signerRole = base ? wire.roleOf(await profiles.viewGet(base, wire.memberKey(ans.pubkey))) : null
   if (signerRole !== 'owner' && ans.pubkey !== row.owner) return
   if (row.movedFrom) { checkHelped(st, groupId).catch(() => {}); return } // a rejoin answer: being a writer is what counts
-  if (row.answer === ans.state) return
-  await putPersonal(ctx, 'helping', helpingKey(groupId), signPersonal(ctx, { ...strip(row), answer: ans.state, answeredAt: Date.now() }))
-  ctx.emit('help:changed', { groupId })
+  const wrote = await rowLock(st, async () => {
+    const cur = await profiles.helpingRow(ctx, groupId)
+    if (!cur || cur.inv !== row.inv || cur.answer === ans.state) return false
+    await putPersonal(ctx, 'helping', helpingKey(groupId), signPersonal(ctx, { ...strip(cur), answer: ans.state, answeredAt: Date.now() }))
+    return true
+  })
+  if (wrote) ctx.emit('help:changed', { groupId })
 }
 
 // The owner's care base updated (a helper marked a pill): keep what viewers see
@@ -387,6 +719,11 @@ function ensure (ctx, refreshShares) {
 
 async function publicInvite (ctx, row, now = Date.now()) {
   const view = hw.inviteView(row, now)
+  // A helper with other devices shows once, with "2 devices" (the helper's
+  // own device plus those admitted on its voucher).
+  let devices = 1
+  const base = view === 'helping' && row.request ? ctx.bases.get(row.groupId) : null
+  if (base) devices += await viaCount(base, row.request.pubkey).catch(() => 0)
   const out = {
     inv: row.inv,
     label: row.label || '',
@@ -396,6 +733,7 @@ async function publicInvite (ctx, row, now = Date.now()) {
     link: view === 'open' ? row.link : null,
     name: row.request?.displayName || '',
     pubkey: row.request?.pubkey || null,
+    devices,
   }
   return out
 }
@@ -409,6 +747,7 @@ async function publicHelping (ctx, row) {
     state: info.state, // 'waiting' | 'helping' | 'declined' | 'expired' | 'used' | 'gone' | 'removed'
     name: info.name,
     displayName: info.displayName,
+    linked: !!info.linked,
     joinedAt: row.joinedAt || null,
     remind: profiles.remindOn(map, { id: info.id, own: false }),
   }
@@ -485,7 +824,6 @@ const methods = {
     const member = { pubkey: req.pubkey, role: 'helper', addedBy: me, addedAt: Date.now(), writerKey: req.writerKey, inv: row.inv }
     if (req.displayName) member.displayName = req.displayName
     await putCare(ctx, own.groupId, wire.memberKey(req.pubkey), member)
-    const { signAddWriter } = require('./admission')
     await ctx.append(own.groupId, signAddWriter(req.writerKey, { groupId: own.groupId, identity: ctx.identity, role: 'helper' }))
     await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(row), state: 'approved', approvedAt: Date.now() }))
     pushAnswer(ctx, own.groupId, row.inv, 'approved').catch(() => {})
@@ -610,4 +948,4 @@ async function moveCare (ctx, removed, profileId) {
   return m
 }
 
-module.exports = { methods, ensure, openChannel, moveCare }
+module.exports = { methods, ensure, openChannel, moveCare, deviceWork, sweepVouched }

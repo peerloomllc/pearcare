@@ -46,6 +46,10 @@ const { putPersonal, getPersonal, listPersonal } = require('./deviceLink')
 const profiles = require('./careProfiles')
 
 const MARKER = 'local:move:'
+// A helper's local marker local:helpDeviceOff:{groupId}:{device}: tell the
+// owner one of the helper's other devices is off (src/helpers.js). Kept here
+// so following a move can carry it to the new base.
+const DEVICE_OFF = 'local:helpDeviceOff:'
 const BATCH = 100
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 const markerKey = (from) => MARKER + from
@@ -121,6 +125,9 @@ async function writeMembers (ctx, oldBase, newGroupId, m) {
     const row = { pubkey: value.pubkey, role, addedBy: me, addedAt: typeof value.addedAt === 'number' ? value.addedAt : Date.now() }
     if (value.displayName) row.displayName = value.displayName
     if (value.inv) row.inv = value.inv
+    // A helper's other device stays one (proposals/2026-12-04-helper-linked-
+    // device-writes.md); it rejoins with its own sealed box.
+    if (value.via) row.via = value.via
     await putCare(ctx, newGroupId, wire.memberKey(value.pubkey), row)
   }
   return stay
@@ -152,6 +159,9 @@ function startMove (ctx, deps, { from, removed = [] }) {
   return serial(ctx, async () => {
     const own = await profiles.ownProfileFor(ctx, from)
     let m = await getMarker(ctx, from)
+    // A helper goes with every device admitted through their invite.
+    const base = ctx.bases.get(from)
+    if (base) removed = mw.expandRemoved((await readRange(base, wire.MEMBER_RANGE)).map((r) => r.value), removed)
     if (!m) {
       if (!own) throw new Error('no profile yet')
       if (own.groupId !== from) throw new Error('this is not the current care log')
@@ -400,7 +410,9 @@ async function _followMove (ctx, deps, from, row) {
   }
   const cur = await getPersonal(ctx.localDb, 'helping:' + to)
   if (!cur || cur.removed) {
-    const { answer, answeredAt, movedFrom, alsoFrom, ...keep } = stripPersonal(helping)
+    // Vouchers name the old base: signed again for the new one
+    // (src/helpers.js) once this phone helps there.
+    const { answer, answeredAt, movedFrom, alsoFrom, devices, ...keep } = stripPersonal(helping)
     const next = { ...keep, groupId: to, groupKey: keys.groupKey, careBaseKey: keys.careBaseKey, careEncKey: keys.careEncKey, movedFrom: from }
     // A second move before this phone finished the first: drop both old bases
     // once it is a writer on the newest.
@@ -455,6 +467,11 @@ async function _finishFollow (ctx, row) {
     if (old && !old.removed) await putPersonal(ctx, 'helping', 'helping:' + g, signPersonal(ctx, { groupId: g, removed: true, removedAt: Date.now(), movedTo: to }))
     await ctx.localDb.del('groups:joined:' + g).catch(() => {})
     await ctx.destroyGroup(g).catch(() => {})
+    // A device-off not answered on the old base is sent on the new one.
+    for await (const { key, value } of ctx.localDb.createReadStream({ gt: DEVICE_OFF + g + ':', lt: DEVICE_OFF + g + ':~' })) {
+      await ctx.localDb.put(DEVICE_OFF + to + String(key).slice(DEVICE_OFF.length + g.length), value)
+      await ctx.localDb.del(key).catch(() => {})
+    }
   }
   const { movedFrom, alsoFrom, ...keep } = stripPersonal(row)
   await putPersonal(ctx, 'helping', 'helping:' + to, signPersonal(ctx, keep))
@@ -473,4 +490,5 @@ module.exports = {
   finishFollow,
   _hooks,
   MARKER,
+  DEVICE_OFF,
 }

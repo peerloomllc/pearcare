@@ -91,17 +91,26 @@ function madeHere (ctx, row) {
 // Where this phone stands with one person it (or another own device) asked
 // to help. On another own device the state is 'other' while the device that
 // joined is a current helper, else 'other-pending'; either way read only.
+// Once the owner admits this device on that helper's voucher (proposals/
+// 2026-12-04-helper-linked-device-writes.md) it is 'helping' too, with
+// `linked: true`: it marks things, but stopping is done on the device that
+// joined.
 async function helpingInfo (ctx, row) {
   const base = ctx.bases.get(row.groupId)
   const here = madeHere(ctx, row)
   const member = base ? await viewGet(base, wire.memberKey(here ? pubkeyHex(ctx) : row.pubkey)) : null
   const profile = base ? await viewGet(base, 'profile') : null
-  const state = here
+  let state = here
     ? joinerState({ row, member, writable: !!(base && base.writable) })
     : (member && wire.roleOf(member) === 'helper' && member.removed !== true ? 'other' : 'other-pending')
+  if (state === 'other' && base && base.writable) {
+    const mine = await viewGet(base, wire.memberKey(pubkeyHex(ctx)))
+    if (wire.roleOf(mine) === 'helper' && mine.via === row.pubkey) state = 'helping'
+  }
   return {
     id: row.groupId,
     own: false,
+    linked: !here,
     groupId: row.groupId,
     state,
     name: profile?.name || row.ownerName || '',

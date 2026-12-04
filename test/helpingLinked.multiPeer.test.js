@@ -33,7 +33,7 @@ const SRC = path.join(__dirname, '..', 'src') + path.sep
 function clearSrc () { for (const k of Object.keys(require.cache)) if (k.startsWith(SRC)) delete require.cache[k] }
 function freshPhone () {
   clearSrc()
-  const out = { methods: require('../src/careMethods'), deviceLink: require('../src/deviceLink'), seeders: require('../src/seeders') }
+  const out = { methods: require('../src/careMethods'), deviceLink: require('../src/deviceLink'), seeders: require('../src/seeders'), hw: require('../src/helpWire') }
   clearSrc()
   return out
 }
@@ -207,6 +207,9 @@ test('all online: B reads only, never asks C, leaves when A stops and both leave
   const A = await h.up('A')
   const B = await h.up('B')
   const C = await h.up('C')
+  // Part 1 behaviour: with part 2 (a helper's other devices write,
+  // test/helperDevices.multiPeer.test.js) switched off, B only reads.
+  for (const n of ['A', 'B', 'C']) h.get(n).phone.hw.HELPER_DEVICES = false
   await C.call('profile:create', { kind: 'self', name: 'Rose' })
   await A.call('profile:create', { kind: 'self', name: 'Ben' })
   await link(A, B)
