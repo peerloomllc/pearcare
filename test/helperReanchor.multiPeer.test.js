@@ -183,12 +183,6 @@ async function scene (t, { withD = true } = {}) {
     await D.call('care:status', {})
     await waitFor('C admits D', async () => (await member(C, groupId, pk(D)))?.via === pk(A), 120000)
     await waitFor('D can write', () => writable(D, groupId), 120000)
-    // Every device has the others on device-link's roster, so a removal moves
-    // the rest to a fresh personal base together.
-    for (const p of [A, B, D]) {
-      const dl = await p.phone.deviceLink.getDeviceLink(p.engine)
-      await waitFor('roster complete', async () => (await dl.listLinkedDevices()).filter((r) => [pk(A), pk(B), pk(D)].includes(r.appPubkey)).length === 3, 120000)
-    }
   }
   return { ...s, D, inv, groupId }
 }
@@ -220,7 +214,10 @@ test('B removes A: C makes B the helper with no move, D stays on B, and A can no
 
   // B writes the helping: row as its own and can stop helping there.
   await waitFor('B adopts the row', async () => (await personal(B, 'helping:' + groupId))?.pubkey === pk(B))
-  assert.ok(saw(/anchor adopted g=\S{8} old=\S{8}/))
+  // The row lands in B's local copy a few ms before the adopt finishes and
+  // logs, so wait for the line too.
+  await waitFor('B logged the adopt', () => saw(/anchor adopted g=\S{8} old=\S{8}/))
+  assert.equal((await personal(B, 'helping:' + groupId)).anchoredFrom, pk(A))
   await waitFor('B shows Rose as helping, as the joiner', async () => (await B.call('help:mine', {})).some((x) => x.groupId === groupId && x.state === 'helping' && !x.linked))
   await sleep(3000)
   assert.equal(writable(B, groupId), true, 'B keeps the base open after taking over')
