@@ -149,10 +149,12 @@ function getDeviceLink (ctx) {
   if (!ctx || !ctx.store || !ctx.swarm || !ctx.localDb) return Promise.reject(new Error('the engine is still starting'))
   if (!_provisioned) return Promise.reject(new Error('the recovery phrase is not loaded yet'))
   if (_keystoreUnreadable) return Promise.reject(new Error('secure storage is unavailable, so the personal base is off this session'))
-  _dlPromise = (async () => {
+  let dl = null
+  let closed = false
+  const p = _dlPromise = (async () => {
     _emitMnemonic = (m) => { try { ctx.emit('deviceLink:mnemonic', { mnemonic: m }) } catch {} }
     await migrateLegacyMnemonic(ctx.localDb)
-    const dl = createDeviceLink({
+    dl = createDeviceLink({
       store: ctx.store,
       swarm: ctx.swarm,
       localDb: ctx.localDb,
@@ -182,6 +184,8 @@ function getDeviceLink (ctx) {
       },
     })
     await dl.start()
+    // The engine closed while this was starting: stop what start opened.
+    if (closed) { try { await dl.stop() } catch {} throw new Error('the engine closed') }
     _dl = dl
     _baseKeyHex = baseKeyOf(dl)
     scheduleLegacyCleanup(ctx, dl)
@@ -191,8 +195,23 @@ function getDeviceLink (ctx) {
     if (dl.personalBase) republishRecordsOnce(ctx, dl).catch(() => {})
     return dl
   })()
-  _dlPromise.catch(() => { _dlPromise = null })
-  return _dlPromise
+  p.catch(() => { if (_dlPromise === p) _dlPromise = null })
+  // Stop device-link before the engine closes the store it shares. Left
+  // running, its personal base outlives the store: a later append then loops
+  // in Autobase's _appendBatch at 100% CPU, because a base on a closed store
+  // never flushes and is not closing (found in PearPetal, PR #195).
+  const engine = ctx.engine
+  if (engine && typeof engine.close === 'function') {
+    const close = engine.close
+    engine.close = async (...args) => {
+      engine.close = close
+      closed = true
+      if (_dlPromise === p) { _dlPromise = null; _dl = null }
+      if (dl) { try { await dl.stop() } catch {} }
+      return close(...args)
+    }
+  }
+  return p
 }
 
 function isDeviceLinkStarted () { return !!_dlPromise }
