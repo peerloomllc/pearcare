@@ -52,6 +52,31 @@ function driver (dir) {
   return { engine, call, events }
 }
 
+// Found in PearPetal 2026-12-04 (PR #195): engine.close() left device-link
+// running on the closed store, and a later append to its personal base looped
+// in Autobase at 100% CPU. Closing the engine stops device-link first.
+test('closing the engine stops device-link first', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-methods-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(() => { deviceLink._resetForTest(); fs.rmSync(dir, { recursive: true, force: true }) })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('profile:create', { kind: 'self' })
+  // The context a method gets (core's methodCtx), with the engine on it.
+  const dl = await deviceLink.getDeviceLink({ engine, store: engine.store, swarm: engine.swarm, localDb: engine.localDb, emit: () => {} })
+  const base = dl.personalBase
+  assert.equal(!!base, true, 'device-link started with a personal base')
+  let stopped = 0
+  const stop = dl.stop.bind(dl)
+  dl.stop = async () => { stopped++; return stop() }
+  await engine.close()
+  assert.equal(stopped >= 1, true, 'device-link was stopped')
+  assert.equal(deviceLink.isDeviceLinkStarted(), false, 'no running device-link is left behind')
+  assert.equal(deviceLink.currentDeviceLink() === null, true)
+  assert.equal(base.closed, true, 'its personal base was closed')
+})
+
 test('one person, one phone: profile, pills, log and today', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-methods-'))
   deviceLink._resetForTest()
