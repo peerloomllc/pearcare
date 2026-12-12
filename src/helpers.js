@@ -133,7 +133,7 @@ function stateFor (ctx) {
   if (!swarm) return null
   let st = states.get(swarm)
   if (st) return st
-  st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new Set(), helped: new Set(), refresh: null, asks: new Map(), rows: Promise.resolve() }
+  st = { ctx, channels: new Map(), queue: Promise.resolve(), watched: new WeakSet(), helped: new WeakSet(), refresh: null, asks: new Map(), rows: Promise.resolve() }
   states.set(swarm, st)
   sweepLeaving(ctx).catch(() => {})
   const onConn = (conn) => attachConn(st, conn)
@@ -775,10 +775,9 @@ function deps (st) {
 // owner removed someone) and, after following one, for becoming a writer on
 // the new base.
 function watchHelpedBase (st, groupId) {
-  if (st.helped.has(groupId)) return
   const base = st.ctx.bases.get(groupId)
-  if (!base || typeof base.on !== 'function') return
-  st.helped.add(groupId)
+  if (!base || typeof base.on !== 'function' || st.helped.has(base)) return
+  st.helped.add(base)
   let t = null
   const check = () => { checkHelped(st, groupId).catch(() => {}) }
   base.on('update', () => {
@@ -866,10 +865,10 @@ async function handleAnswer (st, groupId, ans) {
 // The owner's care base updated (a helper marked a pill): keep what viewers see
 // current, a moment later, without the owner opening the app.
 function watchOwnBase (st, own, refreshShares) {
-  if (!own || st.watched.has(own.groupId) || typeof refreshShares !== 'function') return
+  if (!own || typeof refreshShares !== 'function') return
   const base = st.ctx.bases.get(own.groupId)
-  if (!base || typeof base.on !== 'function') return
-  st.watched.add(own.groupId)
+  if (!base || typeof base.on !== 'function' || st.watched.has(base)) return
+  st.watched.add(base)
   let t = null
   base.on('update', () => {
     if (t) return
@@ -1115,9 +1114,11 @@ const methods = {
       throw new Error('You help them from your other device. Stop helping there.')
     }
     const gone = await removedHere(ctx, row.groupId)
+    const info = await profiles.helpingInfo(ctx, row)
+    const noLeave = gone || ['declined', 'expired', 'used', 'gone', 'removed'].includes(info.state)
     await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
-    // Already removed: nobody will answer a leave, so forget the base now.
-    if (gone) { await dropLeaving(ctx, row.groupId); return { ok: true } }
+    // Already removed or refused: nobody will answer a leave, so forget the base now.
+    if (noLeave) { await dropLeaving(ctx, row.groupId); return { ok: true } }
     // Tell the owner (proposals/2026-11-30-helper-leaves.md): keep the base,
     // hidden, until an owner device answers, then drop it.
     await ctx.localDb.put(LEAVING + row.groupId, { at: Date.now(), inv: row.inv, owner: row.owner })
