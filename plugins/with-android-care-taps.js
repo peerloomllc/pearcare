@@ -93,6 +93,7 @@ const TAPS_KT = (pkg) => `package ${pkg}
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.Log
+import expo.modules.notifications.notifications.model.NotificationContent
 import expo.modules.notifications.notifications.model.NotificationRequest
 import expo.modules.notifications.notifications.model.NotificationResponse
 import expo.modules.notifications.notifications.triggers.ChannelAwareTrigger
@@ -102,6 +103,8 @@ import expo.modules.notifications.service.interfaces.SchedulingDelegate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 
 ${HEADER}
@@ -138,11 +141,38 @@ object CareTaps {
         try { presentation.dismissNotifications(listOf(request.identifier)) } catch (e: Throwable) { Log.w("PearCare", "dismiss failed: " + e.message) }
 
         val laterId = "later:" + occ
+        val channel = (request.trigger as? ChannelAwareTrigger)?.channelId ?: "reminders"
         if (action == "later") {
-            val channel = (request.trigger as? ChannelAwareTrigger)?.channelId ?: "reminders"
             scheduling.scheduleNotification(NotificationRequest(laterId, request.content, DateTrigger(channel, now + laterDelay(ctx))))
         } else {
             try { scheduling.removeScheduledNotifications(listOf(laterId)) } catch (e: Throwable) {}
+            val afterDoneMs = body.optLong("afterDoneMs", 0L)
+            val itemId = body.optString("itemId", "")
+            if (afterDoneMs > 0L && itemId.isNotEmpty()) {
+                try {
+                    val nextAt = now + afterDoneMs
+                    val cal = Calendar.getInstance().apply { timeInMillis = nextAt }
+                    val nextDate = String.format(Locale.US, "%04d%02d%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+                    val nextSlot = String.format(Locale.US, "%02d%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+                    val nextOcc = "occ:" + nextDate + ":" + itemId + ":" + nextSlot
+                    val nextBody = JSONObject(body.toString())
+                        .put("occ", nextOcc)
+                        .put("date", nextDate)
+                        .put("slot", nextSlot)
+                        .put("at", nextAt)
+                    val prev = request.content
+                    val nextContent = NotificationContent.Builder()
+                        .setTitle(prev.title)
+                        .setSubtitle(prev.subText)
+                        .setText(prev.text)
+                        .setBody(nextBody)
+                        .setCategoryId(prev.categoryId)
+                        .build()
+                    scheduling.scheduleNotification(NotificationRequest(nextOcc, nextContent, DateTrigger(channel, nextAt)))
+                } catch (e: Throwable) {
+                    Log.w("PearCare", "next afterDone schedule failed: " + e.message)
+                }
+            }
         }
         try { onChanged?.invoke() } catch (e: Throwable) {}
         return true
@@ -241,6 +271,7 @@ object CareZone {
             var dropped = 0
             for (req in scheduling.getAllScheduledNotifications()) {
                 if (!follows(req.identifier)) continue
+                if ((req.content.body?.optLong("afterDoneMs", 0L) ?: 0L) > 0L) continue
                 val t = req.trigger as? DateTrigger ?: continue
                 val next = sameClock(t.timestamp, old, now)
                 if (next == t.timestamp) continue

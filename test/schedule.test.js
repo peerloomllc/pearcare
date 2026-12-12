@@ -72,3 +72,43 @@ test('planWindow stays under the cap', () => {
   assert.equal(w.length, 60)
   for (let i = 1; i < w.length; i++) assert.ok(w[i].at >= w[i - 1].at)
 })
+
+test('afterDone: dueAt uses firstAt before completion and lastDoneAt + interval after', () => {
+  const firstAt = new Date(2026, 11, 12, 8, 0).getTime()
+  const it = item({ type: 'check', name: 'Turn Mom', schedule: { times: [], afterDone: { value: 4, unit: 'hours', firstAt } } })
+  assert.equal(s.afterDoneMs(it.schedule.afterDone), 4 * 3600 * 1000)
+  assert.equal(s.afterDoneMs({ value: 30, unit: 'minutes' }), 30 * 60 * 1000)
+  assert.equal(s.afterDoneMs({ value: 2, unit: 'days' }), 2 * 86400 * 1000)
+  assert.equal(s.afterDoneMs({ value: 1, unit: 'weeks' }), 7 * 86400 * 1000)
+  assert.equal(s.afterDoneDueAt(it, null), firstAt)
+  // Done at 8:00 -> due at 12:00.
+  const at8 = firstAt
+  assert.equal(s.afterDoneDueAt(it, at8), at8 + 4 * 3600 * 1000)
+  // Done early at 11:00 -> due at 15:00.
+  const at11 = new Date(2026, 11, 12, 11, 0).getTime()
+  assert.equal(s.afterDoneDueAt(it, at11), at11 + 4 * 3600 * 1000)
+  // Without firstAt or completion, dueAt is null.
+  const bare = item({ schedule: { times: [], afterDone: { value: 4, unit: 'hours' } } })
+  assert.equal(s.afterDoneDueAt(bare, null), null)
+})
+
+test('planWindow schedules afterDone beyond WINDOW_DAYS and reserves room under limit', () => {
+  const now = new Date(2026, 11, 12, 9, 0).getTime()
+  const weekly = item({
+    itemId: 'bb'.repeat(16),
+    type: 'check',
+    name: 'Weekly check',
+    schedule: { times: [], afterDone: { value: 1, unit: 'weeks' } },
+  })
+  const manyFixed = Array.from({ length: 10 }, (_, i) => item({ itemId: String(i).padStart(32, '0'), schedule: { times: ['10:00', '12:00', '14:00', '16:00', '18:00', '20:00'] } }))
+  const lastDone = { [weekly.itemId]: now - 60 * 1000 }
+  const w = s.planWindow([...manyFixed, weekly], { now, days: 3, limit: 20, lastDone })
+  assert.equal(w.length, 20)
+  const hit = w.find((o) => o.itemId === weekly.itemId)
+  assert.ok(hit, 'weekly afterDone kept despite 3-day window and 20-item limit')
+  assert.equal(hit.at, lastDone[weekly.itemId] + 7 * 86400 * 1000)
+  assert.equal(hit.afterDoneMs, 7 * 86400 * 1000)
+  // Overdue afterDone is not scheduled in the future window.
+  const overdue = s.planWindow([weekly], { now, days: 3, lastDone: { [weekly.itemId]: now - 8 * 86400 * 1000 } })
+  assert.equal(overdue.length, 0)
+})

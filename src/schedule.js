@@ -17,6 +17,7 @@
 // time without the colon ('0800'), which is how log rows are keyed.
 
 const MS_DAY = 86400000
+const AFTER_DONE_MS = { minutes: 60 * 1000, hours: 60 * 60 * 1000, days: MS_DAY, weeks: 7 * MS_DAY }
 
 const pad2 = (n) => String(n).padStart(2, '0')
 
@@ -24,6 +25,84 @@ const pad2 = (n) => String(n).padStart(2, '0')
 function ymdOf (d) {
   const x = d instanceof Date ? d : new Date(d)
   return String(x.getFullYear()) + pad2(x.getMonth() + 1) + pad2(x.getDate())
+}
+
+// The local HH:MM of a Date (or ms).
+function hhmmOf (d) {
+  const x = d instanceof Date ? d : new Date(d)
+  return pad2(x.getHours()) + ':' + pad2(x.getMinutes())
+}
+
+// Calendar date and HH:MM of a Unix ms timestamp. When tzOffsetMinutes
+// (Date#getTimezoneOffset) is supplied, compute in that fixed offset so the
+// Bare worklet agrees with the phone's timezone; otherwise use local time.
+function ymdAndTimeInTz (ms, tzOffsetMinutes) {
+  if (Number.isFinite(tzOffsetMinutes)) {
+    const x = new Date(ms - tzOffsetMinutes * 60000)
+    return {
+      date: String(x.getUTCFullYear()) + pad2(x.getUTCMonth() + 1) + pad2(x.getUTCDate()),
+      time: pad2(x.getUTCHours()) + ':' + pad2(x.getUTCMinutes()),
+    }
+  }
+  const x = new Date(ms)
+  return { date: ymdOf(x), time: hhmmOf(x) }
+}
+
+function afterDoneMs (a) {
+  if (!a || typeof a !== 'object') return null
+  const unitMs = AFTER_DONE_MS[a.unit]
+  if (!unitMs || !Number.isInteger(a.value) || a.value < 1) return null
+  return a.value * unitMs
+}
+
+function isAfterDone (item) {
+  if (!item || item.deleted === true || item.active === false) return false
+  return afterDoneMs(item.schedule?.afterDone) > 0
+}
+
+// Next deadline (Unix ms) for an afterDone item: latest completion + interval,
+// else firstAt if set, else null (ready now with no deadline).
+function afterDoneDueAt (item, lastDoneAt) {
+  const ms = afterDoneMs(item?.schedule?.afterDone)
+  if (!ms) return null
+  if (Number.isFinite(lastDoneAt) && lastDoneAt > 0) return lastDoneAt + ms
+  const first = item.schedule.afterDone.firstAt
+  if (Number.isFinite(first) && first > 0) return first
+  return null
+}
+
+// Open occurrence for one active afterDone item, for Today and projections.
+function afterDoneOccurrence (item, { lastDoneAt = null, tz, fallbackDate } = {}) {
+  if (!isAfterDone(item)) return null
+  const ms = afterDoneMs(item.schedule.afterDone)
+  const last = Number.isFinite(lastDoneAt) && lastDoneAt > 0 ? lastDoneAt : null
+  const dueAt = afterDoneDueAt(item, last)
+  let date = fallbackDate || ymdAndTimeInTz(Date.now(), tz).date
+  let time = ''
+  let slot = 'x'
+  if (dueAt != null) {
+    const dt = ymdAndTimeInTz(dueAt, tz)
+    date = dt.date
+    time = dt.time
+    slot = slotOf(time)
+  }
+  const o = {
+    itemId: item.itemId,
+    type: item.type,
+    name: item.name,
+    detail: item.detail || '',
+    date,
+    time,
+    slot,
+    afterDone: item.schedule.afterDone,
+    afterDoneMs: ms,
+    dueAt,
+    lastDoneAt: last,
+    status: null,
+  }
+  if (Array.isArray(item.moves) && item.moves.length) o.moves = item.moves
+  if (typeof item.care === 'string' && item.care) o.care = item.care
+  return o
 }
 
 function parseYmd (ymd) {
@@ -98,25 +177,75 @@ const occurrenceId = (o) => 'occ:' + o.date + ':' + o.itemId + ':' + o.slot
 //   opts.limit    the most to return (default 60; iOS keeps only 64 pending);
 //                 0 returns none
 //   opts.status   { [logKey]: 'done'|'skipped' } occurrences already answered
+//   opts.lastDone { [itemId]: ms } latest completion timestamp for afterDone items
 // Returns [{ ...occurrence, at, id }] sorted by time, all strictly after now.
 function planWindow (items, opts = {}) {
   const now = typeof opts.now === 'number' ? opts.now : Date.now()
   const days = opts.days > 0 ? opts.days : 3
   const limit = Number.isInteger(opts.limit) && opts.limit >= 0 ? opts.limit : 60
   const status = opts.status || {}
+  const lastDone = opts.lastDone || {}
   const today = ymdOf(now)
-  const out = []
+  const fixed = []
   for (let i = 0; i < days; i++) {
     const ymd = addDays(today, i)
     for (const o of occurrencesOnDate(items, ymd)) {
       const at = localInstant(ymd, o.time)
       if (at <= now) continue
       if (status['log:' + o.date + ':' + o.itemId + ':' + o.slot]) continue
-      out.push({ ...o, at, id: occurrenceId(o) })
+      fixed.push({ ...o, at, id: occurrenceId(o) })
     }
   }
-  out.sort((a, b) => a.at - b.at)
-  return out.slice(0, limit)
+  const rolling = []
+  for (const item of items || []) {
+    if (!isAfterDone(item)) continue
+    const last = Number.isFinite(item.lastDoneAt) ? item.lastDoneAt : lastDone[item.itemId]
+    const dueAt = afterDoneDueAt(item, last)
+    if (dueAt == null || dueAt <= now) continue
+    const date = ymdOf(dueAt)
+    const time = hhmmOf(dueAt)
+    const slot = slotOf(time)
+    const o = {
+      itemId: item.itemId,
+      type: item.type,
+      name: item.name,
+      detail: item.detail || '',
+      date,
+      time,
+      slot,
+      at: dueAt,
+      afterDoneMs: afterDoneMs(item.schedule.afterDone),
+    }
+    if (Array.isArray(item.moves) && item.moves.length) o.moves = item.moves
+    if (typeof item.care === 'string' && item.care) o.care = item.care
+    o.id = occurrenceId(o)
+    rolling.push(o)
+  }
+  fixed.sort((a, b) => a.at - b.at)
+  rolling.sort((a, b) => a.at - b.at)
+  // Keep every active afterDone reminder (up to limit) so multi-day or weekly
+  // intervals are not crowded out by fixed-time reminders on iOS's 64-item cap.
+  const keepRolling = rolling.slice(0, limit)
+  const keepFixed = fixed.slice(0, Math.max(0, limit - keepRolling.length))
+  return keepFixed.concat(keepRolling).sort((a, b) => a.at - b.at)
 }
 
-module.exports = { ymdOf, addDays, weekdayOf, slotOf, timeOfSlot, occurrencesOnDate, localInstant, occurrenceId, planWindow, isDue }
+module.exports = {
+  ymdOf,
+  hhmmOf,
+  ymdAndTimeInTz,
+  addDays,
+  weekdayOf,
+  slotOf,
+  timeOfSlot,
+  occurrencesOnDate,
+  localInstant,
+  occurrenceId,
+  planWindow,
+  isDue,
+  AFTER_DONE_MS,
+  afterDoneMs,
+  isAfterDone,
+  afterDoneDueAt,
+  afterDoneOccurrence,
+}

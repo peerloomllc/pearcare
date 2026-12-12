@@ -41,9 +41,68 @@ const todayWeekday = () => new Date().toLocaleDateString(undefined, { weekday: '
 
 // 08:00 -> "8:00 am" (or the phone's own style).
 function timeWords (hhmm) {
+  if (!hhmm || !hhmm.includes(':')) return ''
   const [h, m] = hhmm.split(':').map(Number)
   const d = new Date(2000, 0, 1, h, m)
   return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+}
+
+const AFTER_DONE_UNITS = [
+  ['minutes', 'Minutes'],
+  ['hours', 'Hours'],
+  ['days', 'Days'],
+  ['weeks', 'Weeks'],
+]
+const AFTER_DONE_LIMITS = { minutes: 1440, hours: 168, days: 365, weeks: 52 }
+const AFTER_DONE_MS = { minutes: 60 * 1000, hours: 60 * 60 * 1000, days: 86400000, weeks: 7 * 86400000 }
+
+function unitWord (value, unit) {
+  const n = Number(value) || 0
+  const singular = unit.endsWith('s') ? unit.slice(0, -1) : unit
+  return n + ' ' + (n === 1 ? singular : unit)
+}
+
+function afterDoneWords (a) {
+  if (!a || !a.unit) return ''
+  return 'Every ' + unitWord(a.value, a.unit) + ' after done'
+}
+
+function scheduleSummary (s) {
+  if (s?.afterDone) return afterDoneWords(s.afterDone)
+  if (s?.times?.length) return s.times.map(timeWords).join(', ')
+  return 'When noted'
+}
+
+function ymdOfDate (d) {
+  return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate())
+}
+
+function dueMomentWords (ms) {
+  if (!Number.isFinite(ms)) return 'Ready'
+  const d = new Date(ms)
+  const ymd = ymdOfDate(d)
+  const now = new Date()
+  const today = ymdOfDate(now)
+  const t = clockWords(ms)
+  if (ymd === today) return t
+  const tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  if (ymd === ymdOfDate(tom)) return 'Tomorrow, ' + t
+  const yes = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (ymd === ymdOfDate(yes)) return 'Yesterday, ' + t
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + t
+}
+
+function isOverdue (o, nowMs) {
+  return !!(o && o.afterDone && !o.status && Number.isFinite(o.dueAt) && o.dueAt <= nowMs)
+}
+
+function dueMsOf (o) {
+  if (o.afterDone) return Number.isFinite(o.dueAt) ? o.dueAt : 0
+  if (o.date && o.time && o.time.includes(':')) {
+    const [h, m] = o.time.split(':').map(Number)
+    return new Date(Number(o.date.slice(0, 4)), Number(o.date.slice(4, 6)) - 1, Number(o.date.slice(6, 8)), h, m, 0, 0).getTime()
+  }
+  return Number.MAX_SAFE_INTEGER
 }
 
 const isAndroid = () => window.__pearPlatform === 'android'
@@ -716,8 +775,16 @@ function Today ({ status, open, reload, onSetUp }) {
       return
     }
     setMarkMsg(null)
-    setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
-    const ok = await call('log:mark', { date: o.date, itemId: o.itemId, slot: o.slot, status: st, care: careId }).then(() => true).catch(() => false)
+    let req
+    if (o.afterDone && st != null) {
+      // Completing or skipping a repeating item logs it at the current clock
+      // minute; refresh() then brings back both the done row and the new due time.
+      req = { date: todayYmd(), itemId: o.itemId, slot: nowTime().replace(':', ''), status: st, care: careId }
+    } else {
+      setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
+      req = { date: o.date, itemId: o.itemId, slot: o.slot, status: st, care: careId }
+    }
+    const ok = await call('log:mark', req).then(() => true).catch(() => false)
     if (!ok) setMarkMsg('PearCare could not save that. Try again in a moment.')
     refresh()
   }
@@ -726,6 +793,7 @@ function Today ({ status, open, reload, onSetUp }) {
   // moves on to the next thing meanwhile. The reminder itself comes back as a
   // notification (shell:reminders:later).
   const [snoozed, setSnoozed] = useState(loadSnoozed)
+  const [now, setNow] = useState(Date.now)
   const later = async (o) => {
     const r = await call('shell:reminders:later', { date: o.date, itemId: o.itemId, slot: o.slot }).catch(() => null)
     const at = r && r.at ? r.at : Date.now() + 10 * 60 * 1000
@@ -733,16 +801,17 @@ function Today ({ status, open, reload, onSetUp }) {
     setSnoozed(nextSnoozed)
     saveSnoozed(nextSnoozed)
   }
-  // Show the note again once the time has passed.
+  // Show the note again once the time has passed and refresh overdue labels.
   useEffect(() => {
-    const t = setInterval(() => setSnoozed((cur) => pruneSnoozed(cur)), 30_000)
+    const t = setInterval(() => { setNow(Date.now()); setSnoozed((cur) => pruneSnoozed(cur)) }, 30_000)
     return () => clearInterval(t)
   }, [])
 
-  // The note shows the first thing still to do today that is not put off.
-  const next = list ? list.find((o) => !o.status && !(snoozed[occKey(o)] > Date.now())) : null
-  const waiting = list ? list.filter((o) => !o.status && snoozed[occKey(o)] > Date.now()) : []
-  const sheetO = sheetFor && list ? list.find((o) => o.itemId === sheetFor.itemId && o.slot === sheetFor.slot) : null
+  // The note shows the soonest thing still to do that is not put off.
+  const openList = list ? list.filter((o) => !o.status && !(snoozed[occKey(o)] > now)).sort((a, b) => dueMsOf(a) - dueMsOf(b)) : []
+  const next = openList[0] || null
+  const waiting = list ? list.filter((o) => !o.status && snoozed[occKey(o)] > now).sort((a, b) => dueMsOf(a) - dueMsOf(b)) : []
+  const sheetO = sheetFor && list ? list.find((o) => o.date === sheetFor.date && o.itemId === sheetFor.itemId && o.slot === sheetFor.slot && !!o.afterDone === !!sheetFor.afterDone) : null
 
   const header = (
     <header style={{ padding: '0 4px', marginBottom: 16 }}>
@@ -821,16 +890,16 @@ function Today ({ status, open, reload, onSetUp }) {
       {list && !next && waiting.length > 0 && (
         <section className='note'>
           <p className='voice'>I will remind you again at {clockWords(snoozed[occKey(waiting[0])])}.</p>
-          <span className='due'>{titleOf(waiting[0])} at {timeWords(waiting[0].time)}</span>
+          <span className='due'>{titleOf(waiting[0])} {waiting[0].afterDone ? 'due ' + dueMomentWords(waiting[0].dueAt) : 'at ' + timeWords(waiting[0].time)}</span>
         </section>
       )}
-      {next && <NoteCard o={next} status={status} give={give} mark={mark} later={later} />}
+      {next && <NoteCard o={next} status={status} give={give} now={now} mark={mark} later={later} />}
 
       {list && list.length > 0 && (
         <>
           <h2>Today's list</h2>
           <div className='card flush'>
-            {list.map((o) => <OccurrenceRow key={o.itemId + o.slot} o={o} give={give} onOpen={() => setSheetFor({ itemId: o.itemId, slot: o.slot })} />)}
+            {list.map((o) => <OccurrenceRow key={occKey(o) + (o.afterDone ? ':next' : '')} o={o} give={give} now={now} onOpen={() => setSheetFor({ date: o.date, itemId: o.itemId, slot: o.slot, afterDone: !!o.afterDone })} />)}
           </div>
         </>
       )}
@@ -860,7 +929,7 @@ function Today ({ status, open, reload, onSetUp }) {
                   <span className='name'>{p.name}</span>
                   {p.detail && <span className='sub'>{p.detail}</span>}
                 </span>
-                <span className='when'>{p.schedule.times.length ? p.schedule.times.map(timeWords).join(', ') : 'When noted'}</span>
+                <span className='when'>{scheduleSummary(p.schedule)}</span>
                 <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
               </button>
             ))}
@@ -878,7 +947,7 @@ function Today ({ status, open, reload, onSetUp }) {
                   <span className='name'>{p.name}</span>
                   {p.detail && <span className='sub'>{p.detail}</span>}
                 </span>
-                <span className='when'>{p.schedule.times.length ? p.schedule.times.map(timeWords).join(', ') : 'When noted'}</span>
+                <span className='when'>{scheduleSummary(p.schedule)}</span>
                 <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
               </button>
             ))}
@@ -888,7 +957,7 @@ function Today ({ status, open, reload, onSetUp }) {
 
       {status?.following > 0 && <SharedSection />}
 
-      <OccurrenceSheet o={sheetO} status={status} give={give} mark={mark} onClose={() => setSheetFor(null)} />
+      <OccurrenceSheet o={sheetO} status={status} give={give} now={now} mark={mark} onClose={() => setSheetFor(null)} />
     </div>
   )
 }
@@ -936,7 +1005,7 @@ function DidIt ({ title, items, careId, onDone, onOpen }) {
           <div key={p.itemId} className='list-row' style={{ cursor: 'default', gap: 8 }}>
             <button className='label' onClick={() => onOpen(p)} style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', color: 'inherit', font: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }} aria-label={p.name + '. Change'}>
               <span className='name'>{p.name}</span>
-              <span className='sub'>{p.schedule.times.length ? p.schedule.times.map(timeWords).join(', ') : 'When noted'}</span>
+              <span className='sub'>{scheduleSummary(p.schedule)}</span>
             </button>
             <RoundIcon icon={Check} label={(p.type === 'pill' ? 'Gave ' : 'Did ') + p.name + ' just now'} haptic='success' disabled={busy} onClick={() => note(p)} />
           </div>
@@ -975,15 +1044,19 @@ function saveSnoozed (m) {
 }
 
 // The note on the fridge: the voice line and the two answers.
-function NoteCard ({ o, status, give, mark, later }) {
+function NoteCard ({ o, status, give, now, mark, later }) {
   const isPill = o.type === 'pill'
   const words = pillWords(give)
   const line = voiceLine(o, status)
-  const due = [titleOf(o) + ' at ' + timeWords(o.time), isPill ? o.detail : null].filter(Boolean).join(' \u00b7 ')
+  const overdue = isOverdue(o, now)
+  const whenPart = o.afterDone
+    ? (o.dueAt != null ? (overdue ? 'Overdue \u00b7 Due ' + dueMomentWords(o.dueAt) : 'Due ' + dueMomentWords(o.dueAt)) : afterDoneWords(o.afterDone))
+    : ('at ' + timeWords(o.time))
+  const due = [titleOf(o) + (o.afterDone ? ' \u00b7 ' : ' ') + whenPart, isPill ? o.detail : null].filter(Boolean).join(' \u00b7 ')
   return (
     <section className='note' aria-label='Next up'>
       <p className='voice'>{line || titleOf(o)}</p>
-      <span className='due'>{due}</span>
+      <span className='due' style={overdue ? { color: c.warn, fontWeight: 700 } : undefined}>{due}</span>
       <div className='acts'>
         <button className='btn' data-haptic='success' onClick={() => mark(o, 'done')}>{isPill ? words.act : 'Done'}</button>
         <button className='btn secondary later' onClick={() => later(o)}>Later</button>
@@ -994,25 +1067,34 @@ function NoteCard ({ o, status, give, mark, later }) {
 
 // One row of Today's list. Done is a ticked box and a line through the text,
 // skipped a dash and the word, so neither relies on color.
-function OccurrenceRow ({ o, give, onOpen }) {
+function OccurrenceRow ({ o, give, now, onOpen }) {
   const done = o.status === 'done'
   const skipped = o.status === 'skipped'
+  const overdue = isOverdue(o, now)
   const Icon = done ? CheckSquare : skipped ? MinusSquare : Square
-  const state = done ? (o.type === 'pill' ? pillWords(give).done : 'Done') : skipped ? 'Skipped' : 'To do'
+  const state = done ? (o.type === 'pill' ? pillWords(give).done : 'Done') : skipped ? 'Skipped' : overdue ? 'Overdue' : 'To do'
+  const when = o.afterDone ? dueMomentWords(o.dueAt) : timeWords(o.time)
+  let sub = null
+  if (skipped) sub = <span className='sub'>Skipped</span>
+  else if (o.afterDone) {
+    if (overdue) sub = <span className='sub' style={{ color: c.warn, fontWeight: 700 }}>Overdue</span>
+    else if (Number.isFinite(o.lastDoneAt)) sub = <span className='sub'>Last done {dueMomentWords(o.lastDoneAt)}</span>
+    else sub = <span className='sub'>{afterDoneWords(o.afterDone)}</span>
+  }
   return (
-    <button className={'list-row' + (done ? ' done' : skipped ? ' skipped' : '')} onClick={onOpen} aria-label={titleOf(o) + ', ' + timeWords(o.time) + ', ' + state}>
-      <Icon size={30} weight='regular' color={done ? c.primary : c.text.secondary} style={{ flexShrink: 0 }} />
+    <button className={'list-row' + (done ? ' done' : skipped ? ' skipped' : '')} onClick={onOpen} aria-label={titleOf(o) + ', ' + (o.afterDone ? 'Due ' : '') + when + ', ' + state}>
+      <Icon size={30} weight='regular' color={done ? c.primary : overdue ? c.warn : c.text.secondary} style={{ flexShrink: 0 }} />
       <span className='label'>
         <span className='name'>{titleOf(o)}</span>
-        {skipped && <span className='sub'>Skipped</span>}
+        {sub}
       </span>
-      <span className='when'>{timeWords(o.time)}</span>
+      <span className='when' style={overdue ? { color: c.warn, fontWeight: 700 } : undefined}>{when}</span>
     </button>
   )
 }
 
 // Tap a row: mark it, skip it or undo, the same choices the old cards had.
-function OccurrenceSheet ({ o, status, give, mark, onClose }) {
+function OccurrenceSheet ({ o, status, give, now, mark, onClose }) {
   const last = useRef(o)
   if (o) last.current = o
   const x = o || last.current
@@ -1020,10 +1102,14 @@ function OccurrenceSheet ({ o, status, give, mark, onClose }) {
   const isPill = x.type === 'pill'
   const words = pillWords(give)
   const line = voiceLine(x, status)
+  const overdue = isOverdue(x, now)
   const act = (st) => { mark(x, st); onClose() }
   return (
     <BottomSheet open={!!o} onClose={onClose} title={titleOf(x)}>
-      <p className='muted' style={{ textAlign: 'center' }}>{timeWords(x.time)}</p>
+      <p className='muted' style={{ textAlign: 'center', color: overdue ? c.warn : undefined, fontWeight: overdue ? 700 : undefined }}>
+        {x.afterDone ? (overdue ? 'Overdue \u00b7 Due ' + dueMomentWords(x.dueAt) : x.dueAt != null ? 'Due ' + dueMomentWords(x.dueAt) : 'Ready') : timeWords(x.time)}
+      </p>
+      {x.afterDone && <p className='muted' style={{ textAlign: 'center' }}>{afterDoneWords(x.afterDone)}</p>}
       {isPill && x.detail && <p className='muted' style={{ textAlign: 'center' }}>{x.detail}</p>}
       {line && <p style={{ textAlign: 'center' }}>{line}</p>}
       {x.status === 'done' && <p style={{ fontWeight: 700, color: c.success }}><CheckSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{isPill ? words.done : 'Done'}</p>}
@@ -1074,7 +1160,7 @@ function History ({ item }) {
         <div className='card flush'>
           {list.map((h) => (
             <div key={h.date + h.slot} className='list-row'>
-              <span className='label'><span className='name'>{dayWords(h.date)}</span>{h.adhoc && <span className='sub'>Noted when it happened</span>}</span>
+              <span className='label'><span className='name'>{dayWords(h.date)}</span>{h.adhoc && !item.schedule?.afterDone && <span className='sub'>Noted when it happened</span>}</span>
               <span className='when'>{h.slot === 'x' ? '' : timeWords(h.slot.slice(0, 2) + ':' + h.slot.slice(2))}{h.status === 'skipped' ? ' (skipped)' : ''}</span>
             </div>
           ))}
@@ -1084,30 +1170,83 @@ function History ({ item }) {
   )
 }
 
+function dateInputOf (ms) {
+  const d = new Date(ms)
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+}
+function timeInputOf (ms) {
+  const d = new Date(ms)
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+}
+function defaultFirstAt () {
+  const d = new Date()
+  d.setMinutes(0, 0, 0)
+  d.setHours(d.getHours() + 1)
+  return d.getTime()
+}
+function parseFirstAt (dateStr, timeStr) {
+  const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''))
+  const tm = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(timeStr || ''))
+  if (!dm || !tm) return null
+  const ms = new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), Number(tm[1]), Number(tm[2]), 0, 0).getTime()
+  return Number.isFinite(ms) && ms > 0 ? ms : null
+}
+
 function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
   const type = item?.type || kind || 'pill'
   const w = (medicine && type === 'pill' ? EDIT_WORDS.medicine : EDIT_WORDS[type]) || EDIT_WORDS.pill
   const [name, setName] = useState(item?.name || '')
   const [detail, setDetail] = useState(item?.detail || '')
   const [times, setTimes] = useState(item?.schedule?.times?.length ? item.schedule.times : ['08:00'])
-  // For someone looked after: a task or medicine may have no set time and
-  // only be noted when it happens (Did it on Today).
-  const [noTime, setNoTime] = useState(!!item && !(item.schedule?.times?.length))
+  const initMode = item?.schedule?.afterDone ? 'afterDone' : (item && !item.schedule?.times?.length ? 'none' : 'times')
+  const [mode, setMode] = useState(initMode)
+  const [afterVal, setAfterVal] = useState(String(item?.schedule?.afterDone?.value ?? 4))
+  const [afterUnit, setAfterUnit] = useState(item?.schedule?.afterDone?.unit || 'hours')
+  const initFirst = item?.schedule?.afterDone?.firstAt || defaultFirstAt()
+  const [firstDate, setFirstDate] = useState(() => dateInputOf(initFirst))
+  const [firstTime, setFirstTime] = useState(() => timeInputOf(initFirst))
+  const hasDone = Number.isFinite(item?.lastDoneAt) && item.lastDoneAt > 0
   const [msg, setMsg] = useState('')
   const [delMsg, setDelMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  const parsedVal = parseInt(afterVal, 10)
+  const validVal = Number.isInteger(parsedVal) && parsedVal >= 1 && parsedVal <= (AFTER_DONE_LIMITS[afterUnit] || 1)
+  const previewNextDue = hasDone && validVal ? item.lastDoneAt + parsedVal * AFTER_DONE_MS[afterUnit] : null
+
+  const modeChoices = carer
+    ? [['times', 'Set times'], ['afterDone', 'After done'], ['none', 'No set time']]
+    : [['times', 'Set times'], ['afterDone', 'After done']]
+
   const save = async () => {
     if (busy) return
-    const t = noTime ? [] : times.filter(Boolean)
     if (!name.trim()) return setMsg(w.ask)
-    if (!t.length && !noTime) return setMsg('Please add at least one time.')
+    let schedule
+    if (mode === 'afterDone') {
+      const max = AFTER_DONE_LIMITS[afterUnit] || 1
+      if (!validVal) return setMsg('Please enter a whole number from 1 to ' + max + '.')
+      const afterDone = { value: parsedVal, unit: afterUnit }
+      if (!hasDone) {
+        const firstAt = parseFirstAt(firstDate, firstTime)
+        if (!firstAt) return setMsg('Please choose a first due date and time.')
+        afterDone.firstAt = firstAt
+      } else if (Number.isFinite(item?.schedule?.afterDone?.firstAt)) {
+        afterDone.firstAt = item.schedule.afterDone.firstAt
+      }
+      schedule = { times: [], afterDone }
+    } else if (mode === 'none') {
+      schedule = { times: [] }
+    } else {
+      const t = times.filter(Boolean)
+      if (!t.length) return setMsg('Please add at least one time.')
+      schedule = { times: t }
+    }
     setBusy(true)
     setMsg('')
     try {
-      if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule: { times: t } })
-      else await call('item:add', { type, name, detail, schedule: { times: t } })
+      if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule })
+      else await call('item:add', { type, name, detail, schedule })
       done()
     } catch (e) {
       setMsg(plainError(e))
@@ -1129,24 +1268,70 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
         <label htmlFor='pnote'>Note (optional)</label>
         <input id='pnote' type='text' value={detail} autoComplete='off' placeholder='For example: with food' onChange={(e) => setDetail(e.target.value)} />
         <label>{w.when}</label>
-        {carer && (
-          <div className='toggle-row'>
-            <span>No set time, I will note it when it happens</span>
-            <Toggle on={noTime} onChange={() => setNoTime(!noTime)} label='No set time' />
+        <div style={{ margin: '8px 0 12px' }}>
+          <ThemePicker label={w.when} value={mode} onChange={setMode} choices={modeChoices} />
+        </div>
+        {mode === 'none' && (
+          <p className='muted' style={{ marginTop: 4 }}>No set time. You can note it from Today whenever it happens.</p>
+        )}
+        {mode === 'afterDone' && (
+          <div style={{ margin: '8px 0' }}>
+            <label htmlFor='after-val' style={{ marginTop: 8 }}>Repeat after marked done</label>
+            <div className='row' style={{ gap: 10 }}>
+              <input
+                id='after-val'
+                type='number'
+                inputMode='numeric'
+                min='1'
+                max={AFTER_DONE_LIMITS[afterUnit]}
+                aria-label='Repeat number'
+                value={afterVal}
+                onChange={(e) => setAfterVal(e.target.value.replace(/[^\d]/g, ''))}
+                style={{ flex: '0 0 110px' }}
+              />
+              <select
+                id='after-unit'
+                aria-label='Repeat unit'
+                value={afterUnit}
+                onChange={(e) => setAfterUnit(e.target.value)}
+                style={{ flex: 1 }}
+              >
+                {AFTER_DONE_UNITS.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+              </select>
+            </div>
+            {!hasDone && (
+              <>
+                <label htmlFor='first-date'>First due</label>
+                <div className='row' style={{ gap: 10, flexWrap: 'wrap' }}>
+                  <input id='first-date' type='date' aria-label='First due date' value={firstDate} onChange={(e) => setFirstDate(e.target.value)} style={{ flex: '1 1 160px' }} />
+                  <input id='first-time' type='time' aria-label='First due time' value={firstTime} onChange={(e) => setFirstTime(e.target.value)} style={{ flex: '1 1 130px' }} />
+                </div>
+                {validVal && (
+                  <p className='muted' style={{ marginTop: 10 }}>
+                    First reminder rings then. Each time you mark it done, the next one is due {unitWord(parsedVal, afterUnit)} later.
+                  </p>
+                )}
+              </>
+            )}
+            {hasDone && previewNextDue && (
+              <p className='muted' style={{ marginTop: 10 }}>
+                Next due {dueMomentWords(previewNextDue)} ({unitWord(parsedVal, afterUnit)} after last done).
+              </p>
+            )}
           </div>
         )}
-        {!noTime && times.map((t, i) => (
+        {mode === 'times' && times.map((t, i) => (
           <div key={i} className='row' style={{ margin: '10px 0' }}>
             <input type='time' aria-label={'Time ' + (i + 1)} value={t} onChange={(e) => setTimes(times.map((x, j) => (j === i ? e.target.value : x)))} />
             {times.length > 1 && <RoundIcon icon={X} label={'Remove ' + timeWords(t)} tone='danger' onClick={() => setTimes(times.filter((_, j) => j !== i))} />}
           </div>
         ))}
-        {!noTime && <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>}
+        {mode === 'times' && <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>}
         {msg && <p className='banner'>{msg}</p>}
         <button className='btn' data-haptic='success' disabled={busy} onClick={save}>{busy ? 'Saving...' : 'Save'}</button>
         <button className='btn plain' disabled={busy} onClick={done}>Cancel</button>
         {item && <button className='btn danger' data-haptic='warn' disabled={busy} onClick={() => { setDelMsg(''); setConfirmDelete(true) }}>{w.del}</button>}
-        {item && carer && <History item={item} />}
+        {item && (carer || item.schedule?.afterDone) && <History item={item} />}
       </div>
       {item && (
         <BottomSheet open={confirmDelete} onClose={() => { if (!busy) setConfirmDelete(false) }} title={'Delete ' + item.name + '?'}>

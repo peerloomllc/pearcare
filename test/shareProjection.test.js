@@ -126,3 +126,30 @@ test('tasks: set-time tasks and noted entries, labels follow names', () => {
   ])
   assert.deepEqual(projectTasks({ items, logs, date: D }).map((e) => e.label), ['Task', 'Medicine', 'Task'])
 })
+
+test('afterDone pills and tasks project today completions and open deadline on date', () => {
+  const { projectTasks } = require('../src/shareProjection')
+  const D = '20261212'
+  // UTC times (tz = 0): done at 08:00 UTC -> next due at 12:00 UTC.
+  const at8 = Date.UTC(2026, 11, 12, 8, 0)
+  const items = [
+    { itemId: 'aaaaaaaa', type: 'pill', name: 'Pain pill', schedule: { times: [], afterDone: { value: 4, unit: 'hours' } }, active: true },
+    { itemId: 'bbbbbbbb', type: 'check', name: 'Turn Mom', schedule: { times: [], afterDone: { value: 4, unit: 'hours' } }, active: true },
+  ]
+  const logs = {
+    ['log:' + D + ':aaaaaaaa:0800']: { status: 'done', at: at8, adhoc: true },
+    ['log:' + D + ':bbbbbbbb:0800']: { status: 'done', at: at8, adhoc: true },
+  }
+  const lastDone = { aaaaaaaa: { at: at8 }, bbbbbbbb: { at: at8 } }
+  const dayNamed = projectDay({ items, logs, date: D, scope: 'pills-named', lastDone, tz: 0 })
+  assert.deepEqual(dayNamed, [
+    { label: 'Pain pill', type: 'pill', slot: '0800', status: 'done', at: at8 },
+    { label: 'Pain pill', type: 'pill', slot: '1200', status: 'open' },
+  ])
+  const tasks = projectTasks({ items, logs, date: D, names: true, lastDone, tz: 0 })
+  assert.deepEqual(tasks.map((e) => [e.label, e.slot, e.status, !!e.adhoc]), [
+    ['Pain pill', '0800', 'done', true],
+    ['Turn Mom', '0800', 'done', true],
+    ['Turn Mom', '1200', 'open', false],
+  ])
+})

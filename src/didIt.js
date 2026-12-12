@@ -46,7 +46,10 @@ function adhocEntries (items, date, logs = {}) {
       const slot = key.slice(prefix.length)
       if (scheduled.has(slot) || !(row.adhoc === true || slot === 'x')) continue
       const time = slot === 'x' ? timeFromAt(row.at) : timeOfSlot(slot)
-      out.push({ itemId: item.itemId, type: item.type, name: item.name, detail: item.detail || '', date, time, slot, adhoc: true, status: row.status })
+      const e = { itemId: item.itemId, type: item.type, name: item.name, detail: item.detail || '', date, time, slot, adhoc: true, status: row.status }
+      if (Number.isFinite(row.at)) e.at = row.at
+      if (item.schedule?.afterDone) e.fromAfterDone = true
+      out.push(e)
     }
   }
   return out

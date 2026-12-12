@@ -12,6 +12,8 @@ import { requireOptionalNativeModule } from 'expo-modules-core'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { planDrain, parseQueue } = require('../src/tapQueue')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { ymdOf, hhmmOf, slotOf } = require('../src/schedule')
 
 type Call = (method: string, args?: any) => Promise<any>
 type Native = { read(): Promise<string>, ack(ids: string[]): Promise<number>, addListener?: (ev: string, fn: () => void) => { remove(): void } }
@@ -50,7 +52,9 @@ async function drainOnce (call: Call) {
   const ack: string[] = [...plan.ack]
   let marked = 0
   for (const m of plan.marks) {
-    const res = await call('log:mark', { date: m.date, itemId: m.itemId, slot: m.slot, status: 'done', at: m.at ?? undefined })
+    const tapDate = m.at != null ? ymdOf(m.at) : undefined
+    const tapSlot = m.at != null ? slotOf(hhmmOf(m.at)) : undefined
+    const res = await call('log:mark', { date: m.date, itemId: m.itemId, slot: m.slot, status: 'done', at: m.at ?? undefined, tapDate, tapSlot })
     // A failed write keeps its entries for the next drain, except a tap for an
     // item that no longer exists anywhere (deleted, or its profile stopped or
     // left): that one can never be written, so it is dropped.

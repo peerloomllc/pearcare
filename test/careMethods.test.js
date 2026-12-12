@@ -492,6 +492,86 @@ test('the owner\'s name falls back to the Myself profile on a phone set up befor
   assert.deepEqual(await call('me:get', {}), { name: 'Ann' })
 })
 
+test('afterDone: repeat X timeframe from last completed, early completion, undo and tapDrain', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-after-'))
+  deviceLink._resetForTest()
+  const { engine, call } = driver(dir)
+  t.after(async () => {
+    try { const dl = await deviceLink.getDeviceLink(engine); await dl.stop() } catch {}
+    deviceLink._resetForTest()
+    await engine.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await call('init', {})
+  await call('device:provisionMnemonic', { mnemonic: null })
+  await call('profile:create', { kind: 'other', name: 'Mum' })
+
+  const D = '20261212'
+  const at8 = Date.UTC(2026, 11, 12, 8, 0)
+  const at11 = Date.UTC(2026, 11, 12, 11, 0)
+  const { itemId: fixedId } = await call('item:add', { type: 'pill', name: 'Morning pill', schedule: { times: ['09:00'] } })
+  const { itemId } = await call('item:add', {
+    type: 'check',
+    name: 'Turn Mum',
+    schedule: { times: [], afterDone: { value: 4, unit: 'hours', firstAt: at8 } },
+  })
+  assert.ok(fixedId && itemId)
+
+  // Validation rejects bad repeat unit or out-of-range value.
+  await assert.rejects(call('item:add', { type: 'check', name: 'Bad', schedule: { times: [], afterDone: { value: 0, unit: 'hours' } } }), /bad repeat/)
+  await assert.rejects(call('item:add', { type: 'check', name: 'Bad', schedule: { times: [], afterDone: { value: 1, unit: 'months' } } }), /bad repeat/)
+
+  // Before first completion: open repeating task sits at the top of Today with firstAt.
+  let today = await call('today:get', { date: D, tz: 0 })
+  assert.equal(today[0].itemId, itemId)
+  assert.equal(today[0].dueAt, at8)
+  assert.equal(today[0].time, '08:00')
+  assert.equal(today[0].status, null)
+
+  // Mark done at 8:00 -> new open occurrence at top due at 12:00, plus done row at 08:00.
+  await call('log:mark', { date: D, itemId, slot: '0800', status: 'done', at: at8 })
+  today = await call('today:get', { date: D, tz: 0 })
+  assert.equal(today[0].itemId, itemId)
+  assert.equal(today[0].dueAt, at8 + 4 * 3600 * 1000)
+  assert.equal(today[0].time, '12:00')
+  assert.equal(today[0].lastDoneAt, at8)
+  assert.ok(today.some((o) => o.itemId === itemId && o.slot === '0800' && o.status === 'done'))
+
+  // Mark done early at 11:00 -> noon is done and new open occurrence is due at 15:00.
+  await call('log:mark', { date: D, itemId, slot: '1100', status: 'done', at: at11 })
+  today = await call('today:get', { date: D, tz: 0 })
+  assert.equal(today[0].itemId, itemId)
+  assert.equal(today[0].dueAt, at11 + 4 * 3600 * 1000)
+  assert.equal(today[0].time, '15:00')
+  assert.equal(today[0].lastDoneAt, at11)
+
+  // item:list carries lastDoneAt for Edit.
+  const listed = await call('item:list', {})
+  assert.equal(listed.find((i) => i.itemId === itemId).lastDoneAt, at11)
+
+  // Changing interval to 6 hours immediately shifts dueAt to 17:00.
+  await call('item:update', { itemId, schedule: { times: [], afterDone: { value: 6, unit: 'hours', firstAt: at8 } } })
+  today = await call('today:get', { date: D, tz: 0 })
+  assert.equal(today[0].dueAt, at11 + 6 * 3600 * 1000)
+  assert.equal(today[0].time, '17:00')
+
+  // Undo the 11:00 completion -> deadline reverts to 08:00 + 6h = 14:00.
+  await call('log:mark', { date: D, itemId, slot: '1100', status: null })
+  today = await call('today:get', { date: D, tz: 0 })
+  assert.equal(today[0].dueAt, at8 + 6 * 3600 * 1000)
+  assert.equal(today[0].time, '14:00')
+
+  // Closed-app notification tap drain passes tapDate/tapSlot for the actual tap minute.
+  const at1407 = Date.UTC(2026, 11, 12, 14, 7)
+  const res = await call('log:mark', { date: D, itemId, slot: '1400', status: 'done', at: at1407, tapDate: D, tapSlot: '1407' })
+  assert.equal(res.key, 'log:' + D + ':' + itemId + ':1407')
+
+  // plan:get exposes lastDone and lastDoneAt across days.
+  const plan = await call('plan:get', { from: '20261213', days: 3 })
+  assert.equal(plan.lastDone[itemId], at1407)
+  assert.equal(plan.items.find((i) => i.itemId === itemId).lastDoneAt, at1407)
+})
+
 // Last in this file: it leaves the worklet's remembered offset set.
 test('a tap for an item that is nowhere is refused, and shares follow the clock', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-methods-'))
