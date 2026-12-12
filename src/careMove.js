@@ -189,8 +189,12 @@ async function runMove (ctx, deps, m) {
 async function adoptOrphan (ctx, m) {
   if (!m.creatingSince) return null
   const used = new Set([m.from])
-  const own = await getPersonal(ctx.localDb, 'profile:' + m.profileId)
-  if (own) { used.add(own.groupId); if (own.movedFrom) used.add(own.movedFrom) }
+  for await (const { value } of ctx.localDb.createReadStream({ gt: 'personal:profile:', lt: 'personal:profile:~' })) {
+    if (!value) continue
+    if (value.groupId) used.add(value.groupId)
+    if (value.movedFrom) used.add(value.movedFrom)
+    if (Array.isArray(value.alsoFrom)) for (const g of value.alsoFrom) if (g) used.add(g)
+  }
   for await (const { key, value } of ctx.localDb.createReadStream({ gt: 'personal:helping:', lt: 'personal:helping:~' })) {
     if (value && value.groupId) used.add(value.groupId)
     used.add(String(key).slice('personal:helping:'.length))
@@ -318,7 +322,13 @@ async function quietOldBase (ctx, groupId) {
 // Drop the old base once nobody is waited on.
 async function checkDone (ctx, m) {
   const own = await getPersonal(ctx.localDb, 'profile:' + m.profileId)
-  const cur = own ? ctx.bases.get(own.groupId) : null
+  if (!own || own.archived) {
+    await ctx.localDb.del('groups:joined:' + m.from).catch(() => {})
+    await ctx.destroyGroup(m.from).catch(() => {})
+    await ctx.localDb.del(markerKey(m.from)).catch(() => {})
+    return true
+  }
+  const cur = ctx.bases.get(own.groupId)
   if (!cur) return false
   const members = {}
   for (const pk of m.pending || []) members[pk] = await viewGet(cur, wire.memberKey(pk))

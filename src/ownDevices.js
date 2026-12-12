@@ -90,7 +90,7 @@ const states = new WeakMap() // localDb -> state
 function stateFor (ctx) {
   let st = states.get(ctx.localDb)
   if (!st) {
-    st = { ctx, queue: Promise.resolve(), timer: null, tick: null, watched: new Set(), refreshShares: null, pairing: null }
+    st = { ctx, queue: Promise.resolve(), timer: null, tick: null, watched: new WeakSet(), refreshShares: null, pairing: null }
     states.set(ctx.localDb, st)
   }
   return st
@@ -137,9 +137,9 @@ async function runOnce (st) {
 // a member row arriving).
 function watchBases (st) {
   const { ctx } = st
-  for (const [groupId, base] of ctx.bases || []) {
-    if (st.watched.has(groupId) || !base || typeof base.on !== 'function') continue
-    st.watched.add(groupId)
+  for (const [, base] of ctx.bases || []) {
+    if (!base || typeof base.on !== 'function' || st.watched.has(base)) continue
+    st.watched.add(base)
     let t = null
     base.on('update', () => {
       if (t) return
@@ -161,6 +161,15 @@ async function mount (ctx) {
   if (all.length) {
     await dropStale(ctx, all)
     for (const own of all) n += await mountOne(ctx, own)
+  }
+  const activeIds = new Set(all.map((o) => o.profileId))
+  for (const p of await listPersonal(ctx.localDb, 'profile:')) {
+    if (!p || !p.profileId || activeIds.has(p.profileId)) continue
+    for (const s of await listPersonal(ctx.localDb, 'view:' + p.profileId + ':')) {
+      if (!s || !s.shareId || !ctx.bases.get(s.shareId)) continue
+      await ctx.localDb.del('groups:joined:' + s.shareId).catch(() => {})
+      await ctx.destroyGroup(s.shareId).catch(() => {})
+    }
   }
   n += await mountLinked(ctx, all).catch(() => 0)
   return n

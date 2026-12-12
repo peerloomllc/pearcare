@@ -23,6 +23,7 @@ const helpers = require('./helpers')
 const seeders = require('./seeders')
 const relay = require('./relay')
 const ownDevices = require('./ownDevices')
+const move = require('./careMove')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 
@@ -551,6 +552,20 @@ const methods = {
     await ctx.localDb.del('local:ownbase:' + row.groupId).catch(() => {})
     await ctx.localDb.del('groups:joined:' + row.groupId).catch(() => {})
     await ctx.destroyGroup(row.groupId).catch(() => {})
+    for await (const { key, value } of ctx.localDb.createReadStream({ gt: move.MARKER, lt: move.MARKER + '~' })) {
+      if (!value || value.profileId !== row.profileId) continue
+      if (value.from) {
+        await ctx.localDb.del('local:ownbase:' + value.from).catch(() => {})
+        await ctx.localDb.del('groups:joined:' + value.from).catch(() => {})
+        await ctx.destroyGroup(value.from).catch(() => {})
+      }
+      await ctx.localDb.del(key).catch(() => {})
+    }
+    if (row.movedFrom) {
+      await ctx.localDb.del('local:ownbase:' + row.movedFrom).catch(() => {})
+      await ctx.localDb.del('groups:joined:' + row.movedFrom).catch(() => {})
+      await ctx.destroyGroup(row.movedFrom).catch(() => {})
+    }
     return { ok: true }
   },
 
