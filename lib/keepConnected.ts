@@ -43,22 +43,34 @@ async function status (): Promise<{ running: boolean, timedOut: boolean }> {
   try { return await KeepConnected.status() } catch { return { running: false, timedOut: false } }
 }
 
+export async function stopKeepConnected (): Promise<void> {
+  _running = false
+  if (!keepConnectedSupported) return
+  try { await KeepConnected.stop() } catch {}
+}
+
 // Start or stop the service to match the switch and the helper list.
 // `inFront`: Android refuses to start a foreground service from the background.
 export async function syncKeepConnected (call: Call, inFront: boolean): Promise<void> {
   if (!keepConnectedSupported) return
   const want = (await keepConnectedPref()) && (await needed(call))
   const st = await status()
+  let started = false
   if (want && !st.running && inFront) {
-    try { await KeepConnected.start() } catch {}
+    try { await KeepConnected.start(); started = true } catch {}
   } else if (!want && st.running) {
     try { await KeepConnected.stop() } catch {}
   }
-  _running = (await status()).running || (want && inFront)
+  if (!want) {
+    _running = false
+    await call('swarm:keepAwake', { on: false }).catch(() => {})
+    return
+  }
+  _running = (await status()).running || started
   // Tell the worklet to leave its swarm up when the app goes to the background.
-  // Follows `want`, not `running`: right after start() the service has not
-  // reported running yet, and a false here left the swarm to be suspended.
-  await call('swarm:keepAwake', { on: want }).catch(() => {})
+  // Follows `_running`: right after start() the service may not have reported
+  // running yet, while a failed start() leaves it false.
+  await call('swarm:keepAwake', { on: _running }).catch(() => {})
 }
 
 export async function keepConnectedInfo (call: Call) {

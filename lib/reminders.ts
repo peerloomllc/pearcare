@@ -136,6 +136,7 @@ async function syncOnce (call: Call) {
   const plan = res?.result ?? res
   const status: Record<string, string> = plan?.status || {}
   const answered = (occId: string) => !!status['log:' + occId.slice('occ:'.length)]
+  const activeItemIds = new Set((plan?.items || []).filter((i: any) => i && i.itemId && i.deleted !== true && i.active !== false).map((i: any) => i.itemId))
 
   // Room first: the window this run wants, before the viewer alerts go in, so
   // iOS (64 at most) never holds more than it keeps and drops some silently.
@@ -146,7 +147,9 @@ async function syncOnce (call: Call) {
     const id = n.identifier
     if (id.startsWith('occ:')) kept.set(id, n)
     else if (id.startsWith('later:')) {
-      if (answered(id.slice('later:'.length))) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
+      const occId = id.slice('later:'.length)
+      const itemId = (n.content?.data as any)?.itemId || occId.split(':')[2] || ''
+      if (answered(occId) || (itemId && !activeItemIds.has(itemId))) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
       else laterCount++
     }
   }
