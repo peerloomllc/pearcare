@@ -24,7 +24,7 @@ import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Tour, AllSet, Progress, AppIcon, TourCard, tourCards, Dots } from './Onboarding.jsx'
 import { Character } from './Characters.jsx'
 import { setupSteps, stepsFor, stepProgress, startScreen } from '../onboarding.js'
-import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible, RoundIcon } from './components.jsx'
+import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible, RoundIcon, getBackDepth, subscribeBackDepth, popBackLayer } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 import { pad2, todayYmd, clockWords } from './dates.js'
 
@@ -150,23 +150,26 @@ export default function App () {
   // Home: Today, or "Shared with me" for someone who only follows.
   const home = status && !status.hasProfile && !(status.helping > 0) ? 'shared' : 'today'
 
-  // Hardware back: the join screen goes back where it came from; anything else
-  // but home goes home.
+  // Hardware back: close open overlays (sheets, scanner, tour) first; otherwise
+  // the join screen goes back where it came from and anything else goes home.
+  const [backDepth, setBackDepth] = useState(() => getBackDepth())
+  useEffect(() => subscribeBackDepth(setBackDepth), [])
   useEffect(() => {
-    const canGoBack = screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about' || screen.name === 'join'
+    const canGoBack = backDepth > 0 || tour || screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about' || screen.name === 'join'
     call('shell:navState', { canGoBack }).catch(() => {})
     return on('back', () => {
-      setTour(false)
+      if (popBackLayer()) return
+      if (tour) { setTour(false); return }
       setScreen(screen.name === 'join' && screen.back ? screen.back : { name: home })
     })
-  }, [screen, home])
+  }, [backDepth, tour, screen, home])
 
   const tourOverlay = <Tour open={tour} kind={status?.active?.kind || status?.kind} name={status?.active?.own === false ? status?.active?.name : status?.name} onDone={() => setTour(false)} />
   // Start setup (no profile of their own yet) at your name.
   const startSetup = () => { store.set(SETUP_KEY, 'me'); setScreen({ name: 'setup', step: 'me' }) }
   const finish = (next) => { store.set(SETUP_KEY, 'done'); setScreen(next) }
 
-  if (error) return <div className='screen'><h1>Something went wrong</h1><p>{error}</p><button className='btn' onClick={() => window.location.reload()}>Try again</button></div>
+  if (error) return <div className='screen'><h1>Something went wrong</h1><p>{error}</p><button className='btn' onClick={() => { setError(null); setScreen({ name: 'loading' }); loadStatus().catch(() => {}) }}>Try again</button></div>
   if (screen.name === 'loading') return <div className='screen'><p className='muted'>Opening...</p></div>
   if (screen.name === 'join') {
     return (
@@ -665,22 +668,32 @@ function Today ({ status, open, reload, onSetUp }) {
     return () => offs.forEach((f) => f())
   }, [])
 
+  const refreshSeqRef = useRef(0)
+  const careIdRef = useRef(careId)
+  careIdRef.current = careId
+
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current
     const d = todayYmd()
     setDay(d)
     if (!careId) { setList([]); return }
     try {
       const [occ, items] = await Promise.all([call('today:get', { date: d, care: careId, tz: new Date().getTimezoneOffset() }), call('item:list', { care: careId })])
+      if (seq !== refreshSeqRef.current || careIdRef.current !== careId) return
       // Keep what family can see current (changes from other devices, a new day).
       call('share:refresh', { date: d, tz: new Date().getTimezoneOffset() }).catch(() => {})
       setList(occ)
       setPills(items.filter((i) => i.type === 'pill'))
       setChecks(items.filter((i) => i.type === 'check'))
       setLoadErr(false)
-    } catch (e) { setLoadErr(true) }
+    } catch (e) {
+      if (seq === refreshSeqRef.current && careIdRef.current === careId) setLoadErr(true)
+    }
     const n = await call('shell:notifications:status', {}).catch(() => ({ granted: true }))
+    if (seq !== refreshSeqRef.current) return
     setNotifOk(!!n.granted)
     const a = await call('shell:alarms:status', {}).catch(() => ({ allowed: true }))
+    if (seq !== refreshSeqRef.current) return
     setAlarmOk(!a.applies || !!a.allowed)
   }, [careId])
 
@@ -834,7 +847,7 @@ function Today ({ status, open, reload, onSetUp }) {
       {/* Someone looked after: one list of medicines and tasks, each with its
           own Did it (or Gave it) button; the row opens it to change. */}
       {lookAfter && (pills.length + checks.length) > 0 && (
-        <DidIt title={(pet ? 'Medicines' : 'Pills') + ' and tasks'} items={[...checks, ...pills]} careId={careId} onDone={refresh} onOpen={(p) => open({ name: 'edit', item: p, type: p.type })} />
+        <DidIt key={careId || 'none'} title={(pet ? 'Medicines' : 'Pills') + ' and tasks'} items={[...checks, ...pills]} careId={careId} onDone={refresh} onOpen={(p) => open({ name: 'edit', item: p, type: p.type })} />
       )}
 
       {!lookAfter && pills.length > 0 && (
@@ -855,7 +868,7 @@ function Today ({ status, open, reload, onSetUp }) {
         </>
       )}
 
-      {!forOther && checks.length > 0 && (
+      {!lookAfter && checks.length > 0 && (
         <>
           <h2>Tasks</h2>
           <div className='card flush'>
@@ -1081,17 +1094,25 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
   // only be noted when it happens (Did it on Today).
   const [noTime, setNoTime] = useState(!!item && !(item.schedule?.times?.length))
   const [msg, setMsg] = useState('')
+  const [delMsg, setDelMsg] = useState('')
+  const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const save = async () => {
+    if (busy) return
     const t = noTime ? [] : times.filter(Boolean)
     if (!name.trim()) return setMsg(w.ask)
     if (!t.length && !noTime) return setMsg('Please add at least one time.')
+    setBusy(true)
+    setMsg('')
     try {
       if (item) await call('item:update', { itemId: item.itemId, name, detail, schedule: { times: t } })
       else await call('item:add', { type, name, detail, schedule: { times: t } })
-        done()
-    } catch (e) { setMsg(plainError(e)) }
+      done()
+    } catch (e) {
+      setMsg(plainError(e))
+      setBusy(false)
+    }
   }
 
   return (
@@ -1122,17 +1143,24 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, done }) {
         ))}
         {!noTime && <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>}
         {msg && <p className='banner'>{msg}</p>}
-        <button className='btn' data-haptic='success' onClick={save}>Save</button>
-        <button className='btn plain' onClick={done}>Cancel</button>
-        {item && <button className='btn danger' data-haptic='warn' onClick={() => setConfirmDelete(true)}>{w.del}</button>}
+        <button className='btn' data-haptic='success' disabled={busy} onClick={save}>{busy ? 'Saving...' : 'Save'}</button>
+        <button className='btn plain' disabled={busy} onClick={done}>Cancel</button>
+        {item && <button className='btn danger' data-haptic='warn' disabled={busy} onClick={() => { setDelMsg(''); setConfirmDelete(true) }}>{w.del}</button>}
         {item && carer && <History item={item} />}
       </div>
       {item && (
-        <BottomSheet open={confirmDelete} onClose={() => setConfirmDelete(false)} title={'Delete ' + item.name + '?'}>
+        <BottomSheet open={confirmDelete} onClose={() => { if (!busy) setConfirmDelete(false) }} title={'Delete ' + item.name + '?'}>
           <p style={{ textAlign: 'center' }}>Its reminders stop.</p>
-          {msg && <p className='banner' role='alert'>{msg}</p>}
-          <button className='btn danger solid' data-haptic='warn' onClick={async () => { setMsg(''); try { await call('item:delete', { itemId: item.itemId }) } catch (e) { setMsg(plainError(e)); return } done() }}>Yes, delete it</button>
-          <button className='btn secondary' onClick={() => setConfirmDelete(false)}>No, keep it</button>
+          {delMsg && <p className='banner' role='alert'>{delMsg}</p>}
+          <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={async () => {
+            if (busy) return
+            setBusy(true)
+            setDelMsg('')
+            try { await call('item:delete', { itemId: item.itemId }) }
+            catch (e) { setDelMsg(plainError(e)); setBusy(false); return }
+            done()
+          }}>{busy ? 'Deleting...' : 'Yes, delete it'}</button>
+          <button className='btn secondary' disabled={busy} onClick={() => setConfirmDelete(false)}>No, keep it</button>
         </BottomSheet>
       )}
     </>
@@ -1180,7 +1208,13 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   const [textSize, setTextSize] = useState(100)
   useEffect(() => { call('shell:textSize:get', {}).then((r) => setTextSize(r?.size || 100)).catch(() => {}) }, [])
   const pickTextSize = async (size) => { setTextSize(size); markTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
-  const pickVoice = async (v) => { setVoice(v); await call('pref:set', { voice: v }).catch(() => {}); reload() }
+  const pickVoice = async (v) => {
+    const prev = voice
+    setVoice(v)
+    try { await call('pref:set', { voice: v }) }
+    catch { setVoice(prev) }
+    reload()
+  }
   const current = VOICES.find((v) => v.id === voice) || VOICES[0]
   // Someone who only follows other people has no reminders of their own.
   const own = !!status?.hasProfile
@@ -1282,7 +1316,14 @@ const personLabel = (p) => (p.kind !== 'self' ? (p.name || 'Someone') : 'Me')
 // The shown person's name, saved when the field is left (no Save button).
 function PersonName ({ status, reload }) {
   const [name, setName] = useState(status?.name || '')
-  const save = async () => { if (name.trim() !== (status?.name || '')) { await call('profile:update', { name }).catch(() => {}); reload() } }
+  useEffect(() => { setName(status?.name || '') }, [status?.name, status?.profileId])
+  const save = async () => {
+    if (name.trim() !== (status?.name || '')) {
+      try { await call('profile:update', { name }) }
+      catch { setName(status?.name || '') }
+      reload()
+    }
+  }
   const other = !!status?.kind && status.kind !== 'self'
   return (
     <>
@@ -1295,7 +1336,14 @@ function PersonName ({ status, reload }) {
 // The phone owner's own name (me:set), when the person shown is someone else.
 function OwnerName ({ status, reload }) {
   const [name, setName] = useState(status?.me || '')
-  const save = async () => { if (name.trim() !== (status?.me || '')) { await call('me:set', { name }).catch(() => {}); reload() } }
+  useEffect(() => { setName(status?.me || '') }, [status?.me])
+  const save = async () => {
+    if (name.trim() !== (status?.me || '')) {
+      try { await call('me:set', { name }) }
+      catch { setName(status?.me || '') }
+      reload()
+    }
+  }
   return (
     <>
       <label htmlFor='owner-name'>Your name</label>
@@ -1408,7 +1456,10 @@ function BuiltInReminder ({ type, items, refresh, care }) {
   }
   const saveTimes = async (next) => {
     setTimes(next)
-    if (item && next.every(Boolean) && next.length) await call('item:update', { itemId: item.itemId, schedule: { times: next }, care }).catch(() => {})
+    if (item && next.every(Boolean) && next.length) {
+      await call('item:update', { itemId: item.itemId, schedule: { times: next }, care }).catch(() => {})
+      refresh()
+    }
   }
 
   return (

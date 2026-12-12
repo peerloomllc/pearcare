@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, Plus, QrCode, Trash } from '@phosphor-icons/react'
 import { call, on, plainError } from './ipc.js'
-import { BottomSheet, RoundIcon } from './components.jsx'
+import { BottomSheet, RoundIcon, useBackLayer } from './components.jsx'
 import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
 import Scanner from './Scanner.jsx'
@@ -116,15 +116,20 @@ export function FollowList ({ list, refresh, askNotifications = true }) {
     call('shell:notifications:status', {}).then((r) => setNotifOk(!!r?.granted)).catch(() => {})
   }, [wantsAlerts])
 
+  const [stopBusy, setStopBusy] = useState(false)
   const remove = async (f) => {
+    if (!f || stopBusy) return
+    setStopBusy(true)
     setStopErr('')
     try {
       await call('follow:remove', { shareId: f.shareId })
     } catch (e) {
       setStopErr(plainError(e))
       if (!stopping) setStopping(f) // a removed share's bin has no sheet; show the message in one
+      setStopBusy(false)
       return
     }
+    setStopBusy(false)
     setStopping(null)
     await refresh()
     call('shell:reminders:sync', {}).catch(() => {})
@@ -145,8 +150,8 @@ export function FollowList ({ list, refresh, askNotifications = true }) {
       <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop seeing ' + (stopping?.ownerName || 'their') + (stopping?.ownerName ? "'s day?" : ' day?')}>
         <p style={{ textAlign: 'center' }}>Their day goes from this phone. To see it again you need a new link from them.</p>
         {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
-        <button className='btn danger solid' data-haptic='warn' onClick={() => remove(stopping)}>Yes, stop</button>
-        <button className='btn secondary' onClick={() => setStopping(null)}>No, keep it</button>
+        <button className='btn danger solid' data-haptic='warn' disabled={stopBusy || !stopping} onClick={() => remove(stopping)}>{stopBusy ? 'Stopping...' : 'Yes, stop'}</button>
+        <button className='btn secondary' disabled={stopBusy} onClick={() => setStopping(null)}>No, keep it</button>
       </BottomSheet>
     </>
   )
@@ -193,6 +198,9 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
   // Link this phone to the person's other phone, then wait until the profile
   // has arrived and this phone can open it.
   const [linking, setLinking] = useState(false)
+  useBackLayer(linking, () => {})
+  const aliveRef = useRef(true)
+  useEffect(() => () => { aliveRef.current = false }, [])
   // Linked, but the care log did not arrive within 2 minutes: say so and let
   // them go on when they have read it.
   const [late, setLate] = useState(false)
@@ -201,22 +209,26 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
     setMsg('')
     try {
       await call('device:consumePairLink', { url: link.trim() })
+      if (!aliveRef.current) return
       setLinking(true)
       const start = Date.now()
-      while (Date.now() - start < 120_000) {
+      while (aliveRef.current && Date.now() - start < 120_000) {
         const s = await call('device:linkStatus', {}).catch(() => null)
+        if (!aliveRef.current) return
         if (s && s.hasProfile && s.named) { onJoined({ pair: true }); return }
         await new Promise((r) => setTimeout(r, 1000))
       }
+      if (!aliveRef.current) return
       setMsg('Linked, but your care log has not arrived yet. Keep both phones open and online; it shows up on Today as soon as it does.')
       setLinking(false)
       setLate(true)
     } catch (e) {
+      if (!aliveRef.current) return
       setMsg(plainError(e))
       setLinking(false)
       if (!given) setStep('link')
     }
-    setBusy(false)
+    if (aliveRef.current) setBusy(false)
   }
   const join = async () => {
     setBusy(true)

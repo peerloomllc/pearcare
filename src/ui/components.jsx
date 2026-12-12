@@ -48,6 +48,35 @@ export function TabBar ({ active, onChange, home = 'today' }) {
   )
 }
 
+// Back stack for sheets, scanner and modal overlays so Android hardware Back
+// closes the top-most overlay first instead of leaving the screen or exiting.
+const _backStack = []
+const _backListeners = new Set()
+function notifyBackDepth () { for (const fn of _backListeners) { try { fn(_backStack.length) } catch {} } }
+export function getBackDepth () { return _backStack.length }
+export function subscribeBackDepth (fn) { _backListeners.add(fn); return () => _backListeners.delete(fn) }
+export function popBackLayer () {
+  if (_backStack.length === 0) return false
+  const top = _backStack[_backStack.length - 1]
+  top.close()
+  return true
+}
+export function useBackLayer (active, onClose) {
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    if (!active) return
+    const entry = { close: () => closeRef.current?.() }
+    _backStack.push(entry)
+    notifyBackDepth()
+    return () => {
+      const idx = _backStack.lastIndexOf(entry)
+      if (idx !== -1) _backStack.splice(idx, 1)
+      notifyBackDepth()
+    }
+  }, [active])
+}
+
 // Tap outside, the X or drag down to close. The drag only starts on a downward
 // move while the sheet is scrolled to the top, so it never fights scrolling.
 // Listeners are native because React's touch handlers are passive.
@@ -58,6 +87,7 @@ export function BottomSheet ({ open, onClose, title, children, z = 100 }) {
   const sheetRef = useRef(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  useBackLayer(open, () => onCloseRef.current?.())
   useEffect(() => {
     if (open) { setRender(true); const t = setTimeout(() => setShown(true), 20); return () => clearTimeout(t) }
     setShown(false); const t = setTimeout(() => setRender(false), 280); return () => clearTimeout(t)

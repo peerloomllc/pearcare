@@ -2,7 +2,7 @@
 // tablets. Link another one with a QR (src/ownDevices.js, 10 minutes, one
 // device), name this one, remove another and choose whether this one rings.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, PencilSimple, Trash } from '@phosphor-icons/react'
 import { call, on, haptic, plainError } from './ipc.js'
 import { BottomSheet, Toggle, RoundIcon, CardHead } from './components.jsx'
@@ -59,17 +59,18 @@ function LinkSheet ({ onDone }) {
   const [code, setCode] = useState(null)
   const [msg, setMsg] = useState('')
   const [linked, setLinked] = useState(false)
+  const linkedRef = useRef(false)
   const [showText, setShowText] = useState(false)
   const [, setTick] = useState(0)
 
   useEffect(() => {
     const offs = [
-      on('paired', () => { setLinked(true); haptic('success') }),
+      on('paired', () => { linkedRef.current = true; setLinked(true); haptic('success') }),
       on('pairingFailed', (d) => setMsg('Linking did not work' + (d?.message ? ': ' + d.message : '.') + ' Make a new code and try again.')),
     ]
     const t = setInterval(() => setTick((n) => n + 1), 15_000)
-    return () => { offs.forEach((f) => f()); clearInterval(t); if (!linked) call('device:cancelPairing', {}).catch(() => {}) }
-  }, [linked])
+    return () => { offs.forEach((f) => f()); clearInterval(t); if (!linkedRef.current) call('device:cancelPairing', {}).catch(() => {}) }
+  }, [])
 
   const show = async () => {
     setMsg('')
@@ -152,10 +153,16 @@ export default function YourDevices ({ status, reload }) {
     refresh()
   }
   const saveName = async () => {
+    if (busy) return
     setBusy(true)
-    await call('device:setNickname', { nickname: name }).catch(() => {})
+    setMsg('')
+    try {
+      await call('device:setNickname', { nickname: name })
+      setRenaming(null)
+    } catch (e) {
+      setMsg(plainError(e))
+    }
     setBusy(false)
-    setRenaming(null)
     refresh()
   }
   const setRing = async (on) => {
@@ -170,7 +177,7 @@ export default function YourDevices ({ status, reload }) {
       {(list || []).map((d) => (
         <div className='card' key={d.pubkey}>
           <CardHead title={nameOf(d)}>
-            {d.self && !d.removed && <RoundIcon icon={PencilSimple} label='Name this phone' onClick={() => { setName(d.name || ''); setRenaming(d) }} />}
+            {d.self && !d.removed && <RoundIcon icon={PencilSimple} label='Name this phone' onClick={() => { setMsg(''); setName(d.name || ''); setRenaming(d) }} />}
             {!d.self && <RoundIcon icon={Trash} label='Remove this device' tone='danger' onClick={() => { setMsg(''); setRemoving(d) }} />}
           </CardHead>
           {d.self && d.name && <div className='muted'>This phone</div>}
@@ -190,9 +197,10 @@ export default function YourDevices ({ status, reload }) {
         {linking && <LinkSheet onDone={() => { setLinking(false); refresh() }} />}
       </BottomSheet>
 
-      <BottomSheet open={!!renaming} onClose={() => setRenaming(null)} title='Name this phone'>
+      <BottomSheet open={!!renaming} onClose={() => { if (!busy) setRenaming(null) }} title='Name this phone'>
         <input type='text' aria-label='Name of this phone' value={name} autoComplete='off' placeholder='For example: Kitchen tablet' onChange={(e) => setName(e.target.value)} />
-        <button className='btn' data-haptic='success' disabled={busy} onClick={saveName}>Save</button>
+        {msg && <p className='banner' role='alert'>{msg}</p>}
+        <button className='btn' data-haptic='success' disabled={busy} onClick={saveName}>{busy ? 'Saving...' : 'Save'}</button>
       </BottomSheet>
 
       <BottomSheet open={!!removing} onClose={() => { if (!busy) setRemoving(null) }} title={removing && removing.name ? 'Remove ' + removing.name + '?' : 'Remove this device?'}>

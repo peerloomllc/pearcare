@@ -182,15 +182,22 @@ export default function Sharing ({ myName = '', onNamed, person, kind }) {
   }, [refresh])
 
   const active = shares.filter((s) => !s.revoked)
+  const [stopBusy, setStopBusy] = useState(false)
+  const [againBusy, setAgainBusy] = useState(null)
+  const [againErr, setAgainErr] = useState('')
   const stop = async () => {
     const s = stopping
+    if (!s || stopBusy) return
+    setStopBusy(true)
     setStopErr('')
     try {
       await call('share:revoke', { shareId: s.shareId })
     } catch (e) {
       setStopErr(plainError(e))
+      setStopBusy(false)
       return
     }
+    setStopBusy(false)
     setStopping(null)
     refresh()
   }
@@ -215,7 +222,21 @@ export default function Sharing ({ myName = '', onNamed, person, kind }) {
           {s.stuck && (
             <>
               <p className='banner' style={{ marginTop: 12 }}>{(s.label || 'Their') + (s.label ? "'s" : '')} view is not updating. A phone that was removed or cleared left it waiting.</p>
-              <button className='btn' onClick={async () => { const made = await call('share:again', { shareId: s.shareId, date: todayYmd() }).catch(() => null); refresh(); if (made) setSheet({ mode: 'invite', share: made }) }}>Share again</button>
+              {againErr && <p className='banner' role='alert'>{againErr}</p>}
+              <button className='btn' disabled={againBusy === s.shareId} onClick={async () => {
+                if (againBusy) return
+                setAgainBusy(s.shareId)
+                setAgainErr('')
+                try {
+                  const made = await call('share:again', { shareId: s.shareId, date: todayYmd() })
+                  refresh()
+                  if (made) setSheet({ mode: 'invite', share: made })
+                } catch (e) {
+                  setAgainErr(plainError(e))
+                } finally {
+                  setAgainBusy(null)
+                }
+              }}>{againBusy === s.shareId ? 'Making link...' : 'Share again'}</button>
               <p className='muted' style={{ textAlign: 'center' }}>Makes a new link for {s.label || 'them'} to open.</p>
             </>
           )}
@@ -228,11 +249,11 @@ export default function Sharing ({ myName = '', onNamed, person, kind }) {
         {sheet?.mode === 'invite' && <Invite share={sheet.share} person={person} onDone={() => { setSheet(null); refresh() }} />}
       </BottomSheet>
 
-      <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title={'Stop sharing with ' + (stopping?.label || 'them') + '?'}>
+      <BottomSheet open={!!stopping} onClose={() => { if (!stopBusy) setStopping(null) }} title={'Stop sharing with ' + (stopping?.label || 'them') + '?'}>
         <p style={{ textAlign: 'center' }}>They will not get any more updates. They keep what they already saw.</p>
         {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
-        <button className='btn danger solid' data-haptic='warn' onClick={stop}>Yes, stop sharing</button>
-        <button className='btn secondary' onClick={() => setStopping(null)}>No, keep sharing</button>
+        <button className='btn danger solid' data-haptic='warn' disabled={stopBusy || !stopping} onClick={stop}>{stopBusy ? 'Stopping...' : 'Yes, stop sharing'}</button>
+        <button className='btn secondary' disabled={stopBusy} onClick={() => setStopping(null)}>No, keep sharing</button>
       </BottomSheet>
     </>
   )

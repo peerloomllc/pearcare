@@ -5,8 +5,10 @@ import { useEffect, useRef, useState } from 'react'
 import jsQR from 'jsqr'
 import { X } from '@phosphor-icons/react'
 import { call } from './ipc.js'
+import { useBackLayer } from './components.jsx'
 
 export default function Scanner ({ open, onClose, onDecode }) {
+  useBackLayer(open, onClose)
   const videoRef = useRef(null)
   const [error, setError] = useState(null)
   useEffect(() => {
