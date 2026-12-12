@@ -26,7 +26,7 @@ import {
 } from '../lib/reminders'
 import { drainTaps, onTapQueued, clearTaps } from '../lib/taps'
 import { notifyHelpRequest } from '../lib/helpAlerts'
-import { syncKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
+import { syncKeepConnected, stopKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
 
 const APP_STORE_DIR = 'pearcare'
 // The paper color of each theme (DESIGN.md surface-base), for the moments the
@@ -80,7 +80,12 @@ function sendToWorklet (msg: any) {
     if (done) { _pending.delete(msg.id); done({ id: msg.id, error: 'the engine is not running yet' }) }
     return
   }
-  _worklet.IPC.write(b4a.from(JSON.stringify(msg) + '\n'))
+  try {
+    _worklet.IPC.write(b4a.from(JSON.stringify(msg) + '\n'))
+  } catch (e: any) {
+    const done = msg && msg.id != null ? _pending.get(msg.id) : null
+    if (done) { _pending.delete(msg.id); done({ id: msg.id, error: e?.message ?? String(e) }) }
+  }
 }
 // Every worklet call is bounded, so a stalled worklet shows an error instead of
 // a screen that never loads.
@@ -144,7 +149,13 @@ async function storeMnemonic (mnemonic: string) {
 // for the same start instead of getting a false "started" while it runs.
 let _startPromise: Promise<string | null> | null = null
 function startWorklet (): Promise<string | null> {
-  if (!_startPromise) _startPromise = startWorkletOnce()
+  if (!_startPromise) {
+    _startPromise = startWorkletOnce().catch((e) => {
+      _startPromise = null
+      _workletStarted = false
+      throw e
+    })
+  }
   return _startPromise
 }
 
@@ -159,13 +170,14 @@ async function startWorkletOnce (): Promise<string | null> {
   _worklet = new Worklet()
   await _worklet.start('/app.bundle', b4a.from(bundle, 'base64'))
 
-  let buffer = ''
+  let buf = b4a.alloc(0)
   _worklet.IPC.on('data', (chunk: any) => {
-    buffer += b4a.toString(chunk)
+    const bytes = typeof chunk === 'string' ? b4a.from(chunk) : chunk
+    buf = buf.length ? b4a.concat([buf, bytes]) : bytes
     let nl
-    while ((nl = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, nl)
-      buffer = buffer.slice(nl + 1)
+    while ((nl = b4a.indexOf(buf, 0x0a)) !== -1) {
+      const line = b4a.toString(buf.subarray(0, nl))
+      buf = buf.subarray(nl + 1)
       if (!line) continue
       try {
         const msg = JSON.parse(line)
@@ -306,6 +318,7 @@ function drainAndSync () {
 const { WebViewRecovery } = NativeModules
 const WEBVIEW_RECOVERY_MIN_BG_MS = 20_000
 let _backgroundedAt = 0
+let _osUiActive = false
 const BOOT_WATCHDOG_MS = 45_000
 
 export default function Shell () {
@@ -400,8 +413,10 @@ export default function Shell () {
       } else if (s === 'active') {
         const bgMs = _backgroundedAt ? Date.now() - _backgroundedAt : 0
         _backgroundedAt = 0
+        const fromOsUi = _osUiActive
+        _osUiActive = false
         // GrapheneOS WebView resume freeze, see plugins/with-android-webview-recovery.js.
-        if (bgMs >= WEBVIEW_RECOVERY_MIN_BG_MS && WebViewRecovery?.terminateRenderer) {
+        if (!fromOsUi && bgMs >= WEBVIEW_RECOVERY_MIN_BG_MS && WebViewRecovery?.terminateRenderer) {
           WebViewRecovery.terminateRenderer().catch(() => {})
         }
       }
@@ -458,8 +473,15 @@ export default function Shell () {
           try { return reply(id, { can: !!(await Linking.canOpenURL(String(args?.url ?? ''))) }) } catch { return reply(id, { can: false }) }
         }
         case 'shell:share': {
-          const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
-          return reply(id, { ok: res.action !== Share.dismissedAction })
+          _osUiActive = true
+          try {
+            const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
+            if (_backgroundedAt === 0) _osUiActive = false
+            return reply(id, { ok: res.action !== Share.dismissedAction })
+          } catch (err) {
+            _osUiActive = false
+            throw err
+          }
         }
         // The phone's light or dark setting, for the UI's 'Phone' theme.
         // Changes arrive as the 'shell:colorScheme' event (see above).
@@ -481,8 +503,11 @@ export default function Shell () {
           try {
             const perm = PermissionsAndroid.PERMISSIONS.CAMERA
             if (await PermissionsAndroid.check(perm)) return reply(id, { granted: true })
-            return reply(id, { granted: (await PermissionsAndroid.request(perm)) === PermissionsAndroid.RESULTS.GRANTED })
-          } catch { return reply(id, { granted: false }) }
+            _osUiActive = true
+            const granted = (await PermissionsAndroid.request(perm)) === PermissionsAndroid.RESULTS.GRANTED
+            if (_backgroundedAt === 0) _osUiActive = false
+            return reply(id, { granted })
+          } catch { _osUiActive = false; return reply(id, { granted: false }) }
         }
         case 'shell:textSize:get':
           return reply(id, { size: await loadTextSize(), stored: !!(await AsyncStorage.getItem(TEXT_SIZE_KEY).catch(() => null)) })
@@ -523,9 +548,16 @@ export default function Shell () {
         case 'shell:notifications:status':
           return reply(id, { granted: await notificationsGranted() })
         case 'shell:notifications:request': {
-          const granted = await requestNotifications()
-          if (granted) syncReminders(call).catch(() => {})
-          return reply(id, { granted })
+          _osUiActive = true
+          try {
+            const granted = await requestNotifications()
+            if (_backgroundedAt === 0) _osUiActive = false
+            if (granted) syncReminders(call).catch(() => {})
+            return reply(id, { granted })
+          } catch (err) {
+            _osUiActive = false
+            throw err
+          }
         }
         // "Set this phone up again": everything PearCare holds on this phone
         // goes, so it can be linked again with a new identity. The worklet
@@ -533,9 +565,13 @@ export default function Shell () {
         // phrase, the shell's own settings and every reminder go, and a fresh
         // worklet and screen start on the welcome page.
         case 'shell:erase': {
-          try { await NativeModules.KeepConnected?.stop() } catch {}
           const w = await callRaw('data:erase', {})
           const erased = !(w && w.error)
+          if (!erased) {
+            reply(id, { ok: false, filesGone: false, reason: w?.error || 'erase failed' })
+            return
+          }
+          await stopKeepConnected()
           let filesGone = false
           try { await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true }); filesGone = true } catch {}
           try { await SecureStore.deleteItemAsync(MNEMONIC_STORE_KEY) } catch {}
@@ -543,14 +579,13 @@ export default function Shell () {
           try { await Notifications.cancelAllScheduledNotificationsAsync() } catch {}
           try { await Notifications.dismissAllNotificationsAsync() } catch {}
           try { await clearTaps() } catch {}
-          reply(id, { ok: erased, filesGone, reason: w?.error || null })
-          if (erased) {
-            const err = await restartWorklet()
-            if (!err) { rediscoverNow(); keepRediscovering(true) }
-            webViewLoaded.current = false
-            setHtml(err ? errorHtml(err) : await loadUiHtml(PAPER[themeRef.current], 100))
-            setWebViewGen((g) => g + 1)
-          }
+          setTextSize(100)
+          reply(id, { ok: true, filesGone, reason: null })
+          const err = await restartWorklet()
+          if (!err) { rediscoverNow(); keepRediscovering(true); syncKeepConnected(call, true).catch(() => {}) }
+          webViewLoaded.current = false
+          setHtml(err ? errorHtml(err) : await loadUiHtml(PAPER[themeRef.current], 100))
+          setWebViewGen((g) => g + 1)
           return
         }
         case 'shell:keepConnected:get':
@@ -559,8 +594,17 @@ export default function Shell () {
           return reply(id, await setKeepConnected(call, !!args?.on))
         case 'shell:alarms:status':
           return reply(id, await exactAlarmStatus())
-        case 'shell:alarms:open':
-          return reply(id, { opened: await openExactAlarmSettings() })
+        case 'shell:alarms:open': {
+          _osUiActive = true
+          try {
+            const opened = await openExactAlarmSettings()
+            if (!opened) _osUiActive = false
+            return reply(id, { opened })
+          } catch (err) {
+            _osUiActive = false
+            throw err
+          }
+        }
         case 'shell:reminders:later':
           return reply(id, await remindLater(call, args || {}))
         case 'shell:reminders:sync':
