@@ -34,7 +34,12 @@ function errorWords (e) {
 function ConnectAnywhere () {
   const [useRelay, setUseRelay] = useState(null)
   useEffect(() => { call('relay:get', {}).then((r) => setUseRelay(!!r?.useRelay)).catch(() => setUseRelay(true)) }, [])
-  const flip = async () => { const next = !useRelay; setUseRelay(next); await call('relay:set', { on: next }).catch(() => {}) }
+  const flip = async () => {
+    const next = !useRelay
+    setUseRelay(next)
+    try { await call('relay:set', { on: next }) }
+    catch { setUseRelay(!next) }
+  }
   return (
     <>
       <div className='toggle-row'>
@@ -64,15 +69,20 @@ export default function SeederSection () {
     } catch (e) { setSheet({ error: errorWords(e) }) }
     refresh()
   }
+  const [stopBusy, setStopBusy] = useState(false)
   const stop = async () => {
     const s = stopping
+    if (!s || stopBusy) return
+    setStopBusy(true)
     setStopErr('')
     try {
       await call('seeder:stop', { seederKey: s.seederKey })
     } catch (e) {
       setStopErr(plainError(e))
+      setStopBusy(false)
       return
     }
+    setStopBusy(false)
     setStopping(null)
     refresh()
   }
@@ -124,11 +134,11 @@ export default function SeederSection () {
 
       <Scanner open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); pair(txt) }} />
 
-      <BottomSheet open={!!stopping} onClose={() => setStopping(null)} title='Stop using this seeder?'>
+      <BottomSheet open={!!stopping} onClose={() => { if (!stopBusy) setStopping(null) }} title='Stop using this seeder?'>
         <p style={{ textAlign: 'center' }}>Your phones stop backing up to it, and it is asked to delete what it holds in 7 days.</p>
         {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
-        <button className='btn danger solid' data-haptic='warn' onClick={stop}>Yes, stop using it</button>
-        <button className='btn secondary' onClick={() => setStopping(null)}>No, keep it</button>
+        <button className='btn danger solid' data-haptic='warn' disabled={stopBusy || !stopping} onClick={stop}>{stopBusy ? 'Stopping...' : 'Yes, stop using it'}</button>
+        <button className='btn secondary' disabled={stopBusy} onClick={() => setStopping(null)}>No, keep it</button>
       </BottomSheet>
     </>
   )

@@ -396,10 +396,22 @@ export function PeopleIHelp ({ onChange }) {
     call('shell:reminders:sync', {}).catch(() => {})
     onChange && onChange()
   }
+  const [leaveBusy, setLeaveBusy] = useState(false)
+  const [leaveErr, setLeaveErr] = useState('')
   const leave = async () => {
     const h = leaving
+    if (!h || leaveBusy) return
+    setLeaveBusy(true)
+    setLeaveErr('')
+    try {
+      await call('help:leave', { groupId: h.groupId })
+    } catch (e) {
+      setLeaveErr(plainError(e))
+      setLeaveBusy(false)
+      return
+    }
+    setLeaveBusy(false)
     setLeaving(null)
-    await call('help:leave', { groupId: h.groupId }).catch(() => {})
     await refresh()
     call('shell:reminders:sync', {}).catch(() => {})
     onChange && onChange()
@@ -418,7 +430,7 @@ export function PeopleIHelp ({ onChange }) {
               (proposals/2026-12-04-helper-linked-device-writes.md). */}
           {h.linked
             ? <p className='muted' style={{ marginBottom: 0 }}>You joined on your other device. To stop helping, use that one.</p>
-            : <button className='btn plain' style={{ marginBottom: 0 }} onClick={() => setLeaving(h)}>Stop helping {h.name || 'them'}</button>}
+            : <button className='btn plain' style={{ marginBottom: 0 }} onClick={() => { setLeaveErr(''); setLeaving(h) }}>Stop helping {h.name || 'them'}</button>}
         </div>
       ))}
       {elsewhere.map((h) => (
@@ -427,10 +439,11 @@ export function PeopleIHelp ({ onChange }) {
           <p className='muted' style={{ marginBottom: 0 }}>You help {h.name || 'them'} from your other device. Use that device to mark things for them or to stop helping.</p>
         </div>
       ))}
-      <BottomSheet open={!!leaving} onClose={() => setLeaving(null)} title={'Stop helping ' + (leaving?.name || 'them') + '?'}>
+      <BottomSheet open={!!leaving} onClose={() => { if (!leaveBusy) setLeaving(null) }} title={'Stop helping ' + (leaving?.name || 'them') + '?'}>
         <p style={{ textAlign: 'center' }}>Their care log goes from this phone. To help again you need a new invite from them.</p>
-        <button className='btn danger solid' data-haptic='warn' onClick={leave}>Yes, stop</button>
-        <button className='btn secondary' onClick={() => setLeaving(null)}>No, keep helping</button>
+        {leaveErr && <p className='banner' role='alert'>{leaveErr}</p>}
+        <button className='btn danger solid' data-haptic='warn' disabled={leaveBusy || !leaving} onClick={leave}>{leaveBusy ? 'Stopping...' : 'Yes, stop'}</button>
+        <button className='btn secondary' disabled={leaveBusy} onClick={() => setLeaving(null)}>No, keep helping</button>
       </BottomSheet>
     </>
   )

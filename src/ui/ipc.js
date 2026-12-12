@@ -29,7 +29,7 @@ if (typeof window !== 'undefined') {
 
 // After any of these the reminder window is rebuilt, so a new pill rings and a
 // pill marked taken stops ringing.
-const RESYNC_AFTER = new Set(['profile:create', 'profile:update', 'pref:set', 'item:add', 'item:update', 'item:delete', 'log:mark'])
+const RESYNC_AFTER = new Set(['profile:create', 'profile:update', 'pref:set', 'item:add', 'item:update', 'item:delete', 'log:mark', 'log:did'])
 let _resyncTimer = null
 function scheduleResync () {
   if (_resyncTimer) return
@@ -37,7 +37,8 @@ function scheduleResync () {
 }
 
 const CALL_TIMEOUT_MS = 30_000
-const SLOW = new Set(['profile:create', 'care:status', 'help:remove'])
+const SLOW = new Set(['profile:create', 'care:status', 'help:remove', 'device:remove', 'device:consumePairLink', 'device:startPairing'])
+const VERY_SLOW = new Set(['seeder:pair'])
 // These wait on a system dialog or settings screen.
 const UNBOUNDED = new Set(['shell:notifications:request', 'shell:alarms:open'])
 
@@ -46,7 +47,7 @@ export function call (method, args) {
   if (typeof window === 'undefined' || !window.ReactNativeWebView) return Promise.reject(new Error('not running inside the app'))
   return new Promise((resolve, reject) => {
     const id = nextId++
-    const ms = UNBOUNDED.has(method) ? 0 : SLOW.has(method) ? 150_000 : CALL_TIMEOUT_MS
+    const ms = UNBOUNDED.has(method) ? 0 : VERY_SLOW.has(method) ? 350_000 : SLOW.has(method) ? 150_000 : CALL_TIMEOUT_MS
     const timer = ms > 0 ? setTimeout(() => { if (pending.delete(id)) reject(Object.assign(new Error('PearCare is taking too long. Try again in a moment.'), { method, timeout: true })) }, ms) : null
     pending.set(id, {
       resolve: (r) => { clearTimeout(timer); if (RESYNC_AFTER.has(method)) scheduleResync(); resolve(r) },
