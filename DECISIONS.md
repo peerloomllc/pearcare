@@ -2,6 +2,13 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-12 - Repeat X timeframe from last completed uses schedule.afterDone
+Tier: T3 (wire amendment; proposal `proposals/2026-12-12-repeat-after-done.md`, approved PR #121)
+Context: carers need tasks and pills that repeat a chosen interval (minutes, hours, days or weeks) from when they were last marked done rather than fixed clock times (GitHub #117).
+Choice: `item.schedule` may carry `afterDone: { value, unit, firstAt? }` with `times: []`. Completions write standard `log:{yyyymmdd}:{itemId}:{hhmm}` rows with `adhoc: true` and `at`, so the next due time (`lastDoneAt + intervalMs`, or `firstAt` before any completion) is derived purely from replicated rows with no extra sync state. Open repeating items sit at the top of Today and reserve room in `planWindow` even beyond iOS's 3-day window. Native closed-app Done taps on Android (`CareTaps`) and iOS (`CareTapsDelegate`) schedule the next reminder directly using `afterDoneMs` in notification data, and Android `CareZone` leaves elapsed reminders at their fixed instant on time zone changes.
+Alternatives: storing a mutable `nextDueAt` field on the item row (extra write conflicts across devices), or keeping native handlers untouched (missed alarms when the app stays closed).
+Consequence: older builds accept the `item:` rows (`times: []`) and `log:` rows (`adhoc: true`) without errors, showing completions on Today and in History while ignoring the rolling deadline until updated.
+
 ## 2026-11-30 - The about row stays, with checked numbers
 Tier: T3 (proposals/2026-11-30-check-about-row.md, PR #94)
 Context: `about` (weight, height) was accepted from any member with no field

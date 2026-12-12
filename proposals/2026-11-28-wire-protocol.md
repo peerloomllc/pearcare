@@ -243,11 +243,15 @@ https://peerloomllc.com/care/see#base={hex(viewBaseKey)}&enc={hex(viewEncKey)}&g
 | `about` | `{ weightKg?, heightCm?, updatedAt, v: 1, sig }` singleton, optional. Checked from 2026-11-30 (proposals/2026-11-30-check-about-row.md): `weightKg` above 0 and at most 1000, `heightCm` above 0 and at most 300, each a finite number when present |
 | `moved` | `{ from, movedAt, keys: { [pubkey]: sealedHex }, updatedAt, v: 1, signer, sig }` singleton, owner only. Added 2026-11-29 (section 8): the profile moved to a fresh care base. `keys` has one libsodium sealed box per member who stays, sealed to that member's identity key (X25519 from Ed25519), opening to `{ from, to, groupKey, careBaseKey, careEncKey, for }`. Nothing about the new base is in the clear |
 
-`schedule` is `{ times: ['08:00', '20:00'], days?: [1..7], everyHours?: n, start?, end? }`
-in the profile's local time. `slot` is the scheduled time (`0800`) or `x` for
-an unscheduled entry. Keying the log by occurrence means two devices (or the
-owner and a helper) marking the same 8:00 pill write the same key and settle
-by last-writer-wins, with no duplicate.
+`schedule` is `{ times: ['08:00', '20:00'], days?: [1..7], afterDone?: { value, unit, firstAt? }, start?, end? }`
+in the profile's local time. `afterDone` (added 2026-12-12, `proposals/2026-12-12-repeat-after-done.md`)
+repeats a chosen interval (`minutes`, `hours`, `days` or `weeks`) from the latest
+completion (`log:` row with `adhoc: true` and `at`), requiring `times: []` so
+older peers accept the row unchanged. `slot` is the scheduled time (`0800`), the
+completion minute (`hhmm` with `adhoc: true`) or `x` for an unscheduled entry.
+Keying the log by occurrence means two devices (or the owner and a helper)
+marking the same 8:00 pill write the same key and settle by last-writer-wins,
+with no duplicate.
 
 `itemId` is random (`ids` module). Dates are fixed-width so scans come back in
 order.

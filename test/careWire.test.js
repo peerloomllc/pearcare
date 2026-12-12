@@ -199,3 +199,28 @@ test('about: owner and helper may write sensible weight and height, nothing else
   }
   assert.equal(ok(stranger, { weightKg: 70 }, undefined), 'reject', 'not a member')
 })
+
+test('schedule.afterDone: accepts valid units, bounds and firstAt; rejects bad shapes and mixing with times', () => {
+  const mk = (schedule) => wire.careDecision('item:' + ITEM_ID, pill(owner, { schedule }), undefined, ctxFor(ownerMember))
+  assert.equal(mk({ times: [], afterDone: { value: 30, unit: 'minutes' } }), 'accept')
+  assert.equal(mk({ times: [], afterDone: { value: 4, unit: 'hours', firstAt: Date.now() } }), 'accept')
+  assert.equal(mk({ times: [], afterDone: { value: 2, unit: 'days' } }), 'accept')
+  assert.equal(mk({ times: [], afterDone: { value: 2, unit: 'weeks' } }), 'accept')
+  assert.equal(mk({ times: [], afterDone: { value: 1440, unit: 'minutes' } }), 'accept')
+  assert.equal(mk({ times: [], afterDone: { value: 168, unit: 'hours' } }), 'accept')
+  assert.equal(mk({ times: [], afterDone: { value: 365, unit: 'days' } }), 'accept')
+  assert.equal(mk({ times: [], afterDone: { value: 52, unit: 'weeks' } }), 'accept')
+  // Reject invalid unit, bounds, firstAt or mixing with fixed times/days.
+  assert.equal(mk({ times: ['08:00'], afterDone: { value: 4, unit: 'hours' } }), 'reject')
+  assert.equal(mk({ times: [], days: [1], afterDone: { value: 4, unit: 'hours' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 0, unit: 'hours' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 1.5, unit: 'hours' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 1441, unit: 'minutes' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 169, unit: 'hours' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 366, unit: 'days' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 53, unit: 'weeks' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 1, unit: 'months' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 4, unit: 'hours', firstAt: -5 } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: { value: 4, unit: 'hours', firstAt: '2026' } }), 'reject')
+  assert.equal(mk({ times: [], afterDone: null }), 'reject')
+})

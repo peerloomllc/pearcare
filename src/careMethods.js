@@ -13,7 +13,7 @@ const wire = require('./careWire')
 const viewWire = require('./viewWire')
 const { projectDay, projectTasks, sameEntries } = require('./shareProjection')
 const { encodeSeeLink } = require('./shareLink')
-const { occurrencesOnDate, addDays, ymdOf } = require('./schedule')
+const { occurrencesOnDate, addDays, ymdOf, isAfterDone, afterDoneOccurrence } = require('./schedule')
 const { decideDid, adhocEntries } = require('./didIt')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
 const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic, currentDeviceLink } = require('./deviceLink')
@@ -56,6 +56,21 @@ function cleanMoves (list) {
 }
 
 function cleanSchedule (s) {
+  if (s && s.afterDone !== undefined && s.afterDone !== null) {
+    const a = s.afterDone
+    if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Error('bad repeat interval')
+    const unit = String(a.unit || '')
+    const value = Number(a.value)
+    if (!wire.AFTER_DONE_UNITS.includes(unit)) throw new Error('bad repeat unit')
+    if (!Number.isInteger(value) || value < 1 || value > wire.AFTER_DONE_LIMITS[unit]) throw new Error('bad repeat interval')
+    const afterDone = { value, unit }
+    if (a.firstAt !== undefined && a.firstAt !== null) {
+      const firstAt = Math.round(Number(a.firstAt))
+      if (!Number.isFinite(firstAt) || firstAt <= 0) throw new Error('bad first due time')
+      afterDone.firstAt = firstAt
+    }
+    return { times: [], afterDone }
+  }
   const times = Array.isArray(s?.times) ? s.times : []
   const ok = [...new Set(times.filter((t) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort()
   const out = { times: ok }
@@ -122,6 +137,36 @@ async function readLogs (base, fromYmd, toYmd) {
   const out = {}
   for await (const { key, value } of base.view.createReadStream(wire.logRange(fromYmd, toYmd))) {
     if (value && !value.deleted && value.status) out[key] = value.status
+  }
+  return out
+}
+
+// Latest non-deleted completion (by `at`) for each active afterDone item.
+// Scans reverse from newest date and keeps going two calendar days past the
+// earliest first-hit date so peers in different timezones still find the true
+// maximum `at`. Does no reads when the plan has no afterDone items.
+async function readLatestAfterDone (base, items) {
+  const need = new Set((items || []).filter(isAfterDone).map((i) => i.itemId))
+  const out = {}
+  if (!need.size) return out
+  const firstDate = {}
+  let cutoff = null
+  for await (const { key, value } of base.view.createReadStream({ gt: 'log:', lt: 'log:~', reverse: true })) {
+    const k = wire.parseLogKey(key)
+    if (!k) continue
+    if (cutoff && k.date <= cutoff) break
+    if (!need.has(k.itemId) || !value || value.deleted === true || !value.status) continue
+    if (!firstDate[k.itemId]) {
+      firstDate[k.itemId] = k.date
+      if (Object.keys(firstDate).length === need.size) {
+        const minDate = Object.values(firstDate).sort()[0]
+        cutoff = addDays(minDate, -2)
+      }
+    }
+    const at = Number.isFinite(value.at) && value.at > 0 ? value.at : null
+    if (at != null && (!out[k.itemId] || at > out[k.itemId].at)) {
+      out[k.itemId] = { at, status: value.status, date: k.date, slot: k.slot }
+    }
   }
   return out
 }
@@ -272,8 +317,9 @@ async function refreshShare (ctx, care, share, dates) {
   const next = await metaFor(ctx, care, share)
   if (metaChanged(cur, next)) await putCare(ctx, share.shareId, viewWire.META_KEY, next)
   const items = await readItems(care.base)
+  const latest = await readLatestAfterDone(care.base, items)
   for (const date of dates) {
-    const entries = projectDay({ items, logs: await readLogRows(care.base, date), date, scope: share.scope, names: share.names === true })
+    const entries = projectDay({ items, logs: await readLogRows(care.base, date), date, scope: share.scope, names: share.names === true, lastDone: latest, tz: lastTz })
     const existing = await viewGet(vb, viewWire.dayKey(date))
     if (existing && sameEntries(existing.entries, entries)) continue
     if (!existing && !entries.length) continue
@@ -282,7 +328,7 @@ async function refreshShare (ctx, care, share, dates) {
   // Whole-day shares also get tasks and noted entries, in a row of their own.
   if (share.scope === 'daily') {
     for (const date of dates) {
-      const entries = projectTasks({ items, logs: await readLogRows(care.base, date), date, names: share.names === true })
+      const entries = projectTasks({ items, logs: await readLogRows(care.base, date), date, names: share.names === true, lastDone: latest, tz: lastTz })
       const existing = await viewGet(vb, viewWire.tasksKey(date))
       if (existing && sameEntries(existing.entries, entries)) continue
       if (!existing && !entries.length) continue
@@ -642,7 +688,13 @@ const methods = {
   // on. Without it, the profile the app shows.
   'item:list': async ({ care } = {}, ctx) => {
     const { base } = await requireCare(ctx, care)
-    return (await readItems(base)).map(publicItem)
+    const items = await readItems(base)
+    const latest = await readLatestAfterDone(base, items)
+    return items.map((it) => {
+      const out = publicItem(it)
+      if (isAfterDone(it)) out.lastDoneAt = latest[it.itemId]?.at ?? null
+      return out
+    })
   },
 
   'item:add': async ({ type = 'pill', name, detail = '', schedule, moves, care } = {}, ctx) => {
@@ -689,21 +741,35 @@ const methods = {
 
   // Mark one occurrence. status 'done' | 'skipped', or null to undo (a tombstone).
   // `at` is when it happened (a queued notification tap); defaults to now.
-  'log:mark': async ({ date, itemId, slot, status, at, care } = {}, ctx) => {
+  // For an afterDone item, `tapDate` and `tapSlot` (local date/minute of `at`,
+  // passed by lib/taps.ts on a notification drain) key the completion row so
+  // the log records when it actually happened.
+  'log:mark': async ({ date, itemId, slot, status, at, tapDate, tapSlot, care } = {}, ctx) => {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
-    const key = wire.logKey(ymd, String(itemId), String(slot))
+    let keyDate = ymd
+    let key = wire.logKey(ymd, String(itemId), String(slot))
     if (!wire.parseLogKey(key)) throw new Error('bad occurrence')
-    const { groupId } = care ? await requireCare(ctx, care) : await careForItemOrThrow(ctx, String(itemId))
+    const { base, groupId } = care ? await requireCare(ctx, care) : await careForItemOrThrow(ctx, String(itemId))
     const me = pubkeyHex(ctx)
     if (status == null) await putCare(ctx, groupId, key, { deleted: true, by: me })
     else if (wire.LOG_STATUSES.includes(status)) {
       const now = Date.now()
       const when = Number.isFinite(at) && at > 0 && at <= now ? at : now
-      await putCare(ctx, groupId, key, { status, at: when, by: me })
+      const item = await viewGet(base, wire.itemKey(String(itemId)))
+      const row = { status, at: when, by: me }
+      if (isAfterDone(item)) {
+        row.adhoc = true
+        const td = normYmd(tapDate)
+        if (td && /^\d{4}$/.test(String(tapSlot || ''))) {
+          const tapKey = wire.logKey(td, String(itemId), String(tapSlot))
+          if (wire.parseLogKey(tapKey)) { key = tapKey; keyDate = td }
+        }
+      }
+      await putCare(ctx, groupId, key, row)
     }
     else throw new Error('unknown status')
-    await refreshShares(ctx, [ymd, currentYmd()])
+    await refreshShares(ctx, [keyDate, ymd, currentYmd()])
     return { ok: true, key }
   },
 
@@ -714,11 +780,29 @@ const methods = {
     noteClock(ymd, tz)
     const { base } = await requireCare(ctx, care)
     const items = await readItems(base)
-    const logs = await readLogs(base, ymd, ymd)
-    const out = occurrencesOnDate(items, ymd).map((o) => ({ ...o, status: logs[wire.logKey(ymd, o.itemId, o.slot)] || null }))
-    // Things noted as they happen ("Did it"), in time order with the rest.
-    const noted = adhocEntries(items, ymd, await readLogRows(base, ymd))
-    return out.concat(noted).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))
+    const logRows = await readLogRows(base, ymd)
+    const out = occurrencesOnDate(items, ymd).map((o) => {
+      const row = logRows[wire.logKey(ymd, o.itemId, o.slot)]
+      return { ...o, status: row ? row.status : null }
+    })
+    // Things noted as they happen ("Did it") and today's afterDone completions.
+    const noted = adhocEntries(items, ymd, logRows)
+    const dated = out.concat(noted).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))
+    // Open afterDone items sit at the top of Today's list, soonest due first.
+    const latest = await readLatestAfterDone(base, items)
+    const effTz = Number.isFinite(tz) && Math.abs(tz) <= 16 * 60 ? tz : lastTz
+    const rolling = []
+    for (const it of items) {
+      if (!isAfterDone(it)) continue
+      const o = afterDoneOccurrence(it, { lastDoneAt: latest[it.itemId]?.at ?? null, tz: effTz, fallbackDate: ymd })
+      if (o) rolling.push(o)
+    }
+    rolling.sort((a, b) => {
+      const da = a.dueAt ?? Number.MAX_SAFE_INTEGER
+      const db = b.dueAt ?? Number.MAX_SAFE_INTEGER
+      return da !== db ? da - db : String(a.name).localeCompare(String(b.name))
+    })
+    return rolling.concat(dated)
   },
 
   // "Did it": note a task or medicine now (proposals/2026-11-30-pet-profile.md).
@@ -775,7 +859,7 @@ const methods = {
     const remind = await profiles.remindMap(ctx)
     const ownRow = await profiles.ownProfileRow(ctx)
     const ownVoice = ownRow ? (await prefFor(ctx, ownRow.profileId)).voice : DEFAULT_VOICE
-    const out = { items: [], status: {}, voice: ownVoice, kind: ownRow?.kind || 'self', name: '', people: {} }
+    const out = { items: [], status: {}, lastDone: {}, voice: ownVoice, kind: ownRow?.kind || 'self', name: '', people: {} }
     let first = true
     let ownSeen = false
     for (const e of entries) {
@@ -789,7 +873,17 @@ const methods = {
       if ((e.own && !ownSeen) || first) { out.kind = person.kind; out.name = person.name; out.voice = person.voice }
       if (e.own) ownSeen = true
       first = false
-      for (const it of await readItems(base)) out.items.push({ ...publicItem(it), care: e.id })
+      const items = await readItems(base)
+      const latest = await readLatestAfterDone(base, items)
+      for (const it of items) {
+        const pub = { ...publicItem(it), care: e.id }
+        if (isAfterDone(it)) {
+          const at = latest[it.itemId]?.at ?? null
+          pub.lastDoneAt = at
+          if (at != null) out.lastDone[it.itemId] = at
+        }
+        out.items.push(pub)
+      }
       Object.assign(out.status, await readLogs(base, addDays(fromYmd, -1), addDays(fromYmd, n)))
     }
     return out

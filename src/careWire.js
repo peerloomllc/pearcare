@@ -52,6 +52,8 @@ const ITEM_TYPES = ['pill', 'move', 'eat', 'check']
 const LOG_STATUSES = ['done', 'skipped']
 const PROFILE_KINDS = ['self', 'child', 'pet', 'other']
 const PROFILE_STAGES = ['baby', 'older']
+const AFTER_DONE_UNITS = ['minutes', 'hours', 'days', 'weeks']
+const AFTER_DONE_LIMITS = { minutes: 1440, hours: 168, days: 365, weeks: 52 }
 
 const memberKey = (pubkey) => 'member:' + pubkey
 const itemKey = (itemId) => 'item:' + itemId
@@ -105,11 +107,24 @@ function baseChecks (incoming, now) {
   return verifyValueWithSigner(incoming, 'signer')
 }
 
+function validAfterDone (a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return false
+  if (!AFTER_DONE_UNITS.includes(a.unit)) return false
+  if (!Number.isInteger(a.value) || a.value < 1 || a.value > AFTER_DONE_LIMITS[a.unit]) return false
+  if (a.firstAt !== undefined && !(Number.isInteger(a.firstAt) && a.firstAt > 0)) return false
+  return true
+}
+
 function validSchedule (s) {
   if (!s || typeof s !== 'object') return false
   if (!Array.isArray(s.times) || s.times.length > 24) return false
   if (!s.times.every((t) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t))) return false
   if (s.days !== undefined && !(Array.isArray(s.days) && s.days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7))) return false
+  if (s.afterDone !== undefined) {
+    if (!validAfterDone(s.afterDone)) return false
+    if (s.times.length > 0) return false
+    if (Array.isArray(s.days) && s.days.length > 0) return false
+  }
   return true
 }
 
@@ -249,6 +264,9 @@ module.exports = {
   LOG_STATUSES,
   PROFILE_KINDS,
   PROFILE_STAGES,
+  AFTER_DONE_UNITS,
+  AFTER_DONE_LIMITS,
+  validAfterDone,
   WIRE_VERSION,
   FUTURE_TS_TOLERANCE_MS,
 }

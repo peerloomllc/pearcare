@@ -103,12 +103,14 @@ function contentFor (o: any, plan: any) {
     body = voices.lineFor({ kind: who.kind, type: o.type, voice: who.voice, vars: { pill: o.name, person: who.name, moves: o.moves }, seed: o.id })
     title = o.type === 'pill' ? o.name : (voices.TITLES[o.type] || 'Reminder')
   }
+  const data: any = { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at }
+  if (o.afterDoneMs > 0) data.afterDoneMs = o.afterDoneMs
   return {
     title,
     body,
     sound: 'default',
     categoryIdentifier: o.type === 'pill' ? (who.kind && who.kind !== 'self' ? 'give' : 'pill') : 'nudge',
-    data: { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at },
+    data,
   }
 }
 
@@ -135,8 +137,24 @@ async function syncOnce (call: Call) {
   if (res?.error) return { error: res.error }
   const plan = res?.result ?? res
   const status: Record<string, string> = plan?.status || {}
+  const lastDone: Record<string, number> = plan?.lastDone || {}
   const answered = (occId: string) => !!status['log:' + occId.slice('occ:'.length)]
   const activeItemIds = new Set((plan?.items || []).filter((i: any) => i && i.itemId && i.deleted !== true && i.active !== false).map((i: any) => i.itemId))
+  // Current expected occurrence id for each active afterDone item (past or
+  // future), so completing it early cancels stale 'later:' snoozes and
+  // dismisses any delivered notification from the prior cycle.
+  const currentAfterDoneOcc = new Map<string, string>()
+  for (const item of plan?.items || []) {
+    if (!schedule.isAfterDone(item)) continue
+    const last = Number.isFinite(item.lastDoneAt) ? item.lastDoneAt : lastDone[item.itemId]
+    const dueAt = schedule.afterDoneDueAt(item, last)
+    if (dueAt == null) { currentAfterDoneOcc.set(item.itemId, ''); continue }
+    const date = schedule.ymdOf(dueAt)
+    const slot = schedule.slotOf(schedule.hhmmOf(dueAt))
+    currentAfterDoneOcc.set(item.itemId, schedule.occurrenceId({ date, itemId: item.itemId, slot }))
+  }
+  const staleAfterDone = (occId: string, itemId: string) =>
+    !!(itemId && currentAfterDoneOcc.has(itemId) && occId !== currentAfterDoneOcc.get(itemId))
 
   // Room first: the window this run wants, before the viewer alerts go in, so
   // iOS (64 at most) never holds more than it keeps and drops some silently.
@@ -149,12 +167,12 @@ async function syncOnce (call: Call) {
     else if (id.startsWith('later:')) {
       const occId = id.slice('later:'.length)
       const itemId = (n.content?.data as any)?.itemId || occId.split(':')[2] || ''
-      if (answered(occId) || (itemId && !activeItemIds.has(itemId))) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
+      if (answered(occId) || (itemId && !activeItemIds.has(itemId)) || staleAfterDone(occId, itemId)) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
       else laterCount++
     }
   }
   const SEE_ROOM: number = MAX_ALERTS // the most viewer alerts src/followAlerts.js schedules
-  const window = schedule.planWindow(plan?.items || [], { now, days: WINDOW_DAYS, limit: Math.max(0, MAX_PENDING - 1 - laterCount - SEE_ROOM), status })
+  const window = schedule.planWindow(plan?.items || [], { now, days: WINDOW_DAYS, limit: Math.max(0, MAX_PENDING - 1 - laterCount - SEE_ROOM), status, lastDone })
   const wanted = new Set(window.map((o: any) => o.id))
   for (const [id] of kept) {
     if (!wanted.has(id)) { await Notifications.cancelScheduledNotificationAsync(id).catch(() => {}); kept.delete(id) }
@@ -167,8 +185,10 @@ async function syncOnce (call: Call) {
   // A reminder already on screen for something now marked goes away too.
   try {
     for (const n of await Notifications.getPresentedNotificationsAsync()) {
-      const occ = (n.request.content.data as any)?.occ
-      if (typeof occ === 'string' && answered(occ)) await Notifications.dismissNotificationAsync(n.request.identifier).catch(() => {})
+      const data = (n.request.content.data as any) || {}
+      const occ = data.occ
+      const itemId = data.itemId || (typeof occ === 'string' ? occ.split(':')[2] || '' : '')
+      if (typeof occ === 'string' && (answered(occ) || staleAfterDone(occ, itemId))) await Notifications.dismissNotificationAsync(n.request.identifier).catch(() => {})
     }
   } catch {}
 
@@ -178,7 +198,7 @@ async function syncOnce (call: Call) {
   for (const o of window) {
     const content = contentFor(o, plan)
     const have = kept.get(o.id)?.content
-    if (have && have.data?.at === o.at && have.title === content.title && have.body === content.body) { unchanged++; continue }
+    if (have && have.data?.at === o.at && (have.data?.afterDoneMs || 0) === (o.afterDoneMs || 0) && have.title === content.title && have.body === content.body) { unchanged++; continue }
     try {
       if (have) await Notifications.cancelScheduledNotificationAsync(o.id).catch(() => {})
       await Notifications.scheduleNotificationAsync({
@@ -231,9 +251,10 @@ export async function remindLater (call: Call, o: { date: string, itemId: string
   const at = Date.now() + LATER_MINUTES * 60 * 1000
   const laterId = 'later:' + occ
   await Notifications.cancelScheduledNotificationAsync(laterId).catch(() => {})
+  const afterDoneMs = schedule.afterDoneMs(item.schedule?.afterDone) || undefined
   await Notifications.scheduleNotificationAsync({
     identifier: laterId,
-    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, moves: item.moves, care: item.care, at }, plan),
+    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, moves: item.moves, care: item.care, at, afterDoneMs }, plan),
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
   })
   return { at }

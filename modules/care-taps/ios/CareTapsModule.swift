@@ -94,6 +94,7 @@ final class CareTapsDelegate: NotificationDelegate {
     let info = request.content.userInfo
     guard let occ = info["occ"] as? String, occ.hasPrefix("occ:") else { return false }
 
+    let tapAtMs = Int64(Date().timeIntervalSince1970 * 1000)
     CareTapsStore.shared.append([
       "id": UUID().uuidString,
       "action": action,
@@ -102,7 +103,7 @@ final class CareTapsDelegate: NotificationDelegate {
       "date": info["date"] as? String ?? "",
       "itemId": info["itemId"] as? String ?? "",
       "slot": info["slot"] as? String ?? "",
-      "tapAt": Int64(Date().timeIntervalSince1970 * 1000),
+      "tapAt": tapAtMs,
     ])
 
     let center = UNUserNotificationCenter.current()
@@ -115,6 +116,25 @@ final class CareTapsDelegate: NotificationDelegate {
       }
     } else {
       center.removePendingNotificationRequests(withIdentifiers: [laterId])
+      let afterDoneMs = (info["afterDoneMs"] as? NSNumber)?.int64Value ?? 0
+      if afterDoneMs > 0, let itemId = info["itemId"] as? String, !itemId.isEmpty,
+         let content = request.content.mutableCopy() as? UNMutableNotificationContent {
+        let nextAtMs = tapAtMs + afterDoneMs
+        let nextDateObj = Date(timeIntervalSince1970: TimeInterval(nextAtMs) / 1000.0)
+        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: nextDateObj)
+        let nextDate = String(format: "%04d%02d%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+        let nextSlot = String(format: "%02d%02d", comps.hour ?? 0, comps.minute ?? 0)
+        let nextOcc = "occ:" + nextDate + ":" + itemId + ":" + nextSlot
+        var nextInfo = info
+        nextInfo["occ"] = nextOcc
+        nextInfo["date"] = nextDate
+        nextInfo["slot"] = nextSlot
+        nextInfo["at"] = nextAtMs
+        content.userInfo = nextInfo
+        let delay = max(1.0, TimeInterval(afterDoneMs) / 1000.0)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
+        center.add(UNNotificationRequest(identifier: nextOcc, content: content, trigger: trigger))
+      }
     }
     NotificationCenter.default.post(name: .careTapsChanged, object: nil)
     return true

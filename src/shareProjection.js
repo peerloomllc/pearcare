@@ -13,7 +13,7 @@
 // items. Each entry has exactly { label, type, slot, status } plus `at` (when
 // it was marked) once it is marked.
 
-const { occurrencesOnDate } = require('./schedule')
+const { occurrencesOnDate, isAfterDone, afterDoneOccurrence } = require('./schedule')
 const { adhocEntries } = require('./didIt')
 
 const SCOPES = ['pills', 'pills-named', 'daily']
@@ -45,24 +45,42 @@ function entry (label, type, slot, status, at) {
 // date   yyyymmdd
 // scope  one of SCOPES
 // names  for 'daily' only: show pill and check-in names
-function projectDay ({ items, logs = {}, date, scope, names = false }) {
+// lastDone { [itemId]: { at } | ms } latest completion for afterDone items
+// tz     timezone offset (Date#getTimezoneOffset) when called from Bare
+function projectDay ({ items, logs = {}, date, scope, names = false, lastDone = {}, tz } = {}) {
   if (!SCOPES.includes(scope)) throw new Error('unknown scope')
   const showNames = scope === 'pills-named' || (scope === 'daily' && names === true)
   const types = scope === 'daily' ? ['pill', 'move', 'eat'] : ['pill']
-  const occ = occurrencesOnDate((items || []).filter((i) => types.includes(i.type)), date)
+  const scoped = (items || []).filter((i) => i && !i.deleted && i.active !== false && types.includes(i.type))
+  const occ = occurrencesOnDate(scoped, date)
   const logFor = (o) => logs['log:' + date + ':' + o.itemId + ':' + o.slot]
 
   const out = []
   const groups = new Map() // slot -> [log or undefined] for unnamed pills
-  for (const o of occ) {
-    const log = logFor(o)
+  const addEntry = (o, log) => {
     if (o.type === 'pill' && !showNames) {
       if (!groups.has(o.slot)) groups.set(o.slot, [])
       groups.get(o.slot).push(log)
-      continue
+      return
     }
     const label = showNames ? o.name : GENERIC[o.type]
     out.push(entry(label, o.type, o.slot, statusOf(log), log?.at))
+  }
+  for (const o of occ) addEntry(o, logFor(o))
+
+  // afterDone pills: today's completions plus the open deadline if it falls on date.
+  const rollingPills = scoped.filter((i) => i.type === 'pill' && isAfterDone(i))
+  for (const o of adhocEntries(rollingPills, date, logs)) {
+    if (!/^\d{4}$/.test(o.slot)) continue
+    addEntry(o, logFor(o))
+  }
+  for (const item of rollingPills) {
+    const last = lastDone[item.itemId]
+    const lastAt = typeof last === 'number' ? last : last?.at
+    const o = afterDoneOccurrence(item, { lastDoneAt: lastAt, tz, fallbackDate: date })
+    if (o && o.dueAt != null && o.date === date && /^\d{4}$/.test(o.slot)) {
+      addEntry(o, undefined)
+    }
   }
   for (const [slot, list] of groups) {
     const sts = list.map(statusOf)
@@ -83,16 +101,24 @@ function projectDay ({ items, logs = {}, date, scope, names = false }) {
 // Same entries? Used so a refresh writes a day: row only when something changed.
 const sameEntries = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || [])
 
-// The tasks:{date} row of a whole-day share: tasks at set times and every
-// task or medicine noted as it happened (src/didIt.js). Labels follow the
-// share's `names` choice. Pure.
-function projectTasks ({ items, logs = {}, date, names = false }) {
+// The tasks:{date} row of a whole-day share: tasks at set times, afterDone
+// tasks due on date and every task or medicine noted as it happened (src/didIt.js).
+// Labels follow the share's `names` choice. Pure.
+function projectTasks ({ items, logs = {}, date, names = false, lastDone = {}, tz } = {}) {
   const live = (items || []).filter((i) => i && !i.deleted && i.active !== false)
   const label = (o) => (names ? o.name : o.type === 'pill' ? 'Medicine' : 'Task')
   const out = []
   for (const o of occurrencesOnDate(live.filter((i) => i.type === 'check'), date)) {
     const log = logs['log:' + date + ':' + o.itemId + ':' + o.slot]
     out.push(entry(label(o), 'check', o.slot, statusOf(log), log?.at))
+  }
+  for (const item of live.filter((i) => i.type === 'check' && isAfterDone(i))) {
+    const last = lastDone[item.itemId]
+    const lastAt = typeof last === 'number' ? last : last?.at
+    const o = afterDoneOccurrence(item, { lastDoneAt: lastAt, tz, fallbackDate: date })
+    if (o && o.dueAt != null && o.date === date && /^\d{4}$/.test(o.slot)) {
+      out.push(entry(label(o), 'check', o.slot, 'open', undefined))
+    }
   }
   for (const o of adhocEntries(live.filter((i) => i.type === 'check' || i.type === 'pill'), date, logs)) {
     const log = logs['log:' + date + ':' + o.itemId + ':' + o.slot]
