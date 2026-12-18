@@ -1,13 +1,13 @@
 // Suite-wide donation settings (the same values as PearPetal) and the switch
 // that hides every donation surface on iPhone.
 //
-// SHOW_DONATIONS_IOS is false for PearCare's first iOS release: an external
+// SHOW_DONATIONS_IOS was false for PearCare's first iOS release: an external
 // donation link is an App Store Guideline 3.1.1 risk (Apple cited it against
-// PearPetal build 13), so on iOS the "Support development" section, the
-// donation sheet and the two-week nudge are all hidden. Flip it to true to turn
-// them on. Android always shows them.
+// PearPetal build 13). It is on now that the app is approved, so iOS shows the
+// "Support development" section, the donation sheet and the two-week nudge,
+// as Android always has. Set it to false to hide them again.
 
-const SHOW_DONATIONS_IOS = false
+const SHOW_DONATIONS_IOS = true
 
 const LIGHTNING_ADDRESS = 'peerloomllc@strike.me'
 // Hosted Strike tip page (Lightning invoice QR + web pay).
