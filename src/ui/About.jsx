@@ -172,7 +172,7 @@ export default function About ({ onTour }) {
   )
 }
 
-// The two-week "Support development" nudge. Shown once ever, never on iOS while
+// The two-week "Support development" nudge. Shown once ever, hidden on iOS if
 // SHOW_DONATIONS_IOS is off. The worklet keeps the due date device-local.
 export function DonationNudge () {
   const [show, setShow] = useState(false)
