@@ -114,6 +114,7 @@
         }
       ],
       "./plugins/with-ios-no-aps",
+      "./plugins/with-android-no-firebase",
       [
         "expo-notifications",
         {
@@ -127,7 +128,6 @@
       "./plugins/with-gradle-jvmargs",
       "./plugins/with-android-webview-recovery",
       "./plugins/with-android-backup-exclusion",
-      "./plugins/with-android-no-firebase",
       "./plugins/with-android-exact-alarm",
       "./plugins/with-android-queries",
       "./plugins/with-android-care-taps",
