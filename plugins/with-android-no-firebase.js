@@ -10,12 +10,17 @@
 // (expo-notifications still compiles against them), and the manifest drops
 // expo-notifications' FCM service and FCM icon entries. The Firebase classes
 // it still names are only reached for a remote message, which never arrives.
+//
+// List it BEFORE expo-notifications in app.json: the last plugin's manifest
+// changes are made first, and this one must see what expo-notifications adds.
 
 const { withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins')
 
 const MARK = '// with-android-no-firebase'
 const GRADLE = `
 ${MARK}
+// No list of dependencies, encrypted for Google, in the APK. Play's AAB keeps it.
+android.dependenciesInfo.includeInApk = false
 configurations.matching { it.name.toLowerCase().endsWith('runtimeclasspath') }.all {
     exclude group: 'com.google.firebase'
     exclude group: 'com.google.android.datatransport'
@@ -28,7 +33,7 @@ const FCM_SERVICE = 'expo.modules.notifications.service.ExpoFirebaseMessagingSer
 module.exports = function withAndroidNoFirebase (config) {
   config = withAppBuildGradle(config, (cfg) => {
     // Replace an earlier copy of the block, so a prebuild picks up edits to it.
-    const earlier = /\n\/\/ with-android-no-firebase\nconfigurations[\s\S]*?\n}\n/
+    const earlier = /\n\/\/ with-android-no-firebase\n[\s\S]*?\n}\n/
     cfg.modResults.contents = cfg.modResults.contents.replace(earlier, '') + GRADLE
     return cfg
   })
