@@ -245,27 +245,14 @@ EOF
   ls $EXPORT_DIR/PearCare.ipa
 '"
 
-# ── 4. Install on iPhone from THIS machine via ideviceinstaller ──────────────
-# devicectl's install fails with "Authorization is required to install the
-# packages" over the wireless CoreDevice link. Instead: pull the IPA from the
-# Mac to this host and install over USB with ideviceinstaller (usbmuxd). The
-# iPhone must be plugged into THIS machine and trusted (`idevicepair validate`).
-# Launch: open the app by hand (libimobiledevice can't launch without a mounted
-# Developer Disk Image, which is a hurdle on iOS 17+/26).
-LOCAL_IPA="${LOCAL_IPA:-/tmp/PearCare-dev/PearCare.ipa}"
+# ── 4. Install on the iPhone SE ──────────────────────────────────────────────
+# It is plugged into the Mac Mini for good (2026-12-22), so the Mac installs.
 if [ "${SKIP_INSTALL:-0}" != "1" ]; then
-  step "pull IPA from $MAC_MINI"
-  mkdir -p "$(dirname "$LOCAL_IPA")"
-  scp "${MAC_MINI}:${EXPORT_DIR}/PearCare.ipa" "$LOCAL_IPA"
+  step "install on the iPhone ($DEVICE_UDID)"
+  ssh "$MAC_MINI" "set -o pipefail; xcrun devicectl device install app --device $DEVICE_UDID $EXPORT_DIR/PearCare.ipa 2>&1 | tail -3"
 
-  step "install on iPhone (local ideviceinstaller over USB)"
-  if ! idevice_id -l | grep -q .; then
-    echo "ERROR: no USB iPhone visible to usbmuxd here. Plug it into THIS machine + tap Trust."; exit 1
-  fi
-  idevicepair validate >/dev/null 2>&1 || { echo "ERROR: device not paired/trusted; run: idevicepair pair"; exit 1; }
-  ideviceinstaller install "$LOCAL_IPA" 2>&1 | tail -5
-
-  step "Open PearCare on the iPhone by hand (no headless launch without a mounted DDI)."
+  step "launch com.peerloom.pearcare"
+  ssh "$MAC_MINI" "xcrun devicectl device process launch --device $DEVICE_UDID com.peerloom.pearcare 2>&1 | tail -1" || true
 fi
 
 step "Done. IPA: $EXPORT_DIR/PearCare.ipa on $MAC_MINI"
