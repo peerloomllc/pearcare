@@ -3,10 +3,6 @@
 // (src/careMethods.js) into the engine and starts the IPC loop. The RN shell
 // sends { id, method, args } over BareKit IPC.
 
-// Fix hypercore's crash after a flush before any core opens
-// (see hypercoreSnapshotPatch.js).
-require('./hypercoreSnapshotPatch').applySnapshotFlushFix(require('hypercore/lib/session-state'))
-
 const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyCareOp } = require('./careWire')
 const careMethods = require('./careMethods')
