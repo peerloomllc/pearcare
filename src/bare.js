@@ -93,7 +93,12 @@ if (typeof Bare !== 'undefined') {
   }
   try {
     const awake = require('./swarmAwake')
-    Bare.on('suspend', () => { if (awake.get()) { mark('swarm:suspend-skipped'); return } step('suspend', (sw) => sw.suspend()) })
-    Bare.on('resume', () => step('resume', (sw) => sw.resume()))
+    if (Bare.platform === 'ios') {
+      // iPhones also have to go quiet, or iOS ends the app (src/iosSleep.js).
+      require('./iosSleep').sleepWithApp(Bare, () => engine.swarm, { log: mark })
+    } else {
+      Bare.on('suspend', () => { if (awake.get()) { mark('swarm:suspend-skipped'); return } step('suspend', (sw) => sw.suspend()) })
+      Bare.on('resume', () => step('resume', (sw) => sw.resume()))
+    }
   } catch {}
 }
