@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { CaretDown, CaretRight, Copy, Check, ArrowSquareOut } from '@phosphor-icons/react'
 import { call } from './ipc.js'
 import { BottomSheet } from './components.jsx'
+import WhatsNew from './WhatsNew.jsx'
 import { colors as c, MONO } from './theme.js'
 import {
   LIGHTNING_ADDRESS, STRIKE_TIP_URL, BTC_ONCHAIN_ADDRESS, BUYMEACOFFEE_URL, LIGHTNING_WALLETS, showDonations,
@@ -104,6 +105,7 @@ async function openDonation (setSheet) {
 export default function About ({ onTour }) {
   const [open, setOpen] = useState(null)
   const [sheet, setSheet] = useState(null)
+  const [notes, setNotes] = useState(false)
   const toggle = (id) => setOpen((o) => (o === id ? null : id))
   const share = () => call('shell:share', { title: 'PearCare', text: 'PearCare - care reminders for you and the people you look after. No account and no ads.\n\n' + REPO_URL }).catch(() => {})
   const donations = donationsVisible()
@@ -127,6 +129,12 @@ export default function About ({ onTour }) {
             </button>
           </div>
         )}
+        <div className='section'>
+          <button className='list-row' style={{ fontWeight: 600, borderBottom: 0 }} onClick={() => setNotes(true)}>
+            <span className='label'>What's new</span>
+            <CaretRight size={24} color={c.text.secondary} />
+          </button>
+        </div>
         <Section id='how' title='How it works' open={open} toggle={toggle}>
           <p>PearCare keeps your pills, reminders and care log on your own phone. There is no account and no data collection.</p>
           <p>When you link your other phones, or let family see or help, the care log goes straight between your phones, locked so only they can read it. If two phones cannot reach each other directly, the locked data can pass through a PeerLoom relay, which cannot read it and keeps nothing.</p>
@@ -167,6 +175,7 @@ export default function About ({ onTour }) {
 
       <p className='muted small' style={{ textAlign: 'center', marginTop: 24 }}>Version {APP_VERSION}</p>
 
+      <WhatsNew open={notes} onClose={() => setNotes(false)} />
       {sheet && <DonationSheet detected={sheet.detected} onClose={() => setSheet(null)} />}
     </div>
   )

@@ -16,6 +16,7 @@ import { call, on, haptic, plainError } from './ipc.js'
 import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
+import WhatsNew, { readWhatsNew } from './WhatsNew.jsx'
 import Sharing, { NewShare, Invite } from './Sharing.jsx'
 import SeederSection from './Seeder.jsx'
 import YourDevices, { nameSelfOnce } from './Devices.jsx'
@@ -165,6 +166,9 @@ export default function App () {
   const [themeMode, setThemeMode] = useTheme()
   // The tour again, from About.
   const [tour, setTour] = useState(false)
+  // The notes to show after an update, or null, and whether their sheet is open.
+  const [notes, setNotes] = useState(null)
+  const [notesOpen, setNotesOpen] = useState(false)
   // Asked once when the app opens, so setup knows up front whether this phone
   // gets the alarms step, and "N of M" counts the right number of steps.
   const [steps, setSteps] = useState(() => setupSteps({ platform: window.__pearPlatform }))
@@ -184,6 +188,7 @@ export default function App () {
         isAndroid() ? call('shell:alarms:status', {}).catch(() => null) : null,
       ])
       if (!st) return
+      setNotes(readWhatsNew(!!(st.hasProfile || st.following > 0 || st.helping > 0)))
       setSteps(setupSteps({ platform: window.__pearPlatform, alarms }))
       // Store screenshot mode opens the scene's screen (screenshot-fixtures.js).
       if (SCREENSHOT_ROUTE) { setScreen(SCREENSHOT_ROUTE); return }
@@ -222,6 +227,11 @@ export default function App () {
       setScreen(screen.name === 'join' && screen.back ? screen.back : { name: home })
     })
   }, [backDepth, tour, screen, home])
+
+  // The notes wait until the home screen has nothing else open over it.
+  const atHome = screen.name === 'today' || screen.name === 'shared'
+  useEffect(() => { if (notes && !notesOpen && atHome && !tour && backDepth === 0) setNotesOpen(true) }, [notes, notesOpen, atHome, tour, backDepth])
+  const closeNotes = () => { setNotesOpen(false); setNotes(null) }
 
   const tourOverlay = <Tour open={tour} kind={status?.active?.kind || status?.kind} name={status?.active?.own === false ? status?.active?.name : status?.name} onDone={() => setTour(false)} />
   // Start setup (no profile of their own yet) at your name.
@@ -294,7 +304,8 @@ export default function App () {
     <div className='app'>
       <div className='scroll' key={tab}>{body}</div>
       <TabBar active={tab} home={home} onChange={(key) => setScreen({ name: key })} />
-      {tab === 'today' && <DonationNudge />}
+      {tab === 'today' && !notes && <DonationNudge />}
+      {notes && <WhatsNew open={notesOpen} sections={notes} onClose={closeNotes} />}
       {tourOverlay}
     </div>
   )

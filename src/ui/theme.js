@@ -67,6 +67,7 @@ const APP = `
 .app .screen{min-height:0;padding-bottom:28px}
 h1{font-family:${SERIF};font-weight:600;font-size:34px;line-height:1.15;margin:4px 0 16px}
 h2{font-family:${SERIF};font-weight:600;font-size:22px;line-height:1.25;margin:28px 4px 12px}
+.notes{margin-bottom:20px}.notes h2{text-align:center;margin:28px 0 0}.notes h3{text-align:center;font-size:19px;margin:18px 0 8px;color:var(--color-primary)}.notes ul{margin:0;padding-left:24px}.notes li{margin-bottom:10px;line-height:1.45}
 p{margin:0 0 16px}
 b{font-weight:700}
 .muted{color:var(--color-text-secondary)}
