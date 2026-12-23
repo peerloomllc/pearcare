@@ -1,0 +1,58 @@
+[
+  {
+    "version": "1.0.1",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "**Repeat after done:** Pills, medicines and tasks can now repeat a chosen number of minutes, hours, days or weeks after you mark them done instead of at fixed times. Pick a first due time when you add one, see the calculated next due time at the top of Today and get reminders that automatically adjust whenever you mark it done early or from a notification.",
+          "**People you help and follow sync to your other devices:** When you link a second phone or tablet, everyone you help and follow shows up there automatically. Your other linked devices can also mark pills and tasks done for the people you help, and if you ever remove your first phone, your remaining device keeps helping without interruption."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "**More reliable syncing across networks:** PearCare now switches to its backup connection whenever phones cannot reach each other directly, and reconnects more cleanly in the background.",
+          "**Clearer device removal messages:** When removing a linked device takes a few seconds, PearCare now tells you it is waiting on your other devices."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "**Linking another device:** Fixed a bug where pairing a second phone could stop looking for the other device too early.",
+          "**Removing old care logs:** When someone stops sharing a care log with you as a helper, tapping Remove now clears the old log right away.",
+          "**Small iPhone setup screen:** Fixed the name box getting covered by the bottom bar during setup on smaller iPhones.",
+          "**Smoother screens, buttons and reminders:** Fixed accidental double-taps, stale screens, Android Back button behavior on pop-up sheets, snoozed reminders lingering after a pill or task is changed and rare errors when resetting a phone."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.0",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Reminders for pills, movement and eating, in the voice you choose at setup",
+          "Tap \"Took it\" or \"Later\" right on the reminder, even when the app is closed",
+          "Look after yourself, someone else, a pet or a child, all from one phone",
+          "Note things as they happen with \"Did it\", and see the last 14 days in the care log",
+          "Let family see whether pills were taken. They cannot change anything",
+          "Let helpers mark pills and tasks done for the person you look after",
+          "Use PearCare on your own phone and tablet, kept in step",
+          "On Android, reminders keep their clock time when you travel to another time zone",
+          "Four text sizes and a light or dark look"
+        ]
+      },
+      {
+        "title": "Privacy",
+        "items": [
+          "No account, no ads and no tracking",
+          "Your care log stays on your own phones and the phones you share it with",
+          "When phones cannot reach each other directly, a relay passes on locked data it cannot read",
+          "Optional PeerLoom Seeder: a small computer you trust keeps a locked copy, so updates arrive while your phone is off"
+        ]
+      }
+    ]
+  }
+]
