@@ -104,6 +104,15 @@ security set-key-partition-list \
 # PATH for xcodebuild invocations so the system rsync is found instead.
 XCODE_PATH=$(printf '%s' "$PATH" | sed 's|/opt/homebrew/bin:||g; s|:/opt/homebrew/bin||g')
 
+# ── Packages ────────────────────────────────────────────────────────────────
+# The release rsync leaves out node_modules, so without this the app links the addons
+# of an older package-lock.json and not those the bundle expects. Old addon frameworks
+# go too: they are kept between builds with the label they got back then, and Apple
+# rejects a wrong one (ITMS-90208, PearCal 1.0.66).
+echo "Installing packages..."
+( cd "$REPO_ROOT" && npm install --no-audit --no-fund --loglevel=error \
+  && cd node_modules/react-native-bare-kit/ios && rm -rf addons && node link.mjs >/dev/null )
+
 # ── Regenerate ios/ ──────────────────────────────────────────────────────────
 # PearCare gitignores ios/ and regenerates it from app.json + config plugins, so
 # archive from a fresh prebuild rather than a possibly stale ios/. app.conf exports
