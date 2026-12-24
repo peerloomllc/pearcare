@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.0.2",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "After an update, PearCare now shows you what's new. You can read it again any time under About."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "On iPhone, PearCare now goes to sleep when you leave it, so iOS no longer closes it after half a minute. When you come back, you're where you left off."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.0.1",
     "sections": [
       {
