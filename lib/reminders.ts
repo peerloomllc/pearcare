@@ -29,6 +29,7 @@
 import { Platform, NativeModules, Linking } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import { planAlerts, setAlerts, countPending } from './followAlerts'
+import { followClock } from './taps'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const schedule = require('../src/schedule')
@@ -106,6 +107,10 @@ export async function requestNotifications (): Promise<{ granted: boolean, block
 export async function openNotificationSettings (channel: boolean): Promise<void> {
   if (ExactAlarm) {
     try { if (await ExactAlarm.openNotifications(channel ? CHANNEL_ID : null)) return } catch {}
+  }
+  if (Platform.OS === 'ios') {
+    // UIApplication.openNotificationSettingsURLString
+    try { await Linking.openURL('app-settings:notifications'); return } catch {}
   }
   await Linking.openSettings()
 }
@@ -276,8 +281,9 @@ async function syncOnce (call: Call) {
     }
   }
   const keepOpenAt = await syncKeepOpen(occ, rearm)
+  const clock = await followClock().catch((e: any) => { console.warn('[reminders] follow clock failed: ' + (e?.message ?? String(e))); return -1 })
   if (!failed) _exactSeen = exact
-  console.warn('[reminders] items=' + items.length + ' occ=' + occ.length + ' again=' + again.length + ' scheduled=' + scheduled + ' unchanged=' + unchanged + ' failed=' + failed + ' open=' + open.size + ' see=' + seeCount + ' rearm=' + rearm + ' keepOpen=' + (keepOpenAt ? new Date(keepOpenAt).toISOString() : 'none'))
+  console.warn('[reminders] items=' + items.length + ' occ=' + occ.length + ' again=' + again.length + ' scheduled=' + scheduled + ' unchanged=' + unchanged + ' failed=' + failed + ' open=' + open.size + ' see=' + seeCount + ' rearm=' + rearm + ' clock=' + clock + ' keepOpen=' + (keepOpenAt ? new Date(keepOpenAt).toISOString() : 'none'))
   return { scheduled, unchanged, failed, open: open.size, see: seeCount, keepOpenAt }
 }
 

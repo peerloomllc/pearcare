@@ -644,7 +644,7 @@ function NotifyStep ({ steps, back, next, kind, person }) {
       nextLabel={<><Bell size={26} />Allow</>}
       skip={go} skipLabel='Not now'
     >
-      {!isAndroid() && <p className='muted'>Open PearCare every few days, so the reminders keep coming.</p>}
+      {!isAndroid() && <p className='muted' style={{ textAlign: 'center' }}>Open PearCare every few days, so the reminders keep coming.</p>}
     </StepPage>
   )
 }

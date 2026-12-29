@@ -49,7 +49,8 @@ Slice 1 (one person, one phone, no sharing UI):
   unanswered pill (`again:`) and a daily "Open PearCare" for a week after the last
   one (`keep:open`). The first sync after a start, or after the alarms permission
   changed, hands every reminder to Android again. Reminders follow the phone's
-  clock time after travel: calendar triggers on iOS, `CareZone` in
+  clock time after travel: calendar triggers on iOS
+  (`followClock` in `modules/care-taps` takes out the zone expo stores), `CareZone` in
   `plugins/with-android-care-taps.js` on Android, app closed or not.
 - "Took it" / "Later" are handled natively, with or without app code running:
   `plugins/with-android-care-taps.js` (a `NotificationsService` subclass that

@@ -186,5 +186,31 @@ public class CareTapsModule: Module {
     AsyncFunction("ack") { (ids: [String]) -> Int in
       return CareTapsStore.shared.ack(ids)
     }
+    // expo-notifications stores the phone's time zone in every calendar trigger,
+    // so after travel it would ring at the old zone's clock time. Set those again
+    // without a zone: then iOS uses the zone the phone is in. Returns how many.
+    AsyncFunction("followClock") { (promise: Promise) in
+      let center = UNUserNotificationCenter.current()
+      center.getPendingNotificationRequests { requests in
+        let group = DispatchGroup()
+        var moved = 0
+        for request in requests {
+          guard let old = request.trigger as? UNCalendarNotificationTrigger, !old.repeats,
+                old.dateComponents.calendar != nil || old.dateComponents.timeZone != nil else { continue }
+          var clock = DateComponents()
+          clock.year = old.dateComponents.year
+          clock.month = old.dateComponents.month
+          clock.day = old.dateComponents.day
+          clock.hour = old.dateComponents.hour
+          clock.minute = old.dateComponents.minute
+          clock.second = old.dateComponents.second
+          let trigger = UNCalendarNotificationTrigger(dateMatching: clock, repeats: false)
+          moved += 1
+          group.enter()
+          center.add(UNNotificationRequest(identifier: request.identifier, content: request.content, trigger: trigger)) { _ in group.leave() }
+        }
+        group.notify(queue: .main) { promise.resolve(moved) }
+      }
+    }
   }
 }
