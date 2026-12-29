@@ -6,7 +6,8 @@
 // An alert is only ever "no sign yet": the viewer's copy may be out of date when
 // the owner's phone has not synced, so nothing here ever says "missed".
 
-const { ymdOf, addDays, timeOfSlot, localInstant } = require('./schedule')
+const { ymdOf, addDays, timeOfSlot } = require('./schedule')
+const { clockIn, instantIn } = require('./zone')
 
 const DEFAULT_GRACE_MINUTES = 120
 const MAX_ALERTS = 16
@@ -53,16 +54,16 @@ function pillsFor (f, date, today) {
 }
 
 // The alerts the viewer's phone should have pending now.
-//   follows       the reply to follow:list
+//   follows       the reply to follow:list; `zone` is the clock their times are in
 //   now           ms
 //   timeWords, dateWords  as for lastUpdateWords
 // Returns [{ id, at, title, body, shareId }], soonest first, at most `limit`
 // per-pill alerts and then the daily checks.
 function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, limit = MAX_ALERTS } = {}) {
-  const today = ymdOf(now)
   const out = []
   for (const f of follows || []) {
     if (!f || f.revoked || !f.alerts || f.alerts.pills !== true) continue
+    const today = clockIn(f.zone, now).date
     const grace = Number.isInteger(f.alerts.graceMinutes) ? f.alerts.graceMinutes : DEFAULT_GRACE_MINUTES
     const name = (f.ownerName || '').trim() || 'they'
     const last = lastUpdateWords(f.lastUpdate, { now, timeWords, dateWords })
@@ -70,7 +71,7 @@ function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, li
       let n = 0
       for (const e of pillsFor(f, date, today)) {
         if (e.status !== 'open' || !/^\d{4}$/.test(e.slot)) continue
-        const at = localInstant(date, timeOfSlot(e.slot)) + grace * 60 * 1000
+        const at = instantIn(f.zone, date, timeOfSlot(e.slot)) + grace * 60 * 1000
         if (at <= now) continue
         out.push({
           id: ID_PREFIX + f.shareId + ':' + date + ':' + e.slot + ':' + (n++),
@@ -84,18 +85,20 @@ function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, li
     }
   }
   out.sort((a, b) => a.at - b.at)
-  return out.slice(0, limit).concat(planChecks(follows, { today, dateWords }))
+  return out.slice(0, limit).concat(planChecks(follows, { now, dateWords }))
 }
 
 // The daily checks: one a day for everyone followed together, when the first
 // alert of that day would come. The last one says that they stop.
-function planChecks (follows, { today, dateWords }) {
+function planChecks (follows, { now, dateWords }) {
+  const today = ymdOf(now)
   const people = []
   for (const f of follows || []) {
     if (!f || f.revoked || !f.alerts || f.alerts.pills !== true) continue
     const grace = Number.isInteger(f.alerts.graceMinutes) ? f.alerts.graceMinutes : DEFAULT_GRACE_MINUTES
-    const slots = pillsFor(f, addDays(today, 1), today).map((e) => e.slot).filter((s) => /^\d{4}$/.test(s)).sort()
-    if (slots.length) people.push({ name: (f.ownerName || '').trim(), grace, slot: slots[0], last: f.lastUpdate, shareId: f.shareId })
+    const theirs = clockIn(f.zone, now).date
+    const slots = pillsFor(f, addDays(theirs, 1), theirs).map((e) => e.slot).filter((s) => /^\d{4}$/.test(s)).sort()
+    if (slots.length) people.push({ name: (f.ownerName || '').trim(), grace, today: theirs, zone: f.zone, slot: slots[0], last: f.lastUpdate, shareId: f.shareId })
   }
   if (!people.length) return []
   const one = people.length === 1 ? people[0] : null
@@ -110,7 +113,7 @@ function planChecks (follows, { today, dateWords }) {
     const date = addDays(today, i)
     out.push({
       id: ID_PREFIX + 'check:' + date,
-      at: Math.min(...people.map((p) => localInstant(date, timeOfSlot(p.slot)) + p.grace * 60 * 1000)),
+      at: Math.min(...people.map((p) => instantIn(p.zone, addDays(p.today, i), timeOfSlot(p.slot)) + p.grace * 60 * 1000)),
       shareId: people[0].shareId,
       title: (one && one.name) || 'PearCare',
       body: news + ' Open PearCare to check their pills.' + (i === CHECK_DAYS - 1 ? ' This is the last alert until you do.' : ''),

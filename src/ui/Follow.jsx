@@ -12,7 +12,7 @@ import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
 import Scanner from './Scanner.jsx'
 import NotifyButton from './NotifyButton.jsx'
-import { todayYmd, clockWords } from './dates.js'
+import { todayYmd, clockWords, otherClock, zoneLine } from './dates.js'
 
 const dateWords = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 // Shown before any text is pasted, so the person knows what to look for.
@@ -51,11 +51,11 @@ export function useFollows () {
   return [list, refresh]
 }
 
-function EntryRow ({ e }) {
+function EntryRow ({ e, zone }) {
   const done = e.status === 'done'
   const skipped = e.status === 'skipped'
   const Icon = done ? CheckSquare : skipped ? MinusSquare : Square
-  const state = entryState(e, clockWords)
+  const state = entryState(e, (ms) => clockWords(ms, zone))
   return (
     <div className={'list-row' + (done ? ' done' : skipped ? ' skipped' : '')} style={{ cursor: 'default', padding: '12px 0' }} aria-label={e.label + ': ' + state}>
       <Icon size={30} weight='regular' color={done ? c.primary : c.text.secondary} style={{ flexShrink: 0 }} />
@@ -70,7 +70,7 @@ function FollowCard ({ f, onRemove, onStop }) {
   const name = f.ownerName || 'Someone'
   // Pills and set times, then tasks and noted entries, in time order.
   const day = f.today || f.tasks ? [...(f.today || []), ...(f.tasks || [])].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0)) : null
-  const last = lastUpdateWords(f.lastUpdate, { timeWords: clockWords, dateWords })
+  const last = lastUpdateWords(f.lastUpdate, { timeWords: (ms) => clockWords(ms), dateWords })
   return (
     <section className='note' aria-label={name}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -88,8 +88,9 @@ function FollowCard ({ f, onRemove, onStop }) {
         <p className='muted' style={{ margin: 0 }}>Nothing due today.</p>
       )}
       {!f.revoked && day && day.length > 0 && (
-        <div>{day.map((e, i) => <EntryRow key={e.slot + ':' + i} e={e} />)}</div>
+        <div>{day.map((e, i) => <EntryRow key={e.slot + ':' + i} e={e} zone={f.zone} />)}</div>
       )}
+      {!f.revoked && day && day.length > 0 && otherClock(f.zone) && <span className='due'>{zoneLine(f.zone, f.ownerName, Date.now())}</span>}
       {f.joined && !f.revoked && <span className='due'>Last update from their phone: {last || 'none yet'}</span>}
       {!f.revoked && f.alerts && f.alerts.pills && (
         <span className='due'>You are told if a pill is not marked {graceWords(f.alerts.graceMinutes)} after its time. If you do not open PearCare for two days, it asks you once a day to check, for two weeks.</span>

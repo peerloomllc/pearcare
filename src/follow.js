@@ -15,6 +15,7 @@ const { signValue } = require('@peerloom/core/records')
 const viewWire = require('./viewWire')
 const { parseSeeLink, toInviteKey } = require('./shareLink')
 const { ymdOf, addDays } = require('./schedule')
+const { isZone, clockIn } = require('./zone')
 const { putPersonal, listPersonal, getPersonal } = require('./deviceLink')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
@@ -89,6 +90,7 @@ function ensureMember (ctx, shareId, displayName) {
 
 // --- what the card shows ----------------------------------------------------
 
+// `date` is this phone's; a share that says its time zone gets today's date there.
 async function publicFollow (ctx, row, date) {
   const base = ctx.bases.get(row.shareId)
   const out = {
@@ -107,6 +109,7 @@ async function publicFollow (ctx, row, date) {
     tasks: null, // today's tasks and noted entries (whole-day shares), or null
     latest: null, // { date, entries } the most recent day this phone has
     lastUpdate: null, // the newest updatedAt from their phone
+    zone: null, // the clock their times are on, when their phone says so
   }
   if (!base) return out
   const meta = await viewGet(base, viewWire.META_KEY)
@@ -119,7 +122,9 @@ async function publicFollow (ctx, row, date) {
     out.revoked = meta.revoked === true
     out.revokedAt = meta.revokedAt || null
     out.lastUpdate = meta.updatedAt || null
+    if (isZone(meta.zone)) out.zone = meta.zone
   }
+  if (out.zone) date = clockIn(out.zone, Date.now()).date
   const from = addDays(date, -LOOKBACK_DAYS)
   try {
     for await (const { value } of base.view.createReadStream({ gte: viewWire.dayKey(from), lte: viewWire.dayKey(date) })) {

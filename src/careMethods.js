@@ -10,11 +10,15 @@ const b4a = require('b4a')
 const { signValue } = require('@peerloom/core/records')
 const { newEntityId } = require('@peerloom/core/ids')
 const wire = require('./careWire')
+const { putRow: putCare } = require('./careRow')
 const viewWire = require('./viewWire')
 const { projectDay, projectTasks, sameEntries } = require('./shareProjection')
 const { encodeSeeLink } = require('./shareLink')
-const { dayOccurrences, answeredKeys, addDays, ymdOf, isAfterDone, afterDoneOccurrence } = require('./schedule')
+const { dayOccurrences, answeredKeys, addDays, ymdOf, slotOf, isAfterDone, afterDoneOccurrence, plannedSince, isLate } = require('./schedule')
 const { decideDid, adhocEntries } = require('./didIt')
+const { marksOf, addMark, takeBack, markState, givenTwice } = require('./marks')
+const { readPeople } = require('./people')
+const { isZone, offsetIn, clockIn, instantIn } = require('./zone')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
 const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic, currentDeviceLink } = require('./deviceLink')
 const follow = require('./follow')
@@ -30,10 +34,6 @@ const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 // Personal-base rows are signed with `pubkey` as the signer field.
 function signPersonal (ctx, value) {
   return signValue({ ...value, v: 1, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
-}
-// Care-base rows use `signer` (see careWire.js for why).
-function signCare (ctx, value) {
-  return signValue({ ...value, v: wire.WIRE_VERSION, signer: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
 }
 
 const normYmd = (s) => {
@@ -146,6 +146,22 @@ async function readLogDays (base, fromYmd, toYmd) {
   return out
 }
 
+// Who marked what: the log rows of `days` days up to and including `ymd`, plus
+// the day before them, and for an answered dose
+//   marks(key) -> { marks: [{ at, me, name }], twice? }  twice: the marks when
+//   two people gave a pill (src/marks.js). Names only when the record has more
+//   than one person.
+async function readMarks (ctx, entry, items, ymd, days = 1) {
+  const rows = await readLogDays(entry.base, addDays(ymd, -days), ymd)
+  const people = await readPeople(ctx, entry, await viewGet(entry.base, 'profile'))
+  const who = (m) => (people.several ? people.who(m) : { at: m.at })
+  const all = Object.assign({}, ...Object.values(rows))
+  const twice = {}
+  if (people.several) for (let i = 0; i < days; i++) Object.assign(twice, givenTwice(items, addDays(ymd, -i), all, people.personOf))
+  const marks = (key) => ({ marks: marksOf(all[key]).map(who), ...(twice[key] ? { twice: twice[key].map(who) } : {}) })
+  return { rows, marks, twice }
+}
+
 // Latest non-deleted completion (by `at`) for each active afterDone item.
 // Scans reverse from newest date and keeps going two calendar days past the
 // earliest first-hit date so peers in different timezones still find the true
@@ -176,10 +192,47 @@ async function readLatestAfterDone (base, items) {
   return out
 }
 
-async function putCare (ctx, groupId, key, value) {
-  const row = signCare(ctx, value)
-  await ctx.append(groupId, { type: 'put', key, value: row })
-  return row
+const profileOf = async (care) => (care.base ? await viewGet(care.base, 'profile') : null)
+
+// --- marks made on this phone (src/marks.js) -----------------------------------
+//
+// Kept for two days as local:mark:{log key} = { by, at, adhoc? }, so a mark that another
+// phone's row replaced without knowing it is added back (keepMarks).
+const MY_MARK = 'local:mark:'
+const KEEP_MARK_MS = 2 * 24 * 60 * 60 * 1000
+
+async function putDone (ctx, groupId, key, row, mark, personOf) {
+  const next = addMark(row, mark, personOf)
+  if (next) await putCare(ctx, groupId, key, next)
+  await ctx.localDb.put(MY_MARK + key, mark)
+}
+
+// Runs when the plan or Today is read, so on every open and every change that
+// arrives. One at a time.
+let _keeping = null
+function keepMarks (ctx) {
+  if (!_keeping) _keeping = keepMarksOnce(ctx).catch(() => {}).finally(() => { _keeping = null })
+  return _keeping
+}
+async function keepMarksOnce (ctx) {
+  const mine = []
+  for await (const { key, value } of ctx.localDb.createReadStream({ gt: MY_MARK, lt: MY_MARK + '~' })) mine.push({ key: key.slice(MY_MARK.length), mark: value })
+  const dates = []
+  for (const { key, mark } of mine) {
+    const forget = () => ctx.localDb.del(MY_MARK + key).catch(() => {})
+    const k = wire.parseLogKey(key)
+    if (!k || !mark || !(mark.at > Date.now() - KEEP_MARK_MS)) { await forget(); continue }
+    const care = await careForItem(ctx, k.itemId)
+    const row = care && care.base.writable ? await viewGet(care.base, key) : null
+    if (!row) continue
+    const { personOf } = await readPeople(ctx, care.entry, null)
+    const state = markState(row, mark, personOf)
+    if (state === 'gone') await forget()
+    if (state !== 'lost') continue
+    await putCare(ctx, care.groupId, key, addMark(row, mark, personOf))
+    dates.push(k.date)
+  }
+  if (dates.length) await refreshShares(ctx, dates)
 }
 
 const publicItem = (it) => {
@@ -201,6 +254,21 @@ async function ownerName (ctx) {
 async function putOwnerName (ctx, name) {
   await putPersonal(ctx, 'pref', 'pref:me', signPersonal(ctx, { name: cleanText(name, 80) }))
 }
+
+// The owner's name on this phone's member row, on the records of people they look
+// after. On their own record the profile has it.
+async function nameOwner (ctx) {
+  const name = await ownerName(ctx)
+  const me = pubkeyHex(ctx)
+  for (const row of name ? await profiles.ownProfiles(ctx) : []) {
+    const base = row.kind !== 'self' ? ctx.bases.get(row.groupId) : null
+    const cur = base && base.writable ? await viewGet(base, wire.memberKey(me)) : null
+    if (wire.roleOf(cur) !== 'owner' || cur.displayName === name) continue
+    const { sig, signer, updatedAt, v, ...rest } = cur
+    await putCare(ctx, row.groupId, wire.memberKey(me), { ...rest, displayName: name })
+  }
+}
+const PHONE_ZONE = 'local:phoneZone'
 
 // Profile kinds setup offers.
 const PROFILE_KINDS = ['self', 'other', 'pet', 'child']
@@ -234,6 +302,8 @@ function utcYmd (ms) {
   return String(d.getUTCFullYear()) + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0')
 }
 const currentYmd = () => (lastTz != null ? utcYmd(Date.now() - lastTz * 60000) : lastDate || ymdOf(Date.now()))
+// Today on the clock a profile's times are in.
+const todayIn = (zone) => (zone ? clockIn(zone, Date.now()).date : currentYmd())
 
 const viewRowKey = (profileId, shareId) => 'view:' + profileId + ':' + shareId
 
@@ -272,6 +342,7 @@ async function metaFor (ctx, care, share) {
   const profile = await viewGet(care.base, 'profile')
   const meta = {
     ownerName: profile?.name || '',
+    ...(isZone(profile?.zone) ? { zone: profile.zone } : {}),
     profileKind: care.row.kind,
     scope: share.scope,
     owners: await ownerDevices(care.base),
@@ -290,6 +361,7 @@ async function metaFor (ctx, care, share) {
 const metaChanged = (cur, next) => !cur ||
   JSON.stringify(cur.seeders || []) !== JSON.stringify(next.seeders || []) ||
   cur.ownerName !== next.ownerName ||
+  cur.zone !== next.zone ||
   JSON.stringify(cur.owners) !== JSON.stringify(next.owners) ||
   JSON.stringify(cur.alerts || null) !== JSON.stringify(next.alerts || null)
 
@@ -313,7 +385,7 @@ async function isStuck (ctx, shareId, now = Date.now()) {
   return !!(cur && now - cur.since >= STUCK_AFTER_MS)
 }
 
-async function refreshShare (ctx, care, share, dates) {
+async function refreshShare (ctx, care, share, dates, zone) {
   if (share.revoked) return
   const vb = ctx.bases.get(share.shareId)
   if (!vb || !vb.writable) return
@@ -323,8 +395,9 @@ async function refreshShare (ctx, care, share, dates) {
   if (metaChanged(cur, next)) await putCare(ctx, share.shareId, viewWire.META_KEY, next)
   const items = await readItems(care.base)
   const latest = await readLatestAfterDone(care.base, items)
+  const tz = zone ? offsetIn(zone, Date.now()) : lastTz
   for (const date of dates) {
-    const entries = projectDay({ items, logs: await readLogRows(care.base, date), date, scope: share.scope, names: share.names === true, lastDone: latest, tz: lastTz })
+    const entries = projectDay({ items, logs: await readLogRows(care.base, date), date, scope: share.scope, names: share.names === true, lastDone: latest, tz })
     const existing = await viewGet(vb, viewWire.dayKey(date))
     if (existing && sameEntries(existing.entries, entries)) continue
     if (!existing && !entries.length) continue
@@ -333,7 +406,7 @@ async function refreshShare (ctx, care, share, dates) {
   // Whole-day shares also get tasks and noted entries, in a row of their own.
   if (share.scope === 'daily') {
     for (const date of dates) {
-      const entries = projectTasks({ items, logs: await readLogRows(care.base, date), date, names: share.names === true, lastDone: latest, tz: lastTz })
+      const entries = projectTasks({ items, logs: await readLogRows(care.base, date), date, names: share.names === true, lastDone: latest, tz })
       const existing = await viewGet(vb, viewWire.tasksKey(date))
       if (existing && sameEntries(existing.entries, entries)) continue
       if (!existing && !entries.length) continue
@@ -344,17 +417,21 @@ async function refreshShare (ctx, care, share, dates) {
 }
 
 // Every active share of every own profile, best effort: a share that fails
-// never blocks the care log.
-async function refreshShares (ctx, dates = [currentYmd()]) {
-  const ds = [...new Set(dates.filter(Boolean))]
+// never blocks the care log. Always today on each profile's own clock, the
+// `back` days before it and `dates`.
+async function refreshShares (ctx, dates = [], back = 0) {
   let n = 0
   for (const row of await profiles.ownProfiles(ctx)) {
     const base = ctx.bases.get(row.groupId)
     if (!base) continue
     const care = { row, base, groupId: row.groupId, own: true }
     const shares = (await listShares(ctx, row.profileId)).filter((x) => !x.revoked)
+    if (!shares.length) continue
+    const zone = profiles.zoneFor(true, await viewGet(base, 'profile'))
+    const today = todayIn(zone)
+    const ds = [...new Set([today, ...Array.from({ length: back }, (_, i) => addDays(today, -1 - i)), ...dates])]
     for (const share of shares) {
-      try { await refreshShare(ctx, care, share, ds); n++ } catch (e) {
+      try { await refreshShare(ctx, care, share, ds, zone); n++ } catch (e) {
         try { console.warn('[pearcare] share refresh failed: ' + e.message) } catch {}
       }
     }
@@ -510,7 +587,7 @@ const methods = {
     const act = await profiles.activeEntry(ctx, entries)
     const remind = await profiles.remindMap(ctx)
     const list = entries.map((e) => ({ id: e.id, own: e.own, name: e.name, kind: e.kind }))
-    const active = act ? { id: act.id, own: act.own, name: act.name, kind: act.kind, stage: act.stage || null, ready: !!act.base, remind: profiles.remindOn(remind, act) } : null
+    const active = act ? { id: act.id, own: act.own, name: act.name, kind: act.kind, stage: act.stage || null, ready: !!act.base, remind: profiles.remindOn(remind, act), zone: act.zone || null } : null
     const me = await ownerName(ctx).catch(() => '')
     if (!row) return { hasProfile: false, following, helping, profiles: list, active, me }
     const base = ctx.bases.get(row.groupId)
@@ -526,6 +603,7 @@ const methods = {
       kind: row.kind,
       name: profile?.name || '',
       stage: profile?.stage || null,
+      zone: profiles.zoneFor(true, profile),
       ready: !!base,
       pref: await prefFor(ctx, row.profileId),
       // Whether this own profile rings on this phone (remind:local; on unless
@@ -632,7 +710,8 @@ const methods = {
   // Change the name, or (setup only: no items yet) who the profile is for, when
   // someone steps back in setup and picks another answer.
   //   stage  a child's 'baby' | 'older' (quick picks only)
-  'profile:update': async ({ name, kind, stage, care } = {}, ctx) => {
+  //   zone   the time zone of someone looked after, when it is not this phone's
+  'profile:update': async ({ name, kind, stage, zone, care } = {}, ctx) => {
     const { base, groupId, row } = await requireOwnCare(ctx, care)
     const cur = await viewGet(base, 'profile')
     if (!cur) throw new Error('profile row missing')
@@ -642,6 +721,10 @@ const methods = {
     if (stage !== undefined) {
       if (!wire.PROFILE_STAGES.includes(stage)) throw new Error('unknown stage')
       next.stage = stage
+    }
+    if (zone !== undefined) {
+      if (!isZone(zone)) throw new Error('unknown time zone')
+      next.zone = zone
     }
     if (kind !== undefined && kind !== cur.kind) {
       if (!PROFILE_KINDS.includes(kind)) throw new Error('unknown kind of profile')
@@ -658,11 +741,37 @@ const methods = {
     return { ok: true }
   },
 
+  // What the shell knows and the record needs, on every open: the time zone of
+  // this phone. It becomes the zone of an own profile that has none. After that
+  // only "Myself" follows it, and only when this phone went to another zone: a
+  // tablet that stays at home does not undo what the phone on a trip said.
+  // Also puts the owner's name on their member row, so helpers see who marked
+  // something.
+  'phone:note': async ({ zone } = {}, ctx) => {
+    if (!isZone(zone)) return { ok: false }
+    const was = (await ctx.localDb.get(PHONE_ZONE).catch(() => null))?.value?.zone
+    let changed = false
+    for (const row of await profiles.ownProfiles(ctx)) {
+      const base = ctx.bases.get(row.groupId)
+      const cur = base && base.writable ? await viewGet(base, 'profile') : null
+      if (!cur || cur.zone === zone) continue
+      if (cur.zone && !(cur.kind === 'self' && was && was !== zone)) continue
+      const { sig, signer, updatedAt, v, ...rest } = cur
+      await putCare(ctx, row.groupId, 'profile', { ...rest, zone })
+      changed = true
+    }
+    if (was !== zone) await ctx.localDb.put(PHONE_ZONE, { zone })
+    await nameOwner(ctx)
+    if (changed) await refreshShares(ctx)
+    return { ok: true, changed }
+  },
+
   // The phone owner's own name: how family and helpers see them.
   'me:get': async (_args, ctx) => ({ name: await ownerName(ctx) }),
   'me:set': async ({ name } = {}, ctx) => {
     const n = cleanText(name, 80)
     await putOwnerName(ctx, n)
+    await nameOwner(ctx)
     // Keep the "Myself" profile in step.
     const self = (await profiles.ownProfiles(ctx)).find((r) => r.kind === 'self')
     const base = self ? ctx.bases.get(self.groupId) : null
@@ -709,7 +818,7 @@ const methods = {
     const s = cleanSchedule(schedule)
     const { groupId } = await requireCare(ctx, care)
     const itemId = newEntityId()
-    const row = { itemId, type, name: n, detail: cleanText(detail, 500), schedule: s, active: true, by: pubkeyHex(ctx) }
+    const row = { itemId, type, name: n, detail: cleanText(detail, 500), schedule: s, active: true, since: Date.now(), by: pubkeyHex(ctx) }
     const m = type === 'move' ? cleanMoves(moves) : undefined
     if (m) row.moves = m
     await putCare(ctx, groupId, wire.itemKey(itemId), row)
@@ -726,6 +835,8 @@ const methods = {
     if (detail !== undefined) next.detail = cleanText(detail, 500)
     if (schedule !== undefined) next.schedule = cleanSchedule(schedule)
     if (active !== undefined) next.active = !!active
+    const same = JSON.stringify([next.schedule, next.active]) === JSON.stringify([cur.schedule, cur.active !== false])
+    next.since = same ? plannedSince(cur) : Date.now()
     if (cur.type === 'move') {
       const m = moves !== undefined ? cleanMoves(moves) : (Array.isArray(cur.moves) ? cur.moves : undefined)
       if (m) next.moves = m
@@ -746,53 +857,74 @@ const methods = {
 
   // Mark one occurrence. status 'done' | 'skipped', or null to undo (a tombstone).
   // `at` is when it happened (a queued notification tap); defaults to now.
+  // Something already given stays given: a second person's mark is added to it,
+  // and Undo takes back one's own mark first (src/marks.js).
   // For an afterDone item, `tapDate` and `tapSlot` (local date/minute of `at`,
   // passed by lib/taps.ts on a notification drain) key the completion row so
   // the log records when it actually happened.
-  'log:mark': async ({ date, itemId, slot, status, at, tapDate, tapSlot, care } = {}, ctx) => {
+  'log:mark': async ({ date, itemId, slot, status, at, tapDate, tapSlot, care: careId } = {}, ctx) => {
     const ymd = normYmd(date)
     if (!ymd) throw new Error('date must be yyyymmdd')
     let keyDate = ymd
     let key = wire.logKey(ymd, String(itemId), String(slot))
     if (!wire.parseLogKey(key)) throw new Error('bad occurrence')
-    const { base, groupId } = care ? await requireCare(ctx, care) : await careForItemOrThrow(ctx, String(itemId))
+    if (status != null && !wire.LOG_STATUSES.includes(status)) throw new Error('unknown status')
+    const care = careId ? await requireCare(ctx, careId) : await careForItemOrThrow(ctx, String(itemId))
+    const { base, groupId, entry } = care
+    const { personOf } = await readPeople(ctx, entry, null)
     const me = pubkeyHex(ctx)
-    if (status == null) await putCare(ctx, groupId, key, { deleted: true, by: me })
-    else if (wire.LOG_STATUSES.includes(status)) {
+    if (status == null) {
+      await putCare(ctx, groupId, key, takeBack(await viewGet(base, key), me, personOf))
+      await ctx.localDb.del(MY_MARK + key).catch(() => {})
+    } else {
       const now = Date.now()
       const when = Number.isFinite(at) && at > 0 && at <= now ? at : now
       const item = await viewGet(base, wire.itemKey(String(itemId)))
-      const row = { status, at: when, by: me }
       if (isAfterDone(item)) {
-        row.adhoc = true
-        const td = normYmd(tapDate)
-        if (td && /^\d{4}$/.test(String(tapSlot || ''))) {
-          const tapKey = wire.logKey(td, String(itemId), String(tapSlot))
+        const theirs = entry.zone ? clockIn(entry.zone, when) : null
+        const td = theirs ? theirs.date : normYmd(tapDate)
+        const ts = theirs ? slotOf(theirs.time) : String(tapSlot || '')
+        if (td && /^\d{4}$/.test(ts)) {
+          const tapKey = wire.logKey(td, String(itemId), ts)
           if (wire.parseLogKey(tapKey)) { key = tapKey; keyDate = td }
         }
       }
-      await putCare(ctx, groupId, key, row)
+      const cur = await viewGet(base, key)
+      const adhoc = isAfterDone(item) ? { adhoc: true } : {}
+      if (status === 'done') await putDone(ctx, groupId, key, cur, { by: me, at: when, ...adhoc }, personOf)
+      else {
+        // Skip takes back one's own "done", never somebody else's.
+        const own = cur?.status === 'done' && marksOf(cur).some((m) => personOf(m.by) === personOf(me))
+        const left = own ? takeBack(cur, me, personOf) : cur
+        if (left?.status !== 'done') await putCare(ctx, groupId, key, { status, at: when, by: me, ...adhoc, ...(left?.undone ? { undone: left.undone } : {}) })
+        else if (own) await putCare(ctx, groupId, key, left)
+        await ctx.localDb.del(MY_MARK + key).catch(() => {})
+      }
     }
-    else throw new Error('unknown status')
-    await refreshShares(ctx, [keyDate, ymd, currentYmd()])
+    await refreshShares(ctx, [keyDate, ymd])
     return { ok: true, key }
   },
 
-  // The occurrences due on one date (the screen's local date), with status.
+  // The occurrences due today, with status: on the screen's local date, or for a
+  // profile in another time zone on that zone's date. An answered one has `marks`
+  // (who and when, src/people.js), and `twice` when two people gave it.
   'today:get': async ({ date, care, tz } = {}, ctx) => {
-    const ymd = normYmd(date)
-    if (!ymd) throw new Error('date must be yyyymmdd')
-    noteClock(ymd, tz)
-    const { base } = await requireCare(ctx, care)
+    if (!normYmd(date)) throw new Error('date must be yyyymmdd')
+    noteClock(normYmd(date), tz)
+    await keepMarks(ctx)
+    const { base, entry } = await requireCare(ctx, care)
+    const ymd = entry.zone ? todayIn(entry.zone) : normYmd(date)
     const items = await readItems(base)
-    const logRows = await readLogRows(base, ymd)
-    const out = dayOccurrences(items, ymd, logRows).map(({ log, ...o }) => o)
+    const { marks, rows } = await readMarks(ctx, entry, items, ymd)
+    const logRows = rows[ymd] || {}
+    const answered = (o) => ({ ...o, ...(o.status ? marks(wire.logKey(o.date, o.itemId, o.slot)) : {}) })
+    const out = dayOccurrences(items, ymd, logRows).map(({ log, ...o }) => answered(o))
     // Things noted as they happen ("Did it") and today's afterDone completions.
-    const noted = adhocEntries(items, ymd, logRows)
+    const noted = adhocEntries(items, ymd, logRows).map(answered)
     const dated = out.concat(noted).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))
     // Open afterDone items sit at the top of Today's list, soonest due first.
     const latest = await readLatestAfterDone(base, items)
-    const effTz = Number.isFinite(tz) && Math.abs(tz) <= 16 * 60 ? tz : lastTz
+    const effTz = entry.zone ? offsetIn(entry.zone, Date.now()) : Number.isFinite(tz) && Math.abs(tz) <= 16 * 60 ? tz : lastTz
     const rolling = []
     for (const it of items) {
       if (!isAfterDone(it)) continue
@@ -810,35 +942,49 @@ const methods = {
   // "Did it": note a task or medicine now (proposals/2026-11-30-pet-profile.md).
   //   date  the screen's local date (yyyymmdd)
   //   time  the screen's local time ('HH:MM')
+  // For a profile in another time zone it is the date and time there.
   // Near an open set time of the item it marks that time; otherwise it is an
   // entry of its own for this minute (src/didIt.js).
   'log:did': async ({ itemId, date, time, care } = {}, ctx) => {
-    const ymd = normYmd(date)
-    if (!ymd) throw new Error('date must be yyyymmdd')
+    if (!normYmd(date)) throw new Error('date must be yyyymmdd')
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time))) throw new Error('time must be HH:MM')
-    const { base, groupId } = care ? await requireCare(ctx, care) : await careForItemOrThrow(ctx, String(itemId))
+    const { base, groupId, entry } = care ? await requireCare(ctx, care) : await careForItemOrThrow(ctx, String(itemId))
+    const there = entry.zone ? clockIn(entry.zone, Date.now()) : { date: normYmd(date), time }
+    const ymd = there.date
     const item = await viewGet(base, wire.itemKey(String(itemId)))
     if (!item || item.deleted) throw new Error('no such item')
-    const { slot, adhoc } = decideDid({ item, date: ymd, time, logs: await readLogRows(base, ymd) })
-    const row = { status: 'done', at: Date.now(), by: pubkeyHex(ctx) }
-    if (adhoc) row.adhoc = true
-    await putCare(ctx, groupId, wire.logKey(ymd, item.itemId, slot), row)
-    await refreshShares(ctx, [ymd, currentYmd()])
-    return { ok: true, slot, adhoc }
+    const { slot, adhoc } = decideDid({ item, date: ymd, time: there.time, logs: await readLogRows(base, ymd) })
+    const key = wire.logKey(ymd, item.itemId, slot)
+    const { personOf } = await readPeople(ctx, entry, null)
+    await putDone(ctx, groupId, key, await viewGet(base, key), { by: pubkeyHex(ctx), at: Date.now(), ...(adhoc ? { adhoc: true } : {}) }, personOf)
+    await refreshShares(ctx, [ymd])
+    return { ok: true, date: ymd, slot, adhoc }
   },
 
-  // The last `days` days of one item's entries, newest first.
+  // The last `days` days of one item's entries, newest first, with `marks` and
+  // `twice` as in today:get. A pill or task nobody marked within an hour is in it
+  // with status null.
   //   date  the screen's local date (yyyymmdd), the last day included
-  'item:history': async ({ itemId, date, days = 14, care } = {}, ctx) => {
-    const ymd = normYmd(date)
-    if (!ymd) throw new Error('date must be yyyymmdd')
-    const { base } = await requireCare(ctx, care)
+  //   tz    the screen's UTC offset (Date#getTimezoneOffset)
+  'item:history': async ({ itemId, date, tz, days = 14, care } = {}, ctx) => {
+    if (!normYmd(date)) throw new Error('date must be yyyymmdd')
+    const { base, entry } = await requireCare(ctx, care)
+    const ymd = entry.zone ? todayIn(entry.zone) : normYmd(date)
     const n = Math.max(1, Math.min(60, Number(days) || 14))
+    const item = await viewGet(base, wire.itemKey(String(itemId)))
+    const { marks, rows } = await readMarks(ctx, entry, item ? [item] : [], ymd, n)
     const out = []
-    for await (const { key, value } of base.view.createReadStream(wire.logRange(addDays(ymd, -(n - 1)), ymd))) {
-      const k = wire.parseLogKey(key)
-      if (!k || k.itemId !== String(itemId) || !value || value.deleted === true || !value.status) continue
-      out.push({ date: k.date, slot: k.slot, status: value.status, at: Number.isFinite(value.at) ? value.at : null, adhoc: value.adhoc === true })
+    for (let i = 0; i < n; i++) {
+      const day = addDays(ymd, -i)
+      for (const [key, value] of Object.entries(rows[day] || {})) {
+        const k = wire.parseLogKey(key)
+        if (k.itemId !== String(itemId)) continue
+        out.push({ date: day, slot: k.slot, status: value.status, at: Number.isFinite(value.at) ? value.at : null, adhoc: value.adhoc === true, ...marks(key) })
+      }
+      for (const o of item ? dayOccurrences([item], day, rows[day]) : []) {
+        const due = entry.zone || !Number.isFinite(tz) ? instantIn(entry.zone, day, o.time) : instantIn('UTC', day, o.time) + tz * 60000
+        if (isLate(o, due, Date.now())) out.push({ date: day, slot: o.slot, status: null, at: null, adhoc: false })
+      }
     }
     out.sort((a, b) => (a.date + a.slot < b.date + b.slot ? 1 : -1))
     return out
@@ -853,15 +999,18 @@ const methods = {
   // Items carry `care` (their profile id); `people` has each profile's voice,
   // kind and name, and `helped` marks the ones this phone helps. The top-level
   // voice, kind and name are the own profile's (or the first), as before.
+  // `zone` on a person: their times are on that clock (careProfiles.zoneFor).
+  // `twice`: pills of today and yesterday that two people gave, for the notice.
   'plan:get': async ({ from, days = 3 } = {}, ctx) => {
     const fromYmd = normYmd(from)
     if (!fromYmd) throw new Error('from must be yyyymmdd')
+    await keepMarks(ctx)
     const n = Math.max(1, Math.min(14, Number(days) || 3))
     const entries = await profiles.careEntries(ctx)
     const remind = await profiles.remindMap(ctx)
     const ownRow = await profiles.ownProfileRow(ctx)
     const ownVoice = ownRow ? (await prefFor(ctx, ownRow.profileId)).voice : DEFAULT_VOICE
-    const out = { items: [], status: {}, lastDone: {}, voice: ownVoice, kind: ownRow?.kind || 'self', name: '', people: {} }
+    const out = { items: [], status: {}, lastDone: {}, voice: ownVoice, kind: ownRow?.kind || 'self', name: '', people: {}, twice: [], active: (await profiles.activeEntry(ctx, entries))?.id || null }
     let first = true
     let ownSeen = false
     for (const e of entries) {
@@ -871,6 +1020,7 @@ const methods = {
       const profile = await viewGet(base, 'profile')
       const voice = e.own ? (await prefFor(ctx, e.id)).voice : DEFAULT_VOICE
       const person = { voice, kind: profile?.kind || e.kind || 'self', name: profile?.name || '', helped: !e.own }
+      if (e.zone) person.zone = e.zone
       out.people[e.id] = person
       if ((e.own && !ownSeen) || first) { out.kind = person.kind; out.name = person.name; out.voice = person.voice }
       if (e.own) ownSeen = true
@@ -889,6 +1039,11 @@ const methods = {
       for (const [ymd, rows] of Object.entries(await readLogDays(base, addDays(fromYmd, -1), addDays(fromYmd, n)))) {
         for (const [key, row] of Object.entries(rows)) out.status[key] = row.status
         Object.assign(out.status, answeredKeys(items, ymd, rows))
+      }
+      const { marks, twice } = await readMarks(ctx, e, items, e.zone ? todayIn(e.zone) : fromYmd, 2)
+      for (const key of Object.keys(twice)) {
+        const item = items.find((it) => it.itemId === wire.parseLogKey(key).itemId)
+        out.twice.push({ key, care: e.id, item: item.name, marks: marks(key).twice })
       }
     }
     return out
@@ -936,7 +1091,8 @@ const methods = {
     if (al) share.alerts = al
     share.link = encodeSeeLink({ bootstrap: g.bootstrap, encryptionKey: g.encryptionKey, groupId: g.groupId, groupKey: g.groupKey, owner: me, ts: now })
     await putPersonal(ctx, 'view', viewRowKey(care.row.profileId, g.groupId), signPersonal(ctx, share))
-    await refreshShare(ctx, care, share, [currentYmd()])
+    const zone = profiles.zoneFor(true, await profileOf(care))
+    await refreshShare(ctx, care, share, [todayIn(zone)], zone)
     return { shareId: g.groupId, link: share.link, scope, label: share.label }
   },
 
@@ -985,8 +1141,7 @@ const methods = {
   'share:refresh': async ({ date, tz } = {}, ctx) => {
     const ymd = normYmd(date)
     noteClock(ymd, tz)
-    const d = currentYmd()
-    return { shares: await refreshShares(ctx, [d, addDays(d, -1)]) }
+    return { shares: await refreshShares(ctx, [], 1) }
   },
 
   // --- connection: the relay switch ("Connect anywhere") ---------------------

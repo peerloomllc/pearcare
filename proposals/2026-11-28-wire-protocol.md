@@ -253,6 +253,22 @@ Keying the log by occurrence means two devices (or the owner and a helper)
 marking the same 8:00 pill write the same key and settle by last-writer-wins,
 with no duplicate.
 
+Amended 2026-12-29 (DECISIONS, three entries), all additive; versions before it
+store these fields and do not use them:
+- Every row on a care base, and an owner's rows on a view base, carry `after`:
+  the date of the row they were written over, 0 when there was none (section 5).
+- `log:` rows hold the marks of several people: the first in `at` and `origBy`
+  (or `by`), the others in `also: [{ by, at }]`. `undone: [{ by, at }]` lists the
+  marks taken back, also on a tombstone. At most 8 each. A device keeps its own
+  marks for two days as `local:mark:{log key}` and adds one back when the row
+  lost it without `undone` naming it (`src/marks.js`).
+- `item:` rows carry `since`: when their times or `active` last changed. A pill or
+  task without an answer an hour after its time is "Not marked", from then on.
+- `profile` carries `zone` ('Europe/London'): the clock the times are on
+  (`src/zone.js`). `share:meta` has a copy.
+- An owner device's own `member:` row has `displayName` on the record of someone
+  they look after, so helpers see who marked something.
+
 `itemId` is random (`ids` module). Dates are fixed-width so scans come back in
 order.
 
@@ -298,6 +314,10 @@ view base.
 
 **Care base:**
 
+- LWW, amended 2026-12-29: a row's place is the later of `updatedAt` and `after`
+  plus 1, at most 2100-01-01; the higher one counts, equal ones go by signature
+  (`src/careRow.js`). The reading device's clock plays no part. An owner's
+  `removed: true` counts over a row the member signed themselves.
 - `profile`: owner role only. LWW on `updatedAt`.
 - `member:{pubkey}`:
   - Adding, changing a role or setting `removed`: owner role only.
@@ -344,8 +364,8 @@ view base.
   An ended share admits nobody.
 
 All rows are canonical-JSON signed and checked in apply before the view is
-updated (`@peerloom/core` `records`). `updatedAt` more than 5 minutes in the
-future by the local clock is rejected.
+updated (`@peerloom/core` `records`). Until 2026-12-29 `updatedAt` more than 5
+minutes in the future by the local clock was rejected.
 
 ### 6. What a viewer sees (scope)
 

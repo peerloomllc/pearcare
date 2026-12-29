@@ -384,6 +384,8 @@ export function MyHelpCards ({ onChange, activeId }) {
 export function PeopleIHelp ({ onChange }) {
   const [list, refresh] = useMyHelp(onChange)
   const [leaving, setLeaving] = useState(null)
+  const [leaveBusy, setLeaveBusy] = useState(false)
+  const [leaveErr, setLeaveErr] = useState('')
   const helping = (list || []).filter((h) => h.state === 'helping')
   // Helping from another own device: this one reads only, so no Remind me too
   // and no Stop helping here (proposals/2026-12-04-helping-follows-your-devices.md).
@@ -396,8 +398,6 @@ export function PeopleIHelp ({ onChange }) {
     call('shell:reminders:sync', {}).catch(() => {})
     onChange && onChange()
   }
-  const [leaveBusy, setLeaveBusy] = useState(false)
-  const [leaveErr, setLeaveErr] = useState('')
   const leave = async () => {
     const h = leaving
     if (!h || leaveBusy) return

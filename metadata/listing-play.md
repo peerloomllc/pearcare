@@ -22,7 +22,7 @@ Care reminders in a voice you choose, for you, family, a child or a pet.
 ```
 Medicine and care reminders in a voice you choose, for yourself, someone you look after, a child or a pet.
 
-PearCare rings at the time you set, and you answer right from the reminder: Took it, Gave it, Done or Later. What you mark becomes a simple record of the day, so you never have to wonder whether a pill was taken.
+PearCare rings at the time you set, and you answer right from the reminder: Took it, Gave it, Done or Later. What you mark becomes a simple record of the day: what was marked, when and by whom.
 
 WHO IT IS FOR
 

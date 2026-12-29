@@ -306,10 +306,16 @@ function resyncRemindersSoon () {
   syncReminders(call).catch(() => {})
 }
 
+// The worklet cannot see which time zone this phone is in (src/zone.js).
+async function notePhone () {
+  try { await call('phone:note', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }) } catch {}
+}
+
 // Drain queued notification taps into the log, then move the reminder window on
 // (a drained "Took it" cancels that occurrence's reminders).
 function drainAndSync () {
-  drainTaps(call)
+  notePhone()
+    .then(() => drainTaps(call))
     .then((r) => { if (r?.marked) emitEvent('care:changed', { from: 'notification' }) })
     .catch(() => {})
     .finally(() => { syncReminders(call).catch(() => {}) })
@@ -618,6 +624,7 @@ export default function Shell () {
         case 'shell:reminders:later':
           return reply(id, await remindLater(call, args || {}))
         case 'shell:reminders:sync':
+          await notePhone()
           return reply(id, await syncReminders(call))
         case 'shell:reminders:pending': {
           const all = await Notifications.getAllScheduledNotificationsAsync()

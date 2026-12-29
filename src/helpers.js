@@ -44,6 +44,7 @@ const dw = require('./deviceWire')
 const { signAddWriter, mintRevokeWriter } = require('./admission')
 const { newEntityId } = require('@peerloom/core/ids')
 const wire = require('./careWire')
+const { putRow: putCare } = require('./careRow')
 const hw = require('./helpWire')
 const { encodeHelpLink, parseHelpLink, helpLinkExpired, toInviteKey } = require('./shareLink')
 const { putPersonal, getPersonal, listPersonal } = require('./deviceLink')
@@ -111,12 +112,6 @@ function signPersonal (ctx, value) {
 }
 function strip (row) { const { sig, pubkey, updatedAt, v, ...keep } = row; return keep }
 function stripCare (row) { const { sig, signer, updatedAt, v, ...keep } = row; return keep }
-async function putCare (ctx, groupId, key, value) {
-  const me = pubkeyHex(ctx)
-  const row = signValue({ ...value, v: wire.WIRE_VERSION, signer: me, updatedAt: Date.now() }, ctx.identity.secretKey)
-  await ctx.append(groupId, { type: 'put', key, value: row })
-  return row
-}
 
 // --- the request channel -------------------------------------------------------
 //

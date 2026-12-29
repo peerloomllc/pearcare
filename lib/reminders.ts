@@ -30,11 +30,14 @@ import { Platform, NativeModules, Linking } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import { planAlerts, setAlerts, countPending } from './followAlerts'
 import { followClock } from './taps'
+import { noticeTwice } from './twiceNotice'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const schedule = require('../src/schedule')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const voices = require('../src/voices')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { clockIn, instantIn } = require('../src/zone')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { planReminders, keepOpenTimes, parseReminderId, pendingState, AGAIN_MS, KEEP_OPEN_DAYS, KEEP_OPEN_ID } = require('../src/reminderPlan')
 
@@ -140,6 +143,7 @@ function contentFor (o: any, plan: any) {
   }
   const data: any = { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at, v: SET_VERSION }
   if (o.afterDoneMs > 0) data.afterDoneMs = o.afterDoneMs
+  if (o.zone) data.zone = o.zone
   return {
     title,
     body,
@@ -153,13 +157,14 @@ function contentFor (o: any, plan: any) {
 }
 
 // The occurrence a pending reminder belongs to, from the plan's item.
-function occurrenceOf (item: any, k: { occId: string, date: string, slot: string }, at: number) {
-  return { id: k.occId, date: k.date, itemId: item.itemId, slot: k.slot, at, type: item.type, name: item.name, moves: item.moves, care: item.care, afterDoneMs: schedule.afterDoneMs(item.schedule?.afterDone) || undefined }
+function occurrenceOf (item: any, k: { occId: string, date: string, slot: string }, at: number, plan: any) {
+  return { id: k.occId, zone: plan.people?.[item.care]?.zone, date: k.date, itemId: item.itemId, slot: k.slot, at, type: item.type, name: item.name, moves: item.moves, care: item.care, afterDoneMs: schedule.afterDoneMs(item.schedule?.afterDone) || undefined }
 }
 
 // `clock`: a wall-clock time, which on iPhone follows the phone to another time
 // zone (on Android CareZone moves them, plugins/with-android-care-taps.js).
-// Otherwise a fixed moment.
+// Otherwise a fixed moment, also for a person whose times are on the clock of a
+// zone of their own (`zone`, src/zone.js).
 function triggerFor (at: number, clock: boolean): any {
   if (Platform.OS === 'ios' && clock) {
     const d = new Date(at)
@@ -205,9 +210,8 @@ async function syncOnce (call: Call) {
     const last = Number.isFinite(item.lastDoneAt) ? item.lastDoneAt : lastDone[item.itemId]
     const dueAt = schedule.afterDoneDueAt(item, last)
     if (dueAt == null) { currentAfterDoneOcc.set(item.itemId, ''); continue }
-    const date = schedule.ymdOf(dueAt)
-    const slot = schedule.slotOf(schedule.hhmmOf(dueAt))
-    currentAfterDoneOcc.set(item.itemId, schedule.occurrenceId({ date, itemId: item.itemId, slot }))
+    const { date, time } = clockIn(plan.people?.[item.care]?.zone, dueAt)
+    currentAfterDoneOcc.set(item.itemId, schedule.occurrenceId({ date, itemId: item.itemId, slot: schedule.slotOf(time) }))
   }
   const staleAfterDone = (occId: string, itemId: string) =>
     !!(itemId && currentAfterDoneOcc.has(itemId) && occId !== currentAfterDoneOcc.get(itemId))
@@ -236,12 +240,13 @@ async function syncOnce (call: Call) {
       if (rearm && ringsAt > now) {
         const k = parseReminderId(id)
         const item = items.find((i: any) => i.itemId === k.itemId)
-        await Notifications.scheduleNotificationAsync({ identifier: id, content: contentFor(occurrenceOf(item, k, at), plan), trigger: triggerFor(ringsAt, false) }).catch(() => {})
+        await Notifications.scheduleNotificationAsync({ identifier: id, content: contentFor(occurrenceOf(item, k, at, plan), plan), trigger: triggerFor(ringsAt, false) }).catch(() => {})
       }
     }
   }
   const seeRoom = alerts ? alerts.length : await countPending()
-  const { occ, again } = planReminders(items, { now, days: WINDOW_DAYS, status, lastDone, limit: MAX_PENDING - KEEP_OPEN_DAYS - open.size - seeRoom })
+  const zones = Object.fromEntries(Object.entries(plan?.people || {}).map(([id, p]: any) => [id, p.zone]))
+  const { occ, again } = planReminders(items, { now, days: WINDOW_DAYS, status, lastDone, zones, limit: MAX_PENDING - KEEP_OPEN_DAYS - open.size - seeRoom })
   const wanted: { id: string, at: number, o: any }[] = [...occ.map((o: any) => ({ id: o.id, at: o.at, o })), ...again]
   const wantedIds = new Set(wanted.map((w) => w.id))
   for (const id of have.keys()) {
@@ -262,6 +267,8 @@ async function syncOnce (call: Call) {
     }
   } catch {}
 
+  await noticeTwice(plan, CHANNEL_ID).catch((e: any) => console.warn('[reminders] marked twice notice failed: ' + (e?.message ?? String(e))))
+
   let scheduled = 0
   let unchanged = 0
   let failed = 0
@@ -269,11 +276,11 @@ async function syncOnce (call: Call) {
     if (open.has(id)) continue // "Later" moved it
     const content = contentFor(o, plan)
     const was = have.get(id)?.content
-    const same = was && was.data?.v === SET_VERSION && was.data?.at === o.at && (was.data?.afterDoneMs || 0) === (o.afterDoneMs || 0) && was.title === content.title && was.body === content.body
+    const same = was && was.data?.v === SET_VERSION && was.data?.at === o.at && (was.data?.afterDoneMs || 0) === (o.afterDoneMs || 0) && (was.data?.zone || '') === (o.zone || '') && was.title === content.title && was.body === content.body
     if (same && !rearm) { unchanged++; continue }
     try {
       // The same id replaces the one that is set, with no gap in between.
-      await Notifications.scheduleNotificationAsync({ identifier: id, content, trigger: triggerFor(at, !o.afterDoneMs) })
+      await Notifications.scheduleNotificationAsync({ identifier: id, content, trigger: triggerFor(at, !o.afterDoneMs && !o.zone) })
       scheduled++
     } catch (e: any) {
       failed++
@@ -329,8 +336,8 @@ export async function remindLater (call: Call, o: { date: string, itemId: string
   const occ = schedule.occurrenceId(o)
   const at = Date.now() + LATER_MINUTES * 60 * 1000
   const laterId = 'later:' + occ
-  const plannedAt = /^\d{4}$/.test(o.slot) ? schedule.localInstant(o.date, schedule.timeOfSlot(o.slot)) : Date.now()
-  const content = contentFor(occurrenceOf(item, { occId: occ, date: o.date, slot: o.slot }, plannedAt), plan)
+  const plannedAt = /^\d{4}$/.test(o.slot) ? instantIn(plan.people?.[item.care]?.zone, o.date, schedule.timeOfSlot(o.slot)) : Date.now()
+  const content = contentFor(occurrenceOf(item, { occId: occ, date: o.date, slot: o.slot }, plannedAt, plan), plan)
   await Notifications.scheduleNotificationAsync({ identifier: laterId, content, trigger: triggerFor(at, false) })
   // The second ring moves with it.
   if (item.type === 'pill') await Notifications.scheduleNotificationAsync({ identifier: 'again:' + occ, content, trigger: triggerFor(at + AGAIN_MS, false) })

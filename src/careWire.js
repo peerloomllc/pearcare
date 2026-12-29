@@ -28,7 +28,7 @@
 // base, because its first writer was not carried over.
 //
 // Every row carries `v: 1`, `signer` (the hex pubkey of the device that signed
-// it) and `sig`, and is checked with verifyValueWithSigner(row, 'signer'). The
+// it), `updatedAt`, `after` (src/careRow.js) and `sig`, and is checked with verifyValueWithSigner(row, 'signer'). The
 // spec's member row already uses `pubkey` for the member itself, which is not
 // always the signer (an owner writes a helper's row), so the signer gets its own
 // field on every row kind. For item: and log: rows `by` must equal `signer`.
@@ -43,9 +43,7 @@
 const { verifyValueWithSigner } = require('@peerloom/core/records')
 const { applyViewOp, META_KEY } = require('./viewWire')
 const { MOVED_KEY, validMovedShape } = require('./moveWire')
-
-const FUTURE_TS_TOLERANCE_MS = 5 * 60 * 1000
-const WIRE_VERSION = 1
+const { WIRE_VERSION, isLater } = require('./careRow')
 
 const ROLES = ['owner', 'helper']
 const ITEM_TYPES = ['pill', 'move', 'eat', 'check']
@@ -77,9 +75,10 @@ function roleOf (memberRow) {
   return ROLES.includes(memberRow.role) ? memberRow.role : null
 }
 
-// Last-writer-wins on updatedAt with a deterministic tie-break on the signature,
-// so every peer converges on the same value. A tombstone is just another value,
-// so a later non-deleted write un-deletes (the suite rule).
+// Of two rows at one key the later one counts (isLater, src/careRow.js), so every
+// peer converges on the same value. A tombstone is just another value, so a later
+// non-deleted write un-deletes (the suite rule).
+
 // The about row's numbers (proposals/2026-11-30-check-about-row.md): weight
 // up to 1000 kg (pets too, a hamster to a horse), height up to 300 cm, each
 // optional. Other fields are left alone, as in the other rows.
@@ -90,20 +89,14 @@ function validAbout (v) {
   return true
 }
 
-function lwwAccepts (incoming, existing) {
-  if (!existing || typeof existing.updatedAt !== 'number') return true
-  if (incoming.updatedAt < existing.updatedAt) return false
-  if (incoming.updatedAt === existing.updatedAt && String(incoming.sig) <= String(existing.sig)) return false
-  return true
-}
-
-// Checks every row kind shares: shape, version, clock and signature.
-function baseChecks (incoming, now) {
+// Checks every row kind shares: shape, version, dates and signature. Never this
+// phone's own clock: every phone has to give the same answer.
+function baseChecks (incoming) {
   if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return false
   if (incoming.v !== WIRE_VERSION) return false
   if (!isHex64(incoming.signer)) return false
   if (typeof incoming.updatedAt !== 'number' || !Number.isFinite(incoming.updatedAt)) return false
-  if (incoming.updatedAt > now + FUTURE_TS_TOLERANCE_MS) return false
+  if (incoming.after !== undefined && !Number.isFinite(incoming.after)) return false
   return verifyValueWithSigner(incoming, 'signer')
 }
 
@@ -132,14 +125,13 @@ function validSchedule (s) {
 //   key       the Hyperbee key being written
 //   incoming  the signed row
 //   existing  the row already stored at that key (or undefined)
-//   ctx       { signerMember, anyMember, now }
+//   ctx       { signerMember, anyMember }
 //             signerMember: the current member row of incoming.signer (or undefined)
 //             anyMember:    true if the view already holds at least one member row
 // Returns 'accept' or 'reject'.
 function careDecision (key, incoming, existing, ctx = {}) {
-  const now = typeof ctx.now === 'number' ? ctx.now : Date.now()
   if (typeof key !== 'string') return 'reject'
-  if (!baseChecks(incoming, now)) return 'reject'
+  if (!baseChecks(incoming)) return 'reject'
   const signer = incoming.signer
   const role = roleOf(ctx.signerMember)
 
@@ -152,9 +144,13 @@ function careDecision (key, incoming, existing, ctx = {}) {
     // Bootstrap: no members yet. The creating device writes its own owner row.
     if (!ctx.anyMember) {
       if (pk !== signer || incoming.role !== 'owner' || incoming.addedBy !== signer) return 'reject'
-      return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+      return isLater(incoming, existing) ? 'accept' : 'reject'
     }
-    if (role === 'owner') return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    if (role === 'owner') {
+      // Removing a member counts over anything they changed on their own row.
+      if (incoming.removed === true && existing && existing.signer === pk && roleOf(existing) !== 'owner') return 'accept'
+      return isLater(incoming, existing) ? 'accept' : 'reject'
+    }
     // A member that is not an owner may change only displayName on its own row.
     if (role && pk === signer && existing) {
       if (incoming.role !== existing.role) return 'reject'
@@ -166,7 +162,7 @@ function careDecision (key, incoming, existing, ctx = {}) {
       // Nor change `via` (a helper's other device, proposals/2026-12-04-helper-
       // linked-device-writes.md): the owner removes such a device by it.
       if (incoming.via !== existing.via) return 'reject'
-      return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+      return isLater(incoming, existing) ? 'accept' : 'reject'
     }
     return 'reject'
   }
@@ -177,13 +173,13 @@ function careDecision (key, incoming, existing, ctx = {}) {
     if (typeof incoming.name !== 'string' || incoming.name.length > 80) return 'reject'
     // A child's stage (added 2026-11-30, proposals/2026-11-30-child-profile.md).
     if (incoming.stage !== undefined && !PROFILE_STAGES.includes(incoming.stage)) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   if (key === MOVED_KEY) {
     if (role !== 'owner') return 'reject'
     if (!validMovedShape(incoming)) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   if ((key.startsWith('item:') || key.startsWith('log:')) && incoming.origBy !== undefined && !isHex64(incoming.origBy)) return 'reject'
@@ -197,7 +193,7 @@ function careDecision (key, incoming, existing, ctx = {}) {
       if (typeof incoming.name !== 'string' || !incoming.name || incoming.name.length > 120) return 'reject'
       if (!validSchedule(incoming.schedule)) return 'reject'
     }
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   if (key.startsWith('log:')) {
@@ -205,13 +201,13 @@ function careDecision (key, incoming, existing, ctx = {}) {
     if (incoming.by !== signer) return 'reject'
     if (!parseLogKey(key)) return 'reject'
     if (incoming.deleted !== true && !LOG_STATUSES.includes(incoming.status)) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   if (key === 'about') {
     if (!role) return 'reject'
     if (incoming.deleted !== true && !validAbout(incoming)) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   return 'reject'
@@ -268,5 +264,4 @@ module.exports = {
   AFTER_DONE_LIMITS,
   validAfterDone,
   WIRE_VERSION,
-  FUTURE_TS_TOLERANCE_MS,
 }

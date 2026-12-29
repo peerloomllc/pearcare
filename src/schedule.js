@@ -14,7 +14,11 @@
 //
 // A schedule is { times: ['08:00', '20:00'], days?: [1..7] } in the profile's
 // local time, days being ISO weekdays (1 = Monday). An occurrence's slot is its
-// time without the colon ('0800'), which is how log rows are keyed.
+// time without the colon ('0800'), which is how log rows are keyed. A profile
+// whose person lives in another time zone than this phone has a `zone`
+// (src/zone.js); its dates and times are that zone's.
+
+const { clockIn, instantIn } = require('./zone')
 
 const MS_DAY = 86400000
 const AFTER_DONE_MS = { minutes: 60 * 1000, hours: 60 * 60 * 1000, days: MS_DAY, weeks: 7 * MS_DAY }
@@ -160,6 +164,16 @@ function occurrencesOnDate (items, ymd) {
   return out.sort(byTime)
 }
 
+// Since when an item has the times it has now. `since` is written when they
+// change; versions before 2026-12-29 leave it out, and then the last change of
+// any kind is the earliest that is certain.
+const plannedSince = (item) => [item.since, item.updatedAt].find((x) => Number.isFinite(x) && x > 0) || 0
+
+// Nobody answered: a pill or task an hour or more past its time.
+//   due  the moment of its time
+const LATE_MS = 60 * 60 * 1000
+const isLate = (o, due, now) => !o.status && !o.afterDone && (o.type === 'pill' || o.type === 'check') && due + LATE_MS <= now && due >= (o.since || 0)
+
 // The planned part of one day with its answers, as Today lists it.
 //   logs  { 'log:{date}:{itemId}:{slot}': row } for that date
 // An answer belongs to its planned time. When the times changed after a dose was
@@ -168,7 +182,9 @@ function occurrencesOnDate (items, ymd) {
 // the same dose is not asked for twice. A skipped one is listed too but counts
 // for nothing. Entries noted as they happen (`adhoc`) are not answers to a
 // planned time: src/didIt.js lists those.
-// Returns occurrences with `status` (null when open) and `log` (their row).
+// Returns occurrences with `status` (null when open) and `log` (their row). A
+// planned one has `since`: from when these times are known to be the plan, so a
+// time that had passed when they were set does not count as missed (isLate).
 function dayOccurrences (items, ymd, logs = {}) {
   const out = []
   for (const item of items || []) {
@@ -176,6 +192,8 @@ function dayOccurrences (items, ymd, logs = {}) {
     const prefix = 'log:' + ymd + ':' + item.itemId + ':'
     const planned = occurrencesOnDate([item], ymd).map((o) => {
       const row = logs[prefix + o.slot]
+      const known = plannedSince(item)
+      if (known) o.since = known
       return row && row.deleted !== true && row.status ? { ...o, status: row.status, log: row } : { ...o, status: null }
     })
     const slots = new Set(planned.map((o) => o.slot))
@@ -215,11 +233,7 @@ function answeredKeys (items, ymd, logs = {}) {
 }
 
 // The moment (ms) a wall-clock time on a date happens in the phone's timezone.
-function localInstant (ymd, time) {
-  const p = parseYmd(ymd)
-  const [h, min] = String(time).split(':').map(Number)
-  return new Date(p.y, p.m - 1, p.d, h, min, 0, 0).getTime()
-}
+const localInstant = (ymd, time) => instantIn(null, ymd, time)
 
 // The occurrence id used as the notification identifier, so a reminder can be
 // cancelled by the occurrence it belongs to.
@@ -233,6 +247,8 @@ const occurrenceId = (o) => 'occ:' + o.date + ':' + o.itemId + ':' + o.slot
 //                 0 returns none
 //   opts.status   { [logKey]: 'done'|'skipped' } occurrences already answered
 //   opts.lastDone { [itemId]: ms } latest completion timestamp for afterDone items
+//   opts.zones    { [care]: zone } profiles with a clock of their own; their
+//                 occurrences carry `zone`
 // Returns [{ ...occurrence, at, id }] sorted by time, all strictly after now.
 function planWindow (items, opts = {}) {
   const now = typeof opts.now === 'number' ? opts.now : Date.now()
@@ -240,15 +256,20 @@ function planWindow (items, opts = {}) {
   const limit = Number.isInteger(opts.limit) && opts.limit >= 0 ? opts.limit : 60
   const status = opts.status || {}
   const lastDone = opts.lastDone || {}
-  const today = ymdOf(now)
+  const zoneOf = (item) => (opts.zones && item && opts.zones[item.care]) || null
   const fixed = []
-  for (let i = 0; i < days; i++) {
-    const ymd = addDays(today, i)
-    for (const o of occurrencesOnDate(items, ymd)) {
-      const at = localInstant(ymd, o.time)
-      if (at <= now) continue
-      if (status['log:' + o.date + ':' + o.itemId + ':' + o.slot]) continue
-      fixed.push({ ...o, at, id: occurrenceId(o) })
+  for (const zone of new Set((items || []).map(zoneOf))) {
+    const own = items.filter((item) => zoneOf(item) === zone)
+    const today = clockIn(zone, now).date
+    for (let i = 0; i < days; i++) {
+      const ymd = addDays(today, i)
+      for (const o of occurrencesOnDate(own, ymd)) {
+        const at = instantIn(zone, ymd, o.time)
+        if (at <= now) continue
+        if (status['log:' + o.date + ':' + o.itemId + ':' + o.slot]) continue
+        if (zone) o.zone = zone
+        fixed.push({ ...o, at, id: occurrenceId(o) })
+      }
     }
   }
   const rolling = []
@@ -257,8 +278,8 @@ function planWindow (items, opts = {}) {
     const last = Number.isFinite(item.lastDoneAt) ? item.lastDoneAt : lastDone[item.itemId]
     const dueAt = afterDoneDueAt(item, last)
     if (dueAt == null || dueAt <= now) continue
-    const date = ymdOf(dueAt)
-    const time = hhmmOf(dueAt)
+    const zone = zoneOf(item)
+    const { date, time } = clockIn(zone, dueAt)
     const slot = slotOf(time)
     const o = {
       itemId: item.itemId,
@@ -273,6 +294,7 @@ function planWindow (items, opts = {}) {
     }
     if (Array.isArray(item.moves) && item.moves.length) o.moves = item.moves
     if (typeof item.care === 'string' && item.care) o.care = item.care
+    if (zone) o.zone = zone
     o.id = occurrenceId(o)
     rolling.push(o)
   }
@@ -295,6 +317,8 @@ module.exports = {
   timeOfSlot,
   occurrencesOnDate,
   dayOccurrences,
+  plannedSince,
+  isLate,
   answeredKeys,
   localInstant,
   occurrenceId,
