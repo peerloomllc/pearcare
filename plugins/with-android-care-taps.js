@@ -17,6 +17,9 @@
 //     id 'later:' + occurrence id) through expo's scheduling delegate, which uses
 //     an exact alarm when the app may;
 //   - "Took it": cancel any pending 'later:' repeat for that occurrence.
+// An unanswered pill rings once more ('again:' + occurrence id, set by
+// lib/reminders.ts): "Took it" cancels that one and "Later" moves it to half an
+// hour after the repeat. When it rings, the earlier one leaves the screen.
 // It does NOT pass these taps on to expo, so the JS listener never sees them and
 // each tap has one owner. JS drains the queue (CareTaps.read / CareTaps.ack) on
 // start, on every app open and on the CareTapsChanged event the module sends
@@ -29,12 +32,16 @@
 // Time zone changes (TODO audit 2026-11-30): reminders are fixed instants, so
 // after travel an 8:00 pill would ring at the old zone's 8:00 until PearCare is
 // opened. The same receiver also takes android.intent.action.TIMEZONE_CHANGED
-// (allowed for manifest receivers) and moves every pending 'occ:' reminder and
-// the 'keep:open' notice to the same clock time in the new zone (CareZone). One
+// (allowed for manifest receivers) and moves every pending 'occ:' and 'again:'
+// reminder and the 'keep:open' notices to the same clock time in the new zone (CareZone). One
 // that lands in the past is dropped, as the JS sync would. 'later:' repeats and
 // 'see:' viewer alerts keep their instant. The zone the reminders were made in
 // is kept in SharedPreferences: written on every schedule, on an app update and
 // after each move.
+//
+// Phone off (audit 2026-12-29): expo's own receiver drops every reminder that
+// came due while the phone was off. This one runs first at start (its priority is
+// higher) and shows the pills from the last six hours that nobody answered.
 //
 // Debug builds only: a file files/debug-later-ms (written with `adb shell run-as`)
 // shortens "Later" for testing. Release builds are not debuggable and always use
@@ -50,10 +57,30 @@ const SERVICE_KT = (pkg) => `package ${pkg}
 
 import android.content.Context
 import android.content.Intent
+import expo.modules.notifications.notifications.model.Notification
 import expo.modules.notifications.service.NotificationsService
 
 ${HEADER}
 class PearCareNotificationsService : NotificationsService() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == "android.intent.action.QUICKBOOT_POWERON") {
+            // Read before returning: expo's receiver comes next and drops them.
+            try {
+                for (missed in CareTaps.missed(getSchedulingDelegate(context).getAllScheduledNotifications())) NotificationsService.receive(context, Notification(missed))
+            } catch (e: Throwable) { android.util.Log.w("PearCare", "missed reminders failed: " + e.message) }
+            return
+        }
+        super.onReceive(context, intent)
+    }
+
+    override fun onReceiveNotification(context: Context, intent: Intent) {
+        try {
+            val id = intent.getParcelableExtra<Notification>(NotificationsService.NOTIFICATION_KEY)?.notificationRequest?.identifier
+            if (id != null && id.startsWith("again:")) getPresentationDelegate(context).dismissNotifications(CareTaps.idsOf(id.removePrefix("again:")) - id)
+        } catch (e: Throwable) {}
+        super.onReceiveNotification(context, intent)
+    }
+
     override fun handleIntent(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_TIMEZONE_CHANGED -> {
@@ -111,12 +138,31 @@ ${HEADER}
 object CareTaps {
     private const val FILE = "pearcare-taps.jsonl"
     private const val LATER_MS = 10L * 60L * 1000L
+    // The same as AGAIN_MINUTES in src/reminderPlan.js.
+    private const val AGAIN_MS = 30L * 60L * 1000L
+    private const val MISSED_MS = 6L * 60L * 60L * 1000L
     private val lock = Any()
 
     // Set by CareTapsModule while JS is alive, so a tap can wake the drain.
     @Volatile var onChanged: (() -> Unit)? = null
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
+
+    // Every reminder one dose can have.
+    fun idsOf(occ: String) = listOf(occ, "later:" + occ, "again:" + occ)
+
+    // The pills that came due while the phone was off, one reminder each.
+    fun missed(scheduled: Collection<NotificationRequest>): List<NotificationRequest> {
+        val now = System.currentTimeMillis()
+        val out = LinkedHashMap<String, NotificationRequest>()
+        for (req in scheduled) {
+            val occ = req.content.body?.optString("occ", "") ?: continue
+            if (!occ.startsWith("occ:") || req.content.body?.optString("type", "") != "pill") continue
+            val at = (req.trigger as? DateTrigger)?.timestamp ?: continue
+            if (at <= now && at > now - MISSED_MS) out[occ] = NotificationRequest(occ, req.content, req.trigger)
+        }
+        return out.values.toList()
+    }
 
     fun handle(ctx: Context, response: NotificationResponse, presentation: PresentationDelegate, scheduling: SchedulingDelegate): Boolean {
         val action = response.actionIdentifier
@@ -138,14 +184,18 @@ object CareTaps {
             .put("tapAt", now)
         append(ctx, entry)
 
-        try { presentation.dismissNotifications(listOf(request.identifier)) } catch (e: Throwable) { Log.w("PearCare", "dismiss failed: " + e.message) }
+        try { presentation.dismissNotifications(idsOf(occ)) } catch (e: Throwable) { Log.w("PearCare", "dismiss failed: " + e.message) }
 
         val laterId = "later:" + occ
+        val againId = "again:" + occ
+        val pill = body.optString("type", "") == "pill"
         val channel = (request.trigger as? ChannelAwareTrigger)?.channelId ?: "reminders"
         if (action == "later") {
-            scheduling.scheduleNotification(NotificationRequest(laterId, request.content, DateTrigger(channel, now + laterDelay(ctx))))
+            val at = now + laterDelay(ctx)
+            scheduling.scheduleNotification(NotificationRequest(laterId, request.content, DateTrigger(channel, at)))
+            if (pill) scheduling.scheduleNotification(NotificationRequest(againId, request.content, DateTrigger(channel, at + AGAIN_MS)))
         } else {
-            try { scheduling.removeScheduledNotifications(listOf(laterId)) } catch (e: Throwable) {}
+            try { scheduling.removeScheduledNotifications(listOf(laterId, againId)) } catch (e: Throwable) {}
             val afterDoneMs = body.optLong("afterDoneMs", 0L)
             val itemId = body.optString("itemId", "")
             if (afterDoneMs > 0L && itemId.isNotEmpty()) {
@@ -169,6 +219,7 @@ object CareTaps {
                         .setCategoryId(prev.categoryId)
                         .build()
                     scheduling.scheduleNotification(NotificationRequest(nextOcc, nextContent, DateTrigger(channel, nextAt)))
+                    if (pill) scheduling.scheduleNotification(NotificationRequest("again:" + nextOcc, nextContent, DateTrigger(channel, nextAt + AGAIN_MS)))
                 } catch (e: Throwable) {
                     Log.w("PearCare", "next afterDone schedule failed: " + e.message)
                 }
@@ -259,7 +310,7 @@ object CareZone {
         return b.timeInMillis
     }
 
-    private fun follows(id: String) = id.startsWith("occ:") || id == "keep:open"
+    private fun follows(id: String) = id.startsWith("occ:") || id.startsWith("again:") || id.startsWith("keep:open")
 
     fun follow(ctx: Context, scheduling: SchedulingDelegate) {
         synchronized(lock) {
@@ -382,6 +433,8 @@ function withReceiver (config) {
           action: [{ $: { 'android:name': 'expo.modules.notifications.NOTIFICATION_EVENT' } }],
         }, {
           action: [
+            { $: { 'android:name': 'android.intent.action.BOOT_COMPLETED' } },
+            { $: { 'android:name': 'android.intent.action.QUICKBOOT_POWERON' } },
             { $: { 'android:name': 'android.intent.action.TIMEZONE_CHANGED' } },
             { $: { 'android:name': 'android.intent.action.MY_PACKAGE_REPLACED' } },
           ],

@@ -40,11 +40,17 @@ Slice 1 (one person, one phone, no sharing UI):
   `donation:status|dismiss`. Item and log methods take an optional `care`
   (profile id); without it they act on the profile the app shows.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
+  `dayOccurrences` is one day with its answers: a dose taken before its time was
+  changed stays listed and counts for the nearest open new time.
 - `src/voices.js` - PLACEHOLDER voice lines (Tim writes the real ones).
-- `lib/reminders.ts` - rolling window of one-shot notifications (Android 14
-  days / 400, iOS 3 days / 60 for its 64 limit). On Android a time zone change
-  moves pending reminders to the same clock time natively, app closed or not
-  (`CareZone` in `plugins/with-android-care-taps.js`).
+- `lib/reminders.ts` - rolling window of one-shot notifications, up to 14 days
+  (at most 400 on Android, 60 on iOS for its 64 limit). What to set is decided in
+  `src/reminderPlan.js` (pure): each dose, one second ring 30 minutes later for an
+  unanswered pill (`again:`) and a daily "Open PearCare" for a week after the last
+  one (`keep:open`). The first sync after a start, or after the alarms permission
+  changed, hands every reminder to Android again. Reminders follow the phone's
+  clock time after travel: calendar triggers on iOS, `CareZone` in
+  `plugins/with-android-care-taps.js` on Android, app closed or not.
 - "Took it" / "Later" are handled natively, with or without app code running:
   `plugins/with-android-care-taps.js` (a `NotificationsService` subclass that
   expo-notifications picks first, plus the `CareTaps` module) and
@@ -52,7 +58,8 @@ Slice 1 (one person, one phone, no sharing UI):
   queues each tap in a file, dismisses the notification and schedules "Later"
   itself; `lib/taps.ts` drains the queue into `log:` rows on start, on every
   open and on a `CareTapsChanged` event (decision logic `src/tapQueue.js`).
-  JS never listens for notification responses. Debug builds only: a file
+  JS never listens for notification responses. On Android the same receiver shows
+  pills missed in the last 6 hours when the phone starts. Debug builds only: a file
   `files/debug-later-ms` (via `adb shell run-as`) shortens "Later" for tests.
 - `plugins/with-android-exact-alarm.js` - `ExactAlarm` native module
   (`canSchedule`, `openSettings`). SCHEDULE_EXACT_ALARM is requested in setup;

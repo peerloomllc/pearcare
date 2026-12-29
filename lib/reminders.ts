@@ -1,43 +1,53 @@
 // Shell-side reminder scheduling (wire protocol section 7, spikes/reminders).
 //
 // The worklet holds the plan; this file turns it into OS one-shot notifications.
-// It keeps a ROLLING WINDOW of occurrences. iOS keeps only the next 64 pending
-// notifications per app, so there it is 3 days and at most 60; Android allows
-// about 500 alarms per app, so there it is 14 days and at most 400. It runs again
-// after every plan or log change and on every app open, so the window keeps
-// moving forward. Native Took it / Later never run this code, so someone who
-// only answers from notifications would run out: a last 'keep:open'
-// notification, just after the last scheduled reminder, asks them to open
-// PearCare (audit 2026-11-30). Each run changes only what differs, so a pending
-// reminder is never cancelled and scheduled again (a late Android alarm would
-// otherwise be lost).
+// It keeps a ROLLING WINDOW of up to 14 days. iOS keeps only the next 64 pending
+// notifications per app, so there it is at most 60 in all, which is 14 days for
+// two pills a day and about 3 for many; Android allows about 500 alarms per app,
+// so there it is at most 400. What to set is decided in src/reminderPlan.js
+// (pure, tested). It runs again after every plan or log change and on every app
+// open, so the window keeps moving forward. Native Took it / Later never run this
+// code, so someone who only answers from notifications would run out: after the
+// last scheduled reminder a 'keep:open' notice asks them to open PearCare, once
+// a day for a week (audit 2026-11-30 and 2026-12-29).
+//
+// Each run changes only what differs, except the first one after PearCare
+// starts, and one after the "Alarms and reminders" permission changed: Android
+// drops the alarms on a force stop or when that permission goes, while
+// expo-notifications still lists them. Those runs hand every reminder over again.
 //
 // Every occurrence's notification id is 'occ:{yyyymmdd}:{itemId}:{slot}', so it
 // can be cancelled by the occurrence it belongs to. A "Later" repeat is
-// 'later:' + that id. Viewer alerts for people this phone follows are 'see:'
-// ids, scheduled by lib/followAlerts.ts at the start of each sync; they count
-// toward the same 60.
+// 'later:' + that id, the second ring of an unanswered pill 'again:' + it.
+// Viewer alerts for people this phone follows are 'see:' ids (lib/followAlerts.ts);
+// they count toward the same 60.
 //
 // "Took it" and "Later" are handled natively, with or without app code running
 // (plugins/with-android-care-taps.js, modules/care-taps); lib/taps.ts drains the
 // taps into log: rows. Nothing here listens for notification responses.
 
-import { Platform, NativeModules } from 'react-native'
+import { Platform, NativeModules, Linking } from 'react-native'
 import * as Notifications from 'expo-notifications'
-import { syncFollowAlerts } from './followAlerts'
+import { planAlerts, setAlerts, countPending } from './followAlerts'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const schedule = require('../src/schedule')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const voices = require('../src/voices')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { MAX_ALERTS } = require('../src/followAlerts')
+const { planReminders, keepOpenTimes, parseReminderId, pendingState, AGAIN_MS, KEEP_OPEN_DAYS, KEEP_OPEN_ID } = require('../src/reminderPlan')
 
 export const CHANNEL_ID = 'reminders'
-const WINDOW_DAYS = Platform.OS === 'android' ? 14 : 3
+const WINDOW_DAYS = 14
 const MAX_PENDING = Platform.OS === 'android' ? 400 : 60
-const KEEP_OPEN_ID = 'keep:open'
+// How a reminder is set. Raise it when that changes, so an update sets the
+// pending ones again.
+const SET_VERSION = 2
 const KEEP_OPEN_TEXT = 'Open PearCare so your reminders keep coming.'
+
+// plugins/with-android-exact-alarm.js: the alarms permission and the phone's
+// settings pages for it and for notifications.
+const ExactAlarm = Platform.OS === 'android' ? NativeModules.ExactAlarm : null
 
 type Call = (method: string, args?: any) => Promise<any>
 
@@ -70,17 +80,37 @@ export async function notificationsGranted (): Promise<boolean> {
   try { return (await Notifications.getPermissionsAsync()).status === 'granted' } catch { return false }
 }
 
-export async function requestNotifications (): Promise<boolean> {
+// `quiet`: the Reminders channel was set to silent or turned off on its own
+// (Android, a long press on a reminder), so reminders do not ring.
+export async function notificationsStatus (): Promise<{ granted: boolean, quiet: boolean }> {
+  const granted = await notificationsGranted()
+  if (!granted || Platform.OS !== 'android') return { granted, quiet: false }
+  const ch = await Notifications.getNotificationChannelAsync(CHANNEL_ID).catch(() => null)
+  return { granted, quiet: !!ch && ch.importance <= Notifications.AndroidImportance.LOW }
+}
+
+// `blocked`: refused before, so the phone does not ask again and only its
+// settings can turn notifications on.
+export async function requestNotifications (): Promise<{ granted: boolean, blocked: boolean }> {
   await setupNotifications()
   try {
-    let st = (await Notifications.getPermissionsAsync()).status
-    if (st !== 'granted') st = (await Notifications.requestPermissionsAsync()).status
-    return st === 'granted'
-  } catch { return false }
+    const cur = await Notifications.getPermissionsAsync()
+    if (cur.status === 'granted') return { granted: true, blocked: false }
+    if (!cur.canAskAgain) return { granted: false, blocked: true }
+    return { granted: (await Notifications.requestPermissionsAsync()).status === 'granted', blocked: false }
+  } catch { return { granted: false, blocked: false } }
+}
+
+// PearCare's notification page in the phone's settings; with `channel` the
+// Reminders channel's own page (Android).
+export async function openNotificationSettings (channel: boolean): Promise<void> {
+  if (ExactAlarm) {
+    try { if (await ExactAlarm.openNotifications(channel ? CHANNEL_ID : null)) return } catch {}
+  }
+  await Linking.openSettings()
 }
 
 // Exact alarms (Android 12+). Everywhere else there is nothing to ask for.
-const ExactAlarm = Platform.OS === 'android' ? NativeModules.ExactAlarm : null
 export async function exactAlarmStatus (): Promise<{ applies: boolean, allowed: boolean }> {
   if (!ExactAlarm || (Platform.Version as number) < 31) return { applies: false, allowed: true }
   try { return { applies: true, allowed: !!(await ExactAlarm.canSchedule()) } } catch { return { applies: true, allowed: false } }
@@ -103,7 +133,7 @@ function contentFor (o: any, plan: any) {
     body = voices.lineFor({ kind: who.kind, type: o.type, voice: who.voice, vars: { pill: o.name, person: who.name, moves: o.moves }, seed: o.id })
     title = o.type === 'pill' ? o.name : (voices.TITLES[o.type] || 'Reminder')
   }
-  const data: any = { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at }
+  const data: any = { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at, v: SET_VERSION }
   if (o.afterDoneMs > 0) data.afterDoneMs = o.afterDoneMs
   return {
     title,
@@ -111,12 +141,34 @@ function contentFor (o: any, plan: any) {
     sound: 'default',
     categoryIdentifier: o.type === 'pill' ? (who.kind && who.kind !== 'self' ? 'give' : 'pill') : 'nudge',
     data,
+    // iPhone: a pill comes through Focus, Sleep and the Scheduled Summary
+    // (needs the time-sensitive entitlement in app.json).
+    ...(Platform.OS === 'ios' && o.type === 'pill' ? { interruptionLevel: 'timeSensitive' as const } : {}),
   }
+}
+
+// The occurrence a pending reminder belongs to, from the plan's item.
+function occurrenceOf (item: any, k: { occId: string, date: string, slot: string }, at: number) {
+  return { id: k.occId, date: k.date, itemId: item.itemId, slot: k.slot, at, type: item.type, name: item.name, moves: item.moves, care: item.care, afterDoneMs: schedule.afterDoneMs(item.schedule?.afterDone) || undefined }
+}
+
+// `clock`: a wall-clock time, which on iPhone follows the phone to another time
+// zone (on Android CareZone moves them, plugins/with-android-care-taps.js).
+// Otherwise a fixed moment.
+function triggerFor (at: number, clock: boolean): any {
+  if (Platform.OS === 'ios' && clock) {
+    const d = new Date(at)
+    return { type: Notifications.SchedulableTriggerInputTypes.CALENDAR, repeats: false, year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds() }
+  }
+  return { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID }
 }
 
 // One sync at a time; a request that arrives mid-run is folded into one rerun.
 let _running: Promise<any> | null = null
 let _again = false
+// The "Alarms and reminders" permission when the reminders were last all handed
+// over; null until the first run after PearCare starts.
+let _exactSeen: boolean | null = null
 export function syncReminders (call: Call): Promise<any> {
   if (_running) { _again = true; return _running }
   _running = (async () => {
@@ -139,7 +191,6 @@ async function syncOnce (call: Call) {
   const status: Record<string, string> = plan?.status || {}
   const lastDone: Record<string, number> = plan?.lastDone || {}
   const answered = (occId: string) => !!status['log:' + occId.slice('occ:'.length)]
-  const activeItemIds = new Set((plan?.items || []).filter((i: any) => i && i.itemId && i.deleted !== true && i.active !== false).map((i: any) => i.itemId))
   // Current expected occurrence id for each active afterDone item (past or
   // future), so completing it early cancels stale 'later:' snoozes and
   // dismisses any delivered notification from the prior cycle.
@@ -156,30 +207,44 @@ async function syncOnce (call: Call) {
   const staleAfterDone = (occId: string, itemId: string) =>
     !!(itemId && currentAfterDoneOcc.has(itemId) && occId !== currentAfterDoneOcc.get(itemId))
 
-  // Room first: the window this run wants, before the viewer alerts go in, so
+  // Android dropped the alarms, or sets them differently from now on: hand
+  // every reminder over again (see the top of this file).
+  const exact = (await exactAlarmStatus()).allowed
+  const rearm = Platform.OS === 'android' && _exactSeen !== exact
+
+  // Room first: what this run no longer wants goes before anything is added, so
   // iOS (64 at most) never holds more than it keeps and drops some silently.
-  const pending = await Notifications.getAllScheduledNotificationsAsync()
-  let laterCount = 0
-  const kept = new Map<string, any>()
-  for (const n of pending) {
+  const alerts = await planAlerts(call).catch(() => null)
+  const items: any[] = plan?.items || []
+  const have = new Map<string, any>() // still ahead: the plan below decides
+  const open = new Set<string>() // due and unanswered, or put off: left as they are
+  for (const n of await Notifications.getAllScheduledNotificationsAsync()) {
     const id = n.identifier
-    if (id.startsWith('occ:')) kept.set(id, n)
-    else if (id.startsWith('later:')) {
-      const occId = id.slice('later:'.length)
-      const itemId = (n.content?.data as any)?.itemId || occId.split(':')[2] || ''
-      if (answered(occId) || (itemId && !activeItemIds.has(itemId)) || staleAfterDone(occId, itemId)) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
-      else laterCount++
+    if (!parseReminderId(id)) continue
+    const at = (n.content?.data as any)?.at
+    const state = pendingState(id, at, { now, items, answered, stale: staleAfterDone })
+    if (state === 'window') have.set(id, n)
+    else if (state === 'cancel') await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
+    else {
+      open.add(id)
+      const ringsAt = (n.trigger as any)?.value
+      if (rearm && ringsAt > now) {
+        const k = parseReminderId(id)
+        const item = items.find((i: any) => i.itemId === k.itemId)
+        await Notifications.scheduleNotificationAsync({ identifier: id, content: contentFor(occurrenceOf(item, k, at), plan), trigger: triggerFor(ringsAt, false) }).catch(() => {})
+      }
     }
   }
-  const SEE_ROOM: number = MAX_ALERTS // the most viewer alerts src/followAlerts.js schedules
-  const window = schedule.planWindow(plan?.items || [], { now, days: WINDOW_DAYS, limit: Math.max(0, MAX_PENDING - 1 - laterCount - SEE_ROOM), status, lastDone })
-  const wanted = new Set(window.map((o: any) => o.id))
-  for (const [id] of kept) {
-    if (!wanted.has(id)) { await Notifications.cancelScheduledNotificationAsync(id).catch(() => {}); kept.delete(id) }
+  const seeRoom = alerts ? alerts.length : await countPending()
+  const { occ, again } = planReminders(items, { now, days: WINDOW_DAYS, status, lastDone, limit: MAX_PENDING - KEEP_OPEN_DAYS - open.size - seeRoom })
+  const wanted: { id: string, at: number, o: any }[] = [...occ.map((o: any) => ({ id: o.id, at: o.at, o })), ...again]
+  const wantedIds = new Set(wanted.map((w) => w.id))
+  for (const id of have.keys()) {
+    if (!wantedIds.has(id)) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
   }
 
-  let seeCount = 0
-  try { seeCount = await syncFollowAlerts(call, CHANNEL_ID) } catch (e: any) {
+  let seeCount = seeRoom
+  try { if (alerts) seeCount = await setAlerts(alerts, CHANNEL_ID) } catch (e: any) {
     console.warn('[reminders] follow alerts failed: ' + (e?.message ?? String(e)))
   }
   // A reminder already on screen for something now marked goes away too.
@@ -195,42 +260,50 @@ async function syncOnce (call: Call) {
   let scheduled = 0
   let unchanged = 0
   let failed = 0
-  for (const o of window) {
+  for (const { id, at, o } of wanted) {
+    if (open.has(id)) continue // "Later" moved it
     const content = contentFor(o, plan)
-    const have = kept.get(o.id)?.content
-    if (have && have.data?.at === o.at && (have.data?.afterDoneMs || 0) === (o.afterDoneMs || 0) && have.title === content.title && have.body === content.body) { unchanged++; continue }
+    const was = have.get(id)?.content
+    const same = was && was.data?.v === SET_VERSION && was.data?.at === o.at && (was.data?.afterDoneMs || 0) === (o.afterDoneMs || 0) && was.title === content.title && was.body === content.body
+    if (same && !rearm) { unchanged++; continue }
     try {
-      if (have) await Notifications.cancelScheduledNotificationAsync(o.id).catch(() => {})
-      await Notifications.scheduleNotificationAsync({
-        identifier: o.id,
-        content,
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: o.at, channelId: CHANNEL_ID },
-      })
+      // The same id replaces the one that is set, with no gap in between.
+      await Notifications.scheduleNotificationAsync({ identifier: id, content, trigger: triggerFor(at, !o.afterDoneMs) })
       scheduled++
     } catch (e: any) {
       failed++
-      console.warn('[reminders] schedule failed ' + o.id + ': ' + (e?.message ?? String(e)))
+      console.warn('[reminders] schedule failed ' + id + ': ' + (e?.message ?? String(e)))
     }
   }
-  const keepOpenAt = await syncKeepOpen(window)
-  console.warn('[reminders] items=' + (plan?.items || []).length + ' window=' + window.length + ' scheduled=' + scheduled + ' unchanged=' + unchanged + ' failed=' + failed + ' later=' + laterCount + ' see=' + seeCount + ' keepOpen=' + (keepOpenAt ? new Date(keepOpenAt).toISOString() : 'none'))
-  return { scheduled, unchanged, failed, later: laterCount, see: seeCount, keepOpenAt }
+  const keepOpenAt = await syncKeepOpen(occ, rearm)
+  if (!failed) _exactSeen = exact
+  console.warn('[reminders] items=' + items.length + ' occ=' + occ.length + ' again=' + again.length + ' scheduled=' + scheduled + ' unchanged=' + unchanged + ' failed=' + failed + ' open=' + open.size + ' see=' + seeCount + ' rearm=' + rearm + ' keepOpen=' + (keepOpenAt ? new Date(keepOpenAt).toISOString() : 'none'))
+  return { scheduled, unchanged, failed, open: open.size, see: seeCount, keepOpenAt }
 }
 
-// The last notice: a minute after the last reminder this phone has scheduled.
-// Every sync moves it on, so it only fires when PearCare has not been opened
+// The "Open PearCare" notices after the last reminder this phone has set.
+// Every sync moves them on, so they only ring when PearCare has not been opened
 // for the whole window. None when nothing is scheduled.
-async function syncKeepOpen (window: any[]): Promise<number | null> {
-  await Notifications.cancelScheduledNotificationAsync(KEEP_OPEN_ID).catch(() => {})
-  if (!window.length) return null
-  const at = window[window.length - 1].at + 60 * 1000
+async function syncKeepOpen (occ: any[], rearm: boolean): Promise<number | null> {
+  const want = keepOpenTimes(occ) as { id: string, at: number }[]
+  const set = new Map<string, any>()
+  for (const n of await Notifications.getAllScheduledNotificationsAsync()) {
+    if (!n.identifier.startsWith(KEEP_OPEN_ID)) continue
+    if (want.some((k) => k.id === n.identifier)) set.set(n.identifier, n.content?.data)
+    else await Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})
+  }
   try {
-    await Notifications.scheduleNotificationAsync({
-      identifier: KEEP_OPEN_ID,
-      content: { title: 'PearCare', body: KEEP_OPEN_TEXT, sound: 'default', data: { keepOpen: true } },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
-    })
-    return at
+    for (const k of want) {
+      const data = { keepOpen: true, at: k.at, v: SET_VERSION }
+      const was = set.get(k.id)
+      if (!rearm && was && was.at === data.at && was.v === data.v) continue
+      await Notifications.scheduleNotificationAsync({
+        identifier: k.id,
+        content: { title: 'PearCare', body: KEEP_OPEN_TEXT, sound: 'default', data },
+        trigger: triggerFor(k.at, true),
+      })
+    }
+    return want.length ? want[0].at : null
   } catch (e: any) {
     console.warn('[reminders] keep-open notice failed: ' + (e?.message ?? String(e)))
     return null
@@ -250,12 +323,10 @@ export async function remindLater (call: Call, o: { date: string, itemId: string
   const occ = schedule.occurrenceId(o)
   const at = Date.now() + LATER_MINUTES * 60 * 1000
   const laterId = 'later:' + occ
-  await Notifications.cancelScheduledNotificationAsync(laterId).catch(() => {})
-  const afterDoneMs = schedule.afterDoneMs(item.schedule?.afterDone) || undefined
-  await Notifications.scheduleNotificationAsync({
-    identifier: laterId,
-    content: contentFor({ ...o, id: occ, type: item.type, name: item.name, moves: item.moves, care: item.care, at, afterDoneMs }, plan),
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
-  })
+  const plannedAt = /^\d{4}$/.test(o.slot) ? schedule.localInstant(o.date, schedule.timeOfSlot(o.slot)) : Date.now()
+  const content = contentFor(occurrenceOf(item, { occId: occ, date: o.date, slot: o.slot }, plannedAt), plan)
+  await Notifications.scheduleNotificationAsync({ identifier: laterId, content, trigger: triggerFor(at, false) })
+  // The second ring moves with it.
+  if (item.type === 'pill') await Notifications.scheduleNotificationAsync({ identifier: 'again:' + occ, content, trigger: triggerFor(at + AGAIN_MS, false) })
   return { at }
 }

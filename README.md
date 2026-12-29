@@ -24,7 +24,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 - **Can see** - family can see whether pills were taken that day. They cannot change anything, and you can stop sharing any time
 - **Can help** - a helper can mark pills and tasks done from their own phone, once you approve them. You can stop it any time, and a helper can leave on their own
 - **Your own devices** - link a second phone or tablet and they stay in step
-- **Travel** - on Android, reminders keep their clock time when you change time zone
+- **Travel** - reminders keep their clock time when you change time zone
 - **Easy to read** - four text sizes and a light or dark look
 - **No accounts** - your identity is a key pair made on your phone, not an email or phone number
 
@@ -89,7 +89,7 @@ PearCare is a reminder app. It does not give medical advice and does not replace
 ## Known Limitations
 
 - **Phones sync when they are online at the same time**, unless a PeerLoom Seeder is running. You can always read and mark your own care log offline.
-- **iPhone reminders are set 3 days ahead** (iOS allows only 64 at a time). Open PearCare at least every few days so they keep coming. Android sets 14 days ahead.
+- **Reminders are set up to 14 days ahead.** iOS allows only 64 at a time, so an iPhone with many pills a day has about 3 days. Open PearCare every few days so they keep coming. If they run out, a notice asks you to open it, once a day for a week.
 - **iOS pauses apps in the background**, so on an iPhone sync happens while PearCare is open.
 - **No web or desktop version** - there is no server to show one.
 
