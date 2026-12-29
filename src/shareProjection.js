@@ -13,7 +13,7 @@
 // items. Each entry has exactly { label, type, slot, status } plus `at` (when
 // it was marked) once it is marked.
 
-const { occurrencesOnDate, isAfterDone, afterDoneOccurrence } = require('./schedule')
+const { dayOccurrences, isAfterDone, afterDoneOccurrence } = require('./schedule')
 const { adhocEntries } = require('./didIt')
 
 const SCOPES = ['pills', 'pills-named', 'daily']
@@ -52,7 +52,7 @@ function projectDay ({ items, logs = {}, date, scope, names = false, lastDone = 
   const showNames = scope === 'pills-named' || (scope === 'daily' && names === true)
   const types = scope === 'daily' ? ['pill', 'move', 'eat'] : ['pill']
   const scoped = (items || []).filter((i) => i && !i.deleted && i.active !== false && types.includes(i.type))
-  const occ = occurrencesOnDate(scoped, date)
+  const occ = dayOccurrences(scoped, date, logs)
   const logFor = (o) => logs['log:' + date + ':' + o.itemId + ':' + o.slot]
 
   const out = []
@@ -66,7 +66,7 @@ function projectDay ({ items, logs = {}, date, scope, names = false, lastDone = 
     const label = showNames ? o.name : GENERIC[o.type]
     out.push(entry(label, o.type, o.slot, statusOf(log), log?.at))
   }
-  for (const o of occ) addEntry(o, logFor(o))
+  for (const o of occ) addEntry(o, o.log)
 
   // afterDone pills: today's completions plus the open deadline if it falls on date.
   const rollingPills = scoped.filter((i) => i.type === 'pill' && isAfterDone(i))
@@ -108,9 +108,8 @@ function projectTasks ({ items, logs = {}, date, names = false, lastDone = {}, t
   const live = (items || []).filter((i) => i && !i.deleted && i.active !== false)
   const label = (o) => (names ? o.name : o.type === 'pill' ? 'Medicine' : 'Task')
   const out = []
-  for (const o of occurrencesOnDate(live.filter((i) => i.type === 'check'), date)) {
-    const log = logs['log:' + date + ':' + o.itemId + ':' + o.slot]
-    out.push(entry(label(o), 'check', o.slot, statusOf(log), log?.at))
+  for (const o of dayOccurrences(live.filter((i) => i.type === 'check'), date, logs)) {
+    out.push(entry(label(o), 'check', o.slot, statusOf(o.log), o.log?.at))
   }
   for (const item of live.filter((i) => i.type === 'check' && isAfterDone(i))) {
     const last = lastDone[item.itemId]

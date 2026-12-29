@@ -112,3 +112,44 @@ test('planWindow schedules afterDone beyond WINDOW_DAYS and reserves room under 
   const overdue = s.planWindow([weekly], { now, days: 3, lastDone: { [weekly.itemId]: now - 8 * 86400 * 1000 } })
   assert.equal(overdue.length, 0)
 })
+
+// A dose taken, then its time changed the same day.
+const D = '20261201'
+const row = (status, over = {}) => ({ status, at: 1, by: 'aa', ...over })
+const key = (it, slot) => 'log:' + D + ':' + it.itemId + ':' + slot
+const day = (it, logs) => s.dayOccurrences([it], D, logs).map((o) => [o.slot, o.status])
+
+test('a dose taken at 8:00 counts when the time moves to 9:00, and stays listed', () => {
+  const it = item({ schedule: { times: ['09:00'] } })
+  const logs = { [key(it, '0800')]: row('done') }
+  assert.deepEqual(day(it, logs), [['0800', 'done']])
+  assert.deepEqual(s.answeredKeys([it], D, logs), { [key(it, '0900')]: 'done' })
+  // Undone: the new time is open again.
+  assert.deepEqual(day(it, { [key(it, '0800')]: { deleted: true } }), [['0900', null]])
+  // The next day is not affected.
+  assert.deepEqual(s.dayOccurrences([it], s.addDays(D, 1), logs).map((o) => o.slot), ['0900'])
+})
+
+test('a moved dose covers only the nearest open time, so the evening dose is still asked for', () => {
+  const it = item({ schedule: { times: ['09:00', '20:00'] } })
+  assert.deepEqual(day(it, { [key(it, '0800')]: row('done') }), [['0800', 'done'], ['2000', null]])
+  // 9:00 is answered itself: the old dose covers the evening, two doses a day are had.
+  assert.deepEqual(day(it, { [key(it, '0800')]: row('done'), [key(it, '0900')]: row('done') }), [['0800', 'done'], ['0900', 'done']])
+})
+
+test('a skipped dose at an old time is listed but does not cover the new time', () => {
+  const it = item({ schedule: { times: ['09:00'] } })
+  assert.deepEqual(day(it, { [key(it, '0800')]: row('skipped') }), [['0800', 'skipped'], ['0900', null]])
+})
+
+test('a dose noted as it happened covers nothing', () => {
+  const it = item({ schedule: { times: ['09:00'] } })
+  assert.deepEqual(day(it, { [key(it, '0800')]: row('done', { adhoc: true }) }), [['0900', null]])
+})
+
+test('planWindow leaves out the new time a taken dose covers', () => {
+  const it = item({ schedule: { times: ['09:00'] } })
+  const now = new Date(2026, 11, 1, 8, 30).getTime()
+  const status = s.answeredKeys([it], D, { [key(it, '0800')]: row('done') })
+  assert.deepEqual(s.planWindow([it], { now, days: 2, status }).map((o) => o.date), ['20261202'])
+})

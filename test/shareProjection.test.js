@@ -153,3 +153,11 @@ test('afterDone pills and tasks project today completions and open deadline on d
     ['Turn Mom', '1200', 'open', false],
   ])
 })
+
+test('a dose taken before its time was changed shows once, at the time it was planned', () => {
+  const pill = { itemId: 'aa'.repeat(16), type: 'pill', name: 'Heart pill', schedule: { times: ['09:00'] }, active: true }
+  const logs = { ['log:20261201:' + pill.itemId + ':0800']: { status: 'done', at: 5 } }
+  assert.deepEqual(projectDay({ items: [pill], logs, date: '20261201', scope: 'pills' }), [
+    { label: 'Morning pills', type: 'pill', slot: '0800', status: 'done', at: 5 },
+  ])
+})

@@ -138,7 +138,13 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
   assert.equal(plan.status['log:20261128:' + itemId + ':2000'], 'skipped')
 
   await call('item:update', { itemId, schedule: { times: ['09:00'] } })
-  assert.deepEqual((await call('today:get', { date: '20261128' })).map((o) => o.slot), ['0900'])
+  // The skipped 20:00 stays listed at its old time.
+  assert.deepEqual((await call('today:get', { date: '20261128' })).map((o) => [o.slot, o.status]), [['0900', null], ['2000', 'skipped']])
+  // A dose taken at a time that then changed counts for the new time.
+  await call('log:mark', { date: '20261128', itemId, slot: '0900', status: 'done' })
+  await call('item:update', { itemId, schedule: { times: ['10:00'] } })
+  assert.deepEqual((await call('today:get', { date: '20261128' })).map((o) => [o.slot, o.status]), [['0900', 'done'], ['2000', 'skipped']])
+  assert.equal((await call('plan:get', { from: '20261128', days: 3 })).status['log:20261128:' + itemId + ':1000'], 'done')
   await call('item:update', { itemId, active: false })
   assert.equal((await call('today:get', { date: '20261128' })).length, 0)
   await call('item:delete', { itemId })

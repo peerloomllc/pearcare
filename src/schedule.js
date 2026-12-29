@@ -128,6 +128,8 @@ function weekdayOf (ymd) {
 
 const slotOf = (time) => String(time).replace(':', '')
 const timeOfSlot = (slot) => slot.slice(0, 2) + ':' + slot.slice(2)
+const slotMinutes = (slot) => Number(slot.slice(0, 2)) * 60 + Number(slot.slice(2))
+const byTime = (a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name)))
 
 function isDue (item, ymd) {
   if (!item || item.deleted === true || item.active === false) return false
@@ -155,7 +157,60 @@ function occurrencesOnDate (items, ymd) {
       out.push(o)
     }
   }
-  out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))
+  return out.sort(byTime)
+}
+
+// The planned part of one day with its answers, as Today lists it.
+//   logs  { 'log:{date}:{itemId}:{slot}': row } for that date
+// An answer belongs to its planned time. When the times changed after a dose was
+// taken, its row sits at a time the plan no longer has. That dose stays listed at
+// its old time and counts for the nearest open new time, which is left out, so
+// the same dose is not asked for twice. A skipped one is listed too but counts
+// for nothing. Entries noted as they happen (`adhoc`) are not answers to a
+// planned time: src/didIt.js lists those.
+// Returns occurrences with `status` (null when open) and `log` (their row).
+function dayOccurrences (items, ymd, logs = {}) {
+  const out = []
+  for (const item of items || []) {
+    if (!item || item.deleted === true || item.active === false) continue
+    const prefix = 'log:' + ymd + ':' + item.itemId + ':'
+    const planned = occurrencesOnDate([item], ymd).map((o) => {
+      const row = logs[prefix + o.slot]
+      return row && row.deleted !== true && row.status ? { ...o, status: row.status, log: row } : { ...o, status: null }
+    })
+    const slots = new Set(planned.map((o) => o.slot))
+    const moved = Object.keys(logs).filter((k) => k.startsWith(prefix)).sort()
+      .map((k) => ({ slot: k.slice(prefix.length), row: logs[k] }))
+      .filter(({ slot, row }) => /^\d{4}$/.test(slot) && !slots.has(slot) && row && row.deleted !== true && row.status && row.adhoc !== true)
+    const covered = new Set()
+    for (const { slot, row } of moved) {
+      if (row.status === 'done') {
+        const near = planned.filter((o) => !o.status && !covered.has(o.slot))
+          .sort((a, b) => Math.abs(slotMinutes(a.slot) - slotMinutes(slot)) - Math.abs(slotMinutes(b.slot) - slotMinutes(slot)))[0]
+        if (near) covered.add(near.slot)
+      }
+      const o = { itemId: item.itemId, type: item.type, name: item.name, detail: item.detail || '', date: ymd, time: timeOfSlot(slot), slot, status: row.status, log: row }
+      if (Array.isArray(item.moves) && item.moves.length) o.moves = item.moves
+      if (typeof item.care === 'string' && item.care) o.care = item.care
+      out.push(o)
+    }
+    out.push(...planned.filter((o) => !covered.has(o.slot)))
+  }
+  return out.sort(byTime)
+}
+
+// The planned times of one day that need no reminder: answered, or covered by a
+// dose taken at a time the plan no longer has. As log keys, for plan:get.
+function answeredKeys (items, ymd, logs = {}) {
+  const out = {}
+  for (const item of items || []) {
+    const open = new Set(dayOccurrences([item], ymd, logs).filter((o) => !o.status).map((o) => o.slot))
+    for (const o of occurrencesOnDate([item], ymd)) {
+      if (open.has(o.slot)) continue
+      const key = 'log:' + ymd + ':' + o.itemId + ':' + o.slot
+      out[key] = logs[key]?.status || 'done'
+    }
+  }
   return out
 }
 
@@ -239,6 +294,8 @@ module.exports = {
   slotOf,
   timeOfSlot,
   occurrencesOnDate,
+  dayOccurrences,
+  answeredKeys,
   localInstant,
   occurrenceId,
   planWindow,
