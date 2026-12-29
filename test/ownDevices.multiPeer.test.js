@@ -190,8 +190,8 @@ test('a second own phone links, sees everything, writes, indexes, keeps a viewer
   assert.equal((await vbV.view.get('day:' + DATE)).value.signer, pk(B), 'written by B')
 
   // The helper keeps working, and B sees it.
-  await H.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'skipped' })
-  await waitFor('B sees what the helper marked', async () => (await B.call('today:get', { date: DATE })).find((o) => o.slot === '0800')?.status === 'skipped')
+  await H.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'done' })
+  await waitFor('B sees what the helper marked', async () => (await B.call('today:get', { date: DATE })).find((o) => o.slot === '0800')?.marks?.length === 2)
 
   // A stops Ben helping: the move. B follows through the personal profile row.
   const moved = await A.call('help:remove', { inv: (await A.call('help:list', {}))[0].inv })
@@ -203,9 +203,9 @@ test('a second own phone links, sees everything, writes, indexes, keeps a viewer
   const nbB = B.engine.bases.get(newGroup)
   assert.equal((await A.call('raw:get', { groupId: newGroup, key: 'member:' + pk(B) })).writerKey, hex(nbB.local.key))
   const today = await B.call('today:get', { date: DATE })
-  assert.deepEqual(today.map((o) => [o.slot, o.status]), [['0800', 'skipped'], ['2000', 'done']])
-  await B.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'done' })
-  await waitFor('A sees B on the new base', async () => (await A.call('today:get', { date: DATE })).find((o) => o.slot === '0800')?.status === 'done')
+  assert.deepEqual(today.map((o) => [o.slot, o.status]), [['0800', 'done'], ['2000', 'done']])
+  await B.call('log:mark', { date: DATE, itemId, slot: '2000', status: 'skipped' })
+  await waitFor('A sees B on the new base', async () => (await A.call('today:get', { date: DATE })).find((o) => o.slot === '2000')?.status === 'skipped')
   assert.equal(H.engine.bases.get(newGroup), undefined, 'the removed helper never sees the new base')
 
   // A removes B. B can no longer write: its writer is revoked and its rows are ignored.

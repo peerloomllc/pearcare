@@ -20,6 +20,7 @@ const b4a = require('b4a')
 const wire = require('./careWire')
 const { joinerState, pickAnchor } = require('./helpWire')
 const { listPersonal, getPersonal } = require('./deviceLink')
+const { isZone } = require('./zone')
 
 const ACTIVE_KEY = 'local:active'
 const REMIND_KEY = 'remind:local'
@@ -125,6 +126,7 @@ async function helpingInfo (ctx, row) {
     state,
     name: profile?.name || row.ownerName || '',
     kind: profile?.kind || 'self',
+    zone: zoneFor(false, profile),
     displayName: row.displayName || '',
     base,
     row,
@@ -146,6 +148,12 @@ async function ownDeviceSet (ctx) {
   return out
 }
 
+// The time zone a profile's times are in, when it is not simply this phone's
+// clock (`zone` on the profile row, added 2026-12-29): someone this person looks
+// after or helps. Your own reminders follow your phone, and so does a profile
+// whose owner has a version without zones.
+const zoneFor = (own, profile) => (profile && isZone(profile.zone) && !(own && profile.kind === 'self') ? profile.zone : null)
+
 // Every profile this phone can open now, own first.
 async function careEntries (ctx) {
   const out = []
@@ -159,7 +167,7 @@ async function careEntries (ctx) {
     if (ob && ob.writable && !(nb && nb.writable)) groupId = own.movedFrom
     const base = ctx.bases.get(groupId)
     const profile = base ? await viewGet(base, 'profile') : null
-    out.push({ id: own.profileId, own: true, groupId, kind: profile?.kind || own.kind, name: profile?.name || '', stage: profile?.stage || null, base, row: own })
+    out.push({ id: own.profileId, own: true, groupId, kind: profile?.kind || own.kind, name: profile?.name || '', stage: profile?.stage || null, zone: zoneFor(true, profile), base, row: own })
   }
   const helped = []
   for (const row of await helpingRows(ctx)) {
@@ -227,4 +235,4 @@ async function setRemind (ctx, id, on) {
   await ctx.localDb.put(REMIND_KEY, { ...(await remindMap(ctx)), [id]: { on: !!on }, updatedAt: Date.now() })
 }
 
-module.exports = { madeHere, findEntry, entryById, ownProfiles, ownProfileRow, ownProfileFor, ownProfileById, ownTarget, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }
+module.exports = { zoneFor, madeHere, findEntry, entryById, ownProfiles, ownProfileRow, ownProfileFor, ownProfileById, ownTarget, helpingRows, helpingRow, helpingInfo, careEntries, activeEntry, setActive, remindMap, remindOn, setRemind, viewGet }

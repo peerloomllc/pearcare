@@ -35,6 +35,7 @@ const b4a = require('b4a')
 const { signValue } = require('@peerloom/core/records')
 const { defaultEncodeInvite } = require('@peerloom/core/engine')
 const wire = require('./careWire')
+const { putRow: putCare } = require('./careRow')
 const dw = require('./deviceWire')
 const mw = require('./moveWire')
 const { signAddWriter, mintRevokeWriter } = require('./admission')
@@ -66,11 +67,6 @@ function signPersonal (ctx, value) {
   return signValue({ ...value, v: 1, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
 }
 function stripCare (row) { const { sig, signer, updatedAt, v, ...keep } = row; return keep }
-async function putCare (ctx, groupId, key, value) {
-  const row = signValue({ ...value, v: wire.WIRE_VERSION, signer: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
-  await ctx.append(groupId, { type: 'put', key, value: row })
-  return row
-}
 
 // The view base shares of the own profile that are still on.
 async function activeShares (ctx, own) {

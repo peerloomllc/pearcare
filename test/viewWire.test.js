@@ -96,8 +96,10 @@ test('everything else from anyone is rejected', () => {
     assert.equal(vw.viewDecision(key, row(owner, { by: OWNER, status: 'done' }), undefined, ctx()), 'reject')
     assert.equal(vw.viewDecision(key, row(viewer, { by: VIEWER, status: 'done' }), undefined, ctx()), 'reject')
   }
-  // A row more than five minutes ahead is refused.
-  assert.equal(vw.viewDecision('day:20261129', day(owner, {}, NOW + 6 * 60 * 1000), undefined, ctx()), 'reject')
+})
+
+test('a day from an owner phone whose clock runs ahead counts', () => {
+  assert.equal(vw.viewDecision('day:20261129', day(owner, {}, NOW + 6 * 60 * 1000), undefined, ctx()), 'accept')
 })
 
 // A tiny in-memory Hyperbee stand-in: get, put and an ordered range stream.

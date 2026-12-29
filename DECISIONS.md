@@ -2,6 +2,54 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-29 - The later row counts by its own dates, on every phone alike
+Tier: T3 (wire amendment, sections 4 and 5 of the wire protocol)
+Context: a row dated more than 5 minutes ahead of the reading phone's clock
+was refused. Phones have different clocks, so one phone could take a row that
+another did not, and what a phone with a wrong clock wrote could go missing.
+Choice: apply no longer looks at the reading phone's clock. A row says which
+one it was written over (`after`, the date of that row) and always counts as
+later than it; otherwise the later `updatedAt` counts (`src/careRow.js`).
+Dates past 2100-01-01 count as that date. An owner's removal of a member counts
+over what the member wrote on their own row.
+Alternatives: correcting the clock from other phones (they can be wrong too) or
+a counter in place of dates (released versions compare dates).
+Consequence: released versions store `after` without using it and keep their
+5-minute rule until updated. A row written over one up to 4 minutes ahead is
+dated just after it, so they take it too. The time limits on invites and
+requests stay as they are. A viewer's `member:` row carries no `after`, because
+released versions refuse unknown fields there.
+
+## 2026-12-29 - Two people marking one dose are both kept
+Tier: T2 (wire amendment, section 4)
+Context: the second mark replaced the first and nobody was told.
+Choice: the `log:` row keeps the first mark in `at` and `origBy` and the others
+in `also`; marks taken back are listed in `undone`. Everyone sees "Marked
+twice" with names and times, on Today and as a notice. One person's phones count
+as one. Undo takes back one's own mark first, and Skip never replaces a given
+dose. Two phones that were offline each write a row without the other's mark:
+each phone remembers its own marks for two days and adds one back if the row
+lost it and `undone` does not name it.
+Alternatives: refusing the second mark (then the record hides that two were
+given) or a row per person (released versions would not show those).
+Consequence: released versions show one mark. An Undo or Skip from one of them
+counts as meant for everybody.
+
+## 2026-12-29 - A person's times are in their own time zone
+Tier: T2 (wire amendment, section 4)
+Context: "8:00" rang at 8:00 on the clock of whichever phone read it, so a
+helper abroad was reminded at the wrong moment and saw another day.
+Choice: `zone` on the `profile` row and in `share:meta`. "Myself" follows the
+owner's phone. Someone looked after stays on their zone when that phone
+travels, and Today asks whether they came along. Helpers and family get the
+reminders, the day and the times on that clock, with a line saying so when it
+differs from theirs. Their reminders are fixed moments, so Android's `CareZone`
+and iOS's clock triggers leave them alone.
+Alternatives: UTC times on the items (a pill would move with summer time and
+released versions could not read it).
+Consequence: without `zone` (an owner on a released version) everything is as
+before.
+
 ## 2026-12-12 - Repeat X timeframe from last completed uses schedule.afterDone
 Tier: T3 (wire amendment; proposal `proposals/2026-12-12-repeat-after-done.md`, approved PR #121)
 Context: carers need tasks and pills that repeat a chosen interval (minutes, hours, days or weeks) from when they were last marked done rather than fixed clock times (GitHub #117).

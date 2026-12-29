@@ -34,8 +34,9 @@
 // opened. The same receiver also takes android.intent.action.TIMEZONE_CHANGED
 // (allowed for manifest receivers) and moves every pending 'occ:' and 'again:'
 // reminder and the 'keep:open' notices to the same clock time in the new zone (CareZone). One
-// that lands in the past is dropped, as the JS sync would. 'later:' repeats and
-// 'see:' viewer alerts keep their instant. The zone the reminders were made in
+// that lands in the past is dropped, as the JS sync would. 'later:' repeats,
+// 'see:' viewer alerts and reminders with a `zone` of their own (src/zone.js)
+// keep their instant. The zone the reminders were made in
 // is kept in SharedPreferences: written on every schedule, on an app update and
 // after each move.
 //
@@ -335,6 +336,8 @@ object CareZone {
             for (req in scheduling.getAllScheduledNotifications()) {
                 if (!follows(req.identifier)) continue
                 if ((req.content.body?.optLong("afterDoneMs", 0L) ?: 0L) > 0L) continue
+                // Someone whose times are on their own zone's clock (src/zone.js).
+                if (!req.content.body?.optString("zone", "").isNullOrEmpty()) continue
                 val t = req.trigger as? DateTrigger ?: continue
                 val next = sameClock(t.timestamp, old, now)
                 if (next == t.timestamp) continue

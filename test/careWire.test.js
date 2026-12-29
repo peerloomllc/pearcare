@@ -4,6 +4,7 @@ const b4a = require('b4a')
 const { generateKeypair } = require('@peerloom/core/identity')
 const { signValue } = require('@peerloom/core/records')
 const wire = require('../src/careWire')
+const { datesOver } = require('../src/careRow')
 
 const hex = (k) => b4a.toString(k.publicKey, 'hex')
 const owner = generateKeypair()
@@ -87,10 +88,42 @@ test('a tampered row is rejected', () => {
   assert.equal(wire.careDecision('item:' + ITEM_ID, { ...r, name: 'Something else' }, undefined, ctxFor(ownerMember)), 'reject')
 })
 
-test('a row too far in the future is rejected', () => {
-  const r = pill(owner, {})
-  const future = signValue({ ...r, sig: undefined, updatedAt: NOW + 10 * 60 * 1000 }, owner.secretKey)
-  assert.equal(wire.careDecision('item:' + ITEM_ID, future, undefined, ctxFor(ownerMember)), 'reject')
+test('a row from a phone whose clock runs ahead counts, and can be changed again', () => {
+  const key = wire.logKey('20261128', ITEM_ID, '0800')
+  const now = Date.now()
+  for (const ahead of [10 * 60 * 1000, 24 * 60 * 60 * 1000, 400 * 365 * 24 * 60 * 60 * 1000]) {
+    const fast = row(helper, { status: 'done', at: now + ahead, by: HELPER }, now + ahead)
+    assert.equal(wire.careDecision(key, fast, undefined, ctxFor(helperMember)), 'accept')
+    // Undo on a phone with the right time.
+    const undo = signValue({ deleted: true, by: OWNER, v: 1, signer: OWNER, ...datesOver(fast, now) }, owner.secretKey)
+    assert.equal(wire.careDecision(key, undo, fast, ctxFor(ownerMember)), 'accept')
+    if (ahead < 100 * 365 * 24 * 60 * 60 * 1000) assert.equal(wire.careDecision(key, fast, undo, ctxFor(helperMember)), 'reject')
+    // And a mark after the undo.
+    const again = signValue({ status: 'done', at: now, by: OWNER, v: 1, signer: OWNER, ...datesOver(undo, now + 1000) }, owner.secretKey)
+    assert.equal(wire.careDecision(key, again, undo, ctxFor(ownerMember)), 'accept')
+  }
+  const bad = signValue({ status: 'done', at: 1, by: OWNER, v: 1, signer: OWNER, updatedAt: now, after: 'x' }, owner.secretKey)
+  assert.equal(wire.careDecision(key, bad, undefined, ctxFor(ownerMember)), 'reject')
+})
+
+test('a row written over a slightly later one is dated just after it, so older versions take it too', () => {
+  const now = 1000000
+  assert.deepEqual(datesOver(null, now), { updatedAt: now, after: 0 })
+  assert.deepEqual(datesOver({ updatedAt: now - 5 }, now), { updatedAt: now, after: now - 5 })
+  assert.deepEqual(datesOver({ updatedAt: now + 60000 }, now), { updatedAt: now + 60001, after: now + 60000 })
+  // Further ahead an older version never took that row: its own date is right for them.
+  assert.deepEqual(datesOver({ updatedAt: now + 600000 }, now), { updatedAt: now, after: now + 600000 })
+})
+
+test('removing a helper counts over a change to their own name', () => {
+  const now = Date.now()
+  const mine = row(helper, { ...helperMember, displayName: 'Ben' }, now + 10 * 60 * 1000)
+  const gone = row(owner, { ...helperMember, removed: true }, now)
+  assert.equal(wire.careDecision('member:' + HELPER, gone, mine, ctxFor(ownerMember)), 'accept')
+  assert.equal(wire.careDecision('member:' + HELPER, mine, gone, ctxFor({ ...helperMember, removed: true })), 'reject')
+  // The owner's own later row stays: an older removal does not undo a new approval.
+  const back = row(owner, { ...helperMember }, now + 5000)
+  assert.equal(wire.careDecision('member:' + HELPER, gone, back, ctxFor(ownerMember)), 'reject')
 })
 
 test('log occurrences settle by last writer wins', () => {

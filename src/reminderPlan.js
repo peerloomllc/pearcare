@@ -20,15 +20,15 @@ const BASE_DAYS = 3
 const DAY_MS = 86400000
 
 // The reminders to have set now, soonest first.
-//   opts  now, days, status and lastDone as for planWindow; limit, the most in all
+//   opts  now, days, status, lastDone and zones as for planWindow; limit, the most in all
 // When they do not all fit (iOS keeps 64 per app): the first BASE_DAYS days and
 // every repeat-after-done item, then their second rings, then the days after.
 // Returns { occ: [occurrence], again: [{ id, at, o }] }.
-function planReminders (items, { now = Date.now(), days, status, lastDone, limit }) {
+function planReminders (items, { now = Date.now(), days, status, lastDone, zones, limit }) {
   const all = Number.MAX_SAFE_INTEGER
-  const window = planWindow(items, { now, days, status, lastDone, limit: all })
+  const window = planWindow(items, { now, days, status, lastDone, zones, limit: all })
   // Rang less than AGAIN_MINUTES ago and still open: its second ring is ahead.
-  const recent = planWindow(items, { now: now - AGAIN_MS, days: 2, status, lastDone, limit: all }).filter((o) => o.at <= now)
+  const recent = planWindow(items, { now: now - AGAIN_MS, days: 2, status, lastDone, zones, limit: all }).filter((o) => o.at <= now)
   const baseEnd = localInstant(addDays(ymdOf(now), BASE_DAYS), '00:00')
   const first = window.filter((o) => o.afterDoneMs > 0).concat(window.filter((o) => !o.afterDoneMs && o.at < baseEnd))
   const rest = window.filter((o) => !o.afterDoneMs && o.at >= baseEnd)

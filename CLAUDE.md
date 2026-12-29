@@ -39,6 +39,15 @@ Slice 1 (one person, one phone, no sharing UI):
   `help:create|list|approve|decline|remove|join|mine|leave`, `remind:set`, `device:*`,
   `donation:status|dismiss`. Item and log methods take an optional `care`
   (profile id); without it they act on the profile the app shows.
+- `src/careRow.js` - which of two rows is the later one and `putRow`, the one way
+  to write a care base row (`after`; no phone's clock is trusted). DECISIONS
+  2026-12-29. A viewer's `member:` row is the exception: no extra fields there.
+- `src/marks.js` - who marked a dose and when (`also`, `undone`, "marked twice"),
+  names from `src/people.js`; `lib/twiceNotice.ts` shows the notice.
+- `src/zone.js` - clock times in a named time zone. A profile entry's `zone` is
+  null when its times are on this phone's clock (`zoneFor` in
+  `src/careProfiles.js`). The shell tells the worklet the phone's zone with
+  `phone:note` before every reminder sync; screens use `src/ui/dates.js`.
 - `src/schedule.js` - pure plan -> occurrences, local time, DST safe.
   `dayOccurrences` is one day with its answers: a dose taken before its time was
   changed stays listed and counts for the nearest open new time.
@@ -130,6 +139,12 @@ iPhone invite links open the app when built with `PEARCARE_ASSOCIATED_DOMAINS=1`
   per-viewer `seeder` on the `view:` row. DECISIONS 2026-11-30.
 
 Not built yet: showing the recovery phrase, backup file.
+
+## Tests with several phones
+
+`test/support/phones.js` runs each phone in its own process with its own clock
+(`shift`), time zone (`tz`) and version of `src/` (`released('v1.0.2', dir)`).
+Use it for anything about dates, zones or older versions.
 
 ## Canonical verify
 

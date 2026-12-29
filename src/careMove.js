@@ -39,6 +39,7 @@ const b4a = require('b4a')
 const { signValue, verifyValueWithSigner } = require('@peerloom/core/records')
 const { topicForKey } = require('@peerloom/core/swarm')
 const wire = require('./careWire')
+const { putRow: putCare } = require('./careRow')
 const mw = require('./moveWire')
 const { signAddWriter, mintRevokeWriter } = require('./admission')
 const { toInviteKey } = require('./shareLink')
@@ -64,11 +65,6 @@ function signPersonal (ctx, value) {
 }
 function stripPersonal (row) { const { sig, pubkey, updatedAt, v, ...keep } = row; return keep }
 function stripCare (row) { const { sig, signer, updatedAt, v, ...keep } = row; return keep }
-async function putCare (ctx, groupId, key, value) {
-  const row = signValue({ ...value, v: wire.WIRE_VERSION, signer: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
-  await ctx.append(groupId, { type: 'put', key, value: row })
-  return row
-}
 const viewGet = profiles.viewGet
 
 // One move at a time per phone.

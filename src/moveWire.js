@@ -36,6 +36,7 @@
 const b4a = require('b4a')
 const sodium = require('sodium-universal')
 const { signValue, verifyValue } = require('@peerloom/core/records')
+const { sortTime } = require('./careRow')
 
 const MOVED_KEY = 'moved'
 const MAX_SEALED = 64
@@ -97,7 +98,7 @@ function buildMoved ({ from, to, recipients, movedAt = Date.now() }) {
 }
 
 // The shape careWire checks before accepting a `moved` row (signature, role
-// and clock are checked there).
+// and dates are checked there).
 function validMovedShape (row) {
   if (!row || typeof row !== 'object') return false
   if (!isGroupId(row.from)) return false
@@ -141,7 +142,7 @@ function copies (key) {
 // anyone removed before) would be ignored on the new base, so the mover signs
 // it again: same fields and same updatedAt, `by` becomes the mover and
 // `origBy` keeps who first wrote it. Signing is deterministic, so doing this
-// twice (a resumed move) writes the same row, which LWW then ignores.
+// twice (a resumed move) writes the same row, which is then ignored.
 function copiedRow (key, row, { carried, identity, existing }) {
   if (!copies(key) || !row || typeof row !== 'object') return null
   let out = row
@@ -154,7 +155,7 @@ function copiedRow (key, row, { carried, identity, existing }) {
     }
     out = signValue({ ...rest, signer: me }, identity.secretKey)
   }
-  if (existing && (existing.sig === out.sig || existing.updatedAt >= out.updatedAt)) return null
+  if (existing && (existing.sig === out.sig || sortTime(existing) >= sortTime(out))) return null
   return out
 }
 

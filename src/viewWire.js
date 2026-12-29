@@ -16,7 +16,8 @@
 //                       unknown key, keeps taking day: rows.
 //
 // Every row carries `v: 1`, `signer`, `updatedAt` and `sig`, checked the same way
-// as care base rows (careWire baseChecks).
+// as care base rows (careWire baseChecks), and an owner's rows `after`
+// (src/careRow.js). A viewer's member: row may not have any other field.
 //
 // Who is an owner device: the pubkeys in `share:meta.owners`, a copy of the care
 // base's current owner member rows. The first share:meta is the bootstrap and
@@ -25,9 +26,7 @@
 // shown. A revoked share stays revoked and takes no new day: rows.
 
 const { verifyValueWithSigner } = require('@peerloom/core/records')
-
-const FUTURE_TS_TOLERANCE_MS = 5 * 60 * 1000
-const WIRE_VERSION = 1
+const { WIRE_VERSION, isLater } = require('./careRow')
 
 const SCOPES = ['pills', 'pills-named', 'daily']
 const ENTRY_TYPES = ['pill', 'move', 'eat']
@@ -49,20 +48,13 @@ const DAY_RANGE = { gt: 'day:', lt: 'day:~' }
 
 const isHex64 = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 
-function baseChecks (incoming, now) {
+function baseChecks (incoming) {
   if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return false
   if (incoming.v !== WIRE_VERSION) return false
   if (!isHex64(incoming.signer)) return false
   if (typeof incoming.updatedAt !== 'number' || !Number.isFinite(incoming.updatedAt)) return false
-  if (incoming.updatedAt > now + FUTURE_TS_TOLERANCE_MS) return false
+  if (incoming.after !== undefined && !Number.isFinite(incoming.after)) return false
   return verifyValueWithSigner(incoming, 'signer')
-}
-
-function lwwAccepts (incoming, existing) {
-  if (!existing || typeof existing.updatedAt !== 'number') return true
-  if (incoming.updatedAt < existing.updatedAt) return false
-  if (incoming.updatedAt === existing.updatedAt && String(incoming.sig) <= String(existing.sig)) return false
-  return true
 }
 
 const isOwnerIn = (meta, pubkey) => !!(meta && Array.isArray(meta.owners) && meta.owners.includes(pubkey))
@@ -113,12 +105,11 @@ function validTaskEntry (e) {
 //   key       the Hyperbee key being written
 //   incoming  the signed row
 //   existing  the row already at that key (or undefined)
-//   ctx       { meta, now }  meta: the current share:meta (or undefined)
+//   ctx       { meta }  the current share:meta (or undefined)
 // Returns 'accept' or 'reject'.
 function viewDecision (key, incoming, existing, ctx = {}) {
-  const now = typeof ctx.now === 'number' ? ctx.now : Date.now()
   if (typeof key !== 'string') return 'reject'
-  if (!baseChecks(incoming, now)) return 'reject'
+  if (!baseChecks(incoming)) return 'reject'
   const signer = incoming.signer
   const meta = ctx.meta
 
@@ -128,12 +119,12 @@ function viewDecision (key, incoming, existing, ctx = {}) {
       // Bootstrap: the creating owner device lists itself.
       if (!incoming.owners.includes(signer)) return 'reject'
       if (incoming.revoked === true) return 'reject'
-      return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+      return isLater(incoming, existing) ? 'accept' : 'reject'
     }
     if (!isOwnerIn(meta, signer)) return 'reject'
     // Ending a share is for good: a later write cannot bring it back.
     if (meta.revoked === true && incoming.revoked !== true) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   if (key.startsWith('day:')) {
@@ -143,7 +134,7 @@ function viewDecision (key, incoming, existing, ctx = {}) {
     if (!/^\d{8}$/.test(ymd) || incoming.date !== ymd) return 'reject'
     if (!Array.isArray(incoming.entries) || incoming.entries.length > MAX_ENTRIES) return 'reject'
     if (!incoming.entries.every(validEntry)) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   if (key.startsWith('tasks:')) {
@@ -153,7 +144,7 @@ function viewDecision (key, incoming, existing, ctx = {}) {
     if (!/^\d{8}$/.test(ymd) || incoming.date !== ymd) return 'reject'
     if (!Array.isArray(incoming.entries) || incoming.entries.length > MAX_ENTRIES) return 'reject'
     if (!incoming.entries.every(validTaskEntry)) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   if (key.startsWith('member:')) {
@@ -165,7 +156,7 @@ function viewDecision (key, incoming, existing, ctx = {}) {
       if (!['pubkey', 'displayName', 'updatedAt', 'v', 'signer', 'sig'].includes(f)) return 'reject'
     }
     if (incoming.displayName !== undefined && (typeof incoming.displayName !== 'string' || incoming.displayName.length > 80)) return 'reject'
-    return lwwAccepts(incoming, existing) ? 'accept' : 'reject'
+    return isLater(incoming, existing) ? 'accept' : 'reject'
   }
 
   return 'reject'

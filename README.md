@@ -24,7 +24,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 - **Can see** - family can see whether pills were taken that day. They cannot change anything, and you can stop sharing any time
 - **Can help** - a helper can mark pills and tasks done from their own phone, once you approve them. You can stop it any time, and a helper can leave on their own
 - **Your own devices** - link a second phone or tablet and they stay in step
-- **Travel** - reminders keep their clock time when you change time zone
+- **Travel** - your reminders keep their clock time when you change time zone, and someone you look after stays on their own time until you say they are with you
 - **Easy to read** - four text sizes and a light or dark look
 - **No accounts** - your identity is a key pair made on your phone, not an email or phone number
 
