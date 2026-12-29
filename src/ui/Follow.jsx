@@ -11,6 +11,7 @@ import { BottomSheet, RoundIcon, useBackLayer } from './components.jsx'
 import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
 import Scanner from './Scanner.jsx'
+import NotifyButton from './NotifyButton.jsx'
 import { todayYmd, clockWords } from './dates.js'
 
 const dateWords = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
@@ -91,7 +92,7 @@ function FollowCard ({ f, onRemove, onStop }) {
       )}
       {f.joined && !f.revoked && <span className='due'>Last update from their phone: {last || 'none yet'}</span>}
       {!f.revoked && f.alerts && f.alerts.pills && (
-        <span className='due'>You are told if a pill is not marked {graceWords(f.alerts.graceMinutes)} after its time.</span>
+        <span className='due'>You are told if a pill is not marked {graceWords(f.alerts.graceMinutes)} after its time. If you do not open PearCare for two days, it asks you once a day to check, for two weeks.</span>
       )}
       {!f.revoked && <button className='btn plain' style={{ margin: 0 }} onClick={() => onStop(f)}>Stop seeing their day</button>}
     </section>
@@ -112,8 +113,10 @@ export function FollowList ({ list, refresh, askNotifications = true }) {
   const [notifOk, setNotifOk] = useState(true)
   const wantsAlerts = askNotifications && (list || []).some((f) => !f.revoked && f.alerts && f.alerts.pills)
   useEffect(() => {
-    if (!wantsAlerts) return
-    call('shell:notifications:status', {}).then((r) => setNotifOk(!!r?.granted)).catch(() => {})
+    if (!wantsAlerts) return undefined
+    const check = () => call('shell:notifications:status', {}).then((r) => setNotifOk(!!r?.granted)).catch(() => {})
+    check()
+    return on('app:active', check)
   }, [wantsAlerts])
 
   const [stopBusy, setStopBusy] = useState(false)
@@ -140,10 +143,7 @@ export function FollowList ({ list, refresh, askNotifications = true }) {
       {wantsAlerts && !notifOk && (
         <div className='banner'>
           Notifications are off, so PearCare cannot tell you if a pill is not marked.
-          <button className='btn' onClick={async () => {
-            const r = await call('shell:notifications:request', {}).catch(() => null)
-            setNotifOk(!!r?.granted)
-          }}>Turn notifications on</button>
+          <NotifyButton onDone={setNotifOk}>Turn notifications on</NotifyButton>
         </div>
       )}
       {(list || []).map((f) => <FollowCard key={f.shareId} f={f} onRemove={remove} onStop={(f) => { setStopErr(''); setStopping(f) }} />)}

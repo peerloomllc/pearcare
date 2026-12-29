@@ -20,6 +20,8 @@
 //   canSchedule() -> Promise<boolean>   AlarmManager.canScheduleExactAlarms()
 //                                        (always true below Android 12)
 //   openSettings() -> Promise<boolean>  opens this app's "Alarms & reminders" page
+//   openNotifications(channelId?) -> Promise<boolean>  opens its notification
+//                                        page, or one channel's page
 // Written into android/ at prebuild (android/ is generated, see CLAUDE.md), the
 // same way with-android-webview-recovery.js does it.
 
@@ -59,19 +61,33 @@ class ExactAlarmModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModul
     fun openSettings(promise: Promise) {
         try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { promise.resolve(false); return }
-            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + reactApplicationContext.packageName))
-            // Start it from our own activity so Back returns to PearCare. With
-            // NEW_TASK from the app context it joined an old Settings task on the
-            // TCL and Back showed "Sound & vibration".
-            val activity = reactApplicationContext.currentActivity
-            if (activity != null) {
-                activity.startActivity(intent)
-            } else {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                reactApplicationContext.startActivity(intent)
-            }
+            open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + reactApplicationContext.packageName)))
             promise.resolve(true)
         } catch (e: Throwable) { promise.reject("exact_alarm_settings_failed", e) }
+    }
+
+    @ReactMethod
+    fun openNotifications(channelId: String?, promise: Promise) {
+        try {
+            val intent = Intent(if (channelId == null) Settings.ACTION_APP_NOTIFICATION_SETTINGS else Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, reactApplicationContext.packageName)
+            if (channelId != null) intent.putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+            open(intent)
+            promise.resolve(true)
+        } catch (e: Throwable) { promise.reject("notification_settings_failed", e) }
+    }
+
+    // Start it from our own activity so Back returns to PearCare. With NEW_TASK
+    // from the app context it joined an old Settings task on the TCL and Back
+    // showed "Sound & vibration".
+    private fun open(intent: Intent) {
+        val activity = reactApplicationContext.currentActivity
+        if (activity != null) {
+            activity.startActivity(intent)
+        } else {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            reactApplicationContext.startActivity(intent)
+        }
     }
 }
 `

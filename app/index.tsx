@@ -21,7 +21,7 @@ import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
 import { excludeFromBackup } from '../modules/backup-exclusion'
 import {
-  setupNotifications, notificationsGranted, requestNotifications, exactAlarmStatus,
+  setupNotifications, notificationsStatus, requestNotifications, openNotificationSettings, exactAlarmStatus,
   openExactAlarmSettings, syncReminders, remindLater,
 } from '../lib/reminders'
 import { drainTaps, onTapQueued, clearTaps } from '../lib/taps'
@@ -546,14 +546,24 @@ export default function Shell () {
           return reply(id, { ok: true })
         }
         case 'shell:notifications:status':
-          return reply(id, { granted: await notificationsGranted() })
+          return reply(id, await notificationsStatus())
         case 'shell:notifications:request': {
           _osUiActive = true
           try {
-            const granted = await requestNotifications()
+            const r = await requestNotifications()
             if (_backgroundedAt === 0) _osUiActive = false
-            if (granted) syncReminders(call).catch(() => {})
-            return reply(id, { granted })
+            if (r.granted) syncReminders(call).catch(() => {})
+            return reply(id, r)
+          } catch (err) {
+            _osUiActive = false
+            throw err
+          }
+        }
+        case 'shell:notifications:open': {
+          _osUiActive = true
+          try {
+            await openNotificationSettings(args?.channel === true)
+            return reply(id, { ok: true })
           } catch (err) {
             _osUiActive = false
             throw err

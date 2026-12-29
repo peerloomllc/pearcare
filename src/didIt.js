@@ -7,7 +7,7 @@
 // (log:{date}:{itemId}:{hhmm}) with `adhoc: true`. Two taps in one minute
 // are one entry.
 
-const { occurrencesOnDate, slotOf, timeOfSlot } = require('./schedule')
+const { occurrencesOnDate, dayOccurrences, slotOf, timeOfSlot } = require('./schedule')
 
 const WINDOW_MINUTES = 60
 
@@ -21,9 +21,8 @@ const minutesOf = (time) => { const [h, m] = String(time).split(':').map(Number)
 function decideDid ({ item, date, time, logs = {} }) {
   const now = minutesOf(time)
   let best = null
-  for (const o of occurrencesOnDate([item], date)) {
-    const log = logs['log:' + date + ':' + item.itemId + ':' + o.slot]
-    if (log && log.deleted !== true && log.status) continue // already answered
+  for (const o of dayOccurrences([item], date, logs)) {
+    if (o.status) continue // already answered
     const d = Math.abs(minutesOf(o.time) - now)
     if (d <= WINDOW_MINUTES && (!best || d < best.d)) best = { slot: o.slot, d }
   }
@@ -34,7 +33,7 @@ function decideDid ({ item, date, time, logs = {} }) {
 // The unscheduled entries of one date for these items: log rows marked
 // `adhoc` (or slot 'x') whose slot is not a scheduled time that day. A row
 // left at a time the schedule no longer has is not one: it was an answer to
-// a reminder. For today:get.
+// a reminder (dayOccurrences in src/schedule.js lists it). For today:get.
 // Returns occurrence-shaped entries with `adhoc: true`.
 function adhocEntries (items, date, logs = {}) {
   const out = []

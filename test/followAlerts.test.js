@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { planFollowAlerts, lastUpdateWords, entryState, inSentence } = require('../src/followAlerts')
+const { planFollowAlerts: planAll, lastUpdateWords, entryState, inSentence } = require('../src/followAlerts')
 const { localInstant, ymdOf, addDays } = require('../src/schedule')
 
 const pad = (n) => String(n).padStart(2, '0')
@@ -10,6 +10,9 @@ const at = (ymd, hhmm) => localInstant(ymd, hhmm)
 const TODAY = '20261129'
 const NOW = at(TODAY, '09:00')
 const opts = { now: NOW, timeWords, dateWords }
+const isCheck = (a) => a.id.startsWith('see:check:')
+const planFollowAlerts = (...args) => planAll(...args).filter((a) => !isCheck(a))
+const checks = (...args) => planAll(...args).filter(isCheck)
 
 const follow = (over = {}) => ({
   shareId: 'S1',
@@ -96,4 +99,27 @@ test('entryState: a partly taken time says how many', () => {
   assert.equal(entryState({ type: 'pill', status: 'open', of: 2, taken: 1 }, tw), '1 of 2 taken')
   assert.equal(entryState({ type: 'pill', status: 'open', of: 2, taken: 0 }, tw), 'Not yet')
   assert.equal(entryState({ type: 'pill', status: 'done', of: 2, taken: 2, at: 1 }, tw), 'Taken at 8:05')
+})
+
+test('from the third day one check a day, until day 14', () => {
+  const out = checks([follow({ latest: { date: TODAY, entries: follow().today } })], opts)
+  assert.equal(out.length, 12)
+  assert.equal(out[0].id, 'see:check:' + addDays(TODAY, 2))
+  assert.equal(out[0].at, at(addDays(TODAY, 2), '10:00'))
+  assert.equal(out[0].title, 'Rose')
+  assert.equal(out[0].body, "No news from Rose's phone since 29/11. Open PearCare to check their pills.")
+  assert.equal(out[11].at, at(addDays(TODAY, 13), '10:00'))
+  assert.match(out[11].body, /This is the last alert until you do\.$/)
+  assert.ok(out.slice(0, 11).every((a) => !/last alert/.test(a.body)))
+})
+
+test('several people share one check a day; none without alerts or pills', () => {
+  const latest = { date: TODAY, entries: follow().today }
+  const tom = follow({ shareId: 'S2', ownerName: 'Tom', latest: { date: TODAY, entries: [{ label: 'Night pills', type: 'pill', slot: '0600', status: 'open' }] } })
+  const out = checks([follow({ latest }), tom], opts)
+  assert.equal(out.length, 12)
+  assert.equal(out[0].at, at(addDays(TODAY, 2), '08:00'))
+  assert.equal(out[0].title, 'PearCare')
+  assert.match(out[0].body, /^No news lately from Rose and Tom\. /)
+  assert.deepEqual(checks([follow({ latest, alerts: null }), follow({ latest, revoked: true }), follow({ latest: null })], opts), [])
 })

@@ -25,6 +25,7 @@ import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
 import { Tour, AllSet, Progress, AppIcon, TourCard, tourCards, Dots } from './Onboarding.jsx'
 import { Character } from './Characters.jsx'
 import { setupSteps, stepsFor, stepProgress, startScreen } from '../onboarding.js'
+import NotifyButton from './NotifyButton.jsx'
 import { BottomSheet, TabBar, Toggle, ThemePicker, TopBar, Collapsible, RoundIcon, getBackDepth, subscribeBackDepth, popBackLayer } from './components.jsx'
 import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from './theme.js'
 import { pad2, todayYmd, clockWords } from './dates.js'
@@ -105,6 +106,10 @@ function dueMsOf (o) {
   }
   return Number.MAX_SAFE_INTEGER
 }
+
+// A pill whose time is more than an hour away: taking it now is asked about first.
+const EARLY_MS = 60 * 60 * 1000
+const isEarly = (o, nowMs) => o.type === 'pill' && !o.status && dueMsOf(o) - nowMs > EARLY_MS
 
 const isAndroid = () => window.__pearPlatform === 'android'
 
@@ -638,7 +643,9 @@ function NotifyStep ({ steps, back, next, kind, person }) {
       next={async () => { setAsked(true); await call('shell:notifications:request', {}).catch(() => {}); go() }}
       nextLabel={<><Bell size={26} />Allow</>}
       skip={go} skipLabel='Not now'
-    />
+    >
+      {!isAndroid() && <p className='muted' style={{ textAlign: 'center' }}>Open PearCare every few days, so the reminders keep coming.</p>}
+    </StepPage>
   )
 }
 
@@ -673,7 +680,9 @@ function AlarmsStep ({ steps, go }) {
 // --- today ----------------------------------------------------------------------
 
 // A pill for someone looked after (kind 'other') is given, not taken.
-const pillWords = (give) => (give ? { act: 'Gave it', done: 'Given' } : { act: 'Took it', done: 'Taken' })
+const pillWords = (give) => (give
+  ? { act: 'Gave it', done: 'Given', early: 'Give it early', earlyYes: 'Yes, I gave it' }
+  : { act: 'Took it', done: 'Taken', early: 'Take it early', earlyYes: 'Yes, I took it' })
 
 const titleOf = (o) => (o.type === 'pill' ? o.name : o.type === 'move' ? 'Time to move' : o.type === 'eat' ? 'Protein check' : o.name)
 
@@ -714,6 +723,7 @@ function Today ({ status, open, reload, onSetUp }) {
   const [pills, setPills] = useState([])
   const [checks, setChecks] = useState([])
   const [notifOk, setNotifOk] = useState(true)
+  const [quiet, setQuiet] = useState(false)
   const [alarmOk, setAlarmOk] = useState(true)
   const [day, setDay] = useState(todayYmd())
   const [sheetFor, setSheetFor] = useState(null)
@@ -762,6 +772,7 @@ function Today ({ status, open, reload, onSetUp }) {
     const n = await call('shell:notifications:status', {}).catch(() => ({ granted: true }))
     if (seq !== refreshSeqRef.current) return
     setNotifOk(!!n.granted)
+    setQuiet(!!n.quiet)
     const a = await call('shell:alarms:status', {}).catch(() => ({ allowed: true }))
     if (seq !== refreshSeqRef.current) return
     setAlarmOk(!a.applies || !!a.allowed)
@@ -779,7 +790,16 @@ function Today ({ status, open, reload, onSetUp }) {
   const [markMsg, setMarkMsg] = useState(null)
   // Today could not be read: say so instead of showing an empty day.
   const [loadErr, setLoadErr] = useState(false)
-  const mark = async (o, st) => {
+  // Just marked from the note: { o, req, saved, since }. It stays on the note
+  // with Undo for a few seconds, so a second tap cannot mark the next thing.
+  const [held, setHeld] = useState(null)
+  useEffect(() => {
+    if (!held) return undefined
+    const t = setTimeout(() => setHeld(null), HOLD_MS)
+    return () => clearTimeout(t)
+  }, [held])
+  useEffect(() => { setHeld(null) }, [careId])
+  const mark = async (o, st, hold = false) => {
     // A removed phone cannot save; bring the banner that says so into view.
     if (removedHere && !helped) {
       document.getElementById('removed-banner')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -795,10 +815,25 @@ function Today ({ status, open, reload, onSetUp }) {
       setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
       req = { date: o.date, itemId: o.itemId, slot: o.slot, status: st, care: careId }
     }
-    const ok = await call('log:mark', req).then(() => true).catch(() => false)
-    if (!ok) setMarkMsg('PearCare could not save that. Try again in a moment.')
+    const saved = call('log:mark', req).then(() => true).catch(() => false)
+    setHeld(hold ? { o, req, saved, since: Date.now() } : null)
+    if (!(await saved)) { setHeld(null); setMarkMsg('PearCare could not save that. Try again in a moment.') }
     refresh()
   }
+  const undoHeld = async () => {
+    // The second half of a double tap on "Took it" can land here.
+    if (!held || Date.now() - held.since < 1000) return
+    const { req, saved } = held
+    setHeld(null)
+    if (await saved) {
+      const ok = await call('log:mark', { ...req, status: null }).then(() => true).catch(() => false)
+      if (!ok) setMarkMsg('PearCare could not undo that. Try again in a moment.')
+    }
+    refresh()
+  }
+  // A pill far ahead asks first.
+  const [early, setEarly] = useState(null)
+  const done = (o, hold) => { if (isEarly(o, Date.now())) setEarly(o); else mark(o, 'done', hold) }
 
   // "Later" from the note: remember until when, on this phone, so the note
   // moves on to the next thing meanwhile. The reminder itself comes back as a
@@ -870,7 +905,13 @@ function Today ({ status, open, reload, onSetUp }) {
       {ringsHere && !notifOk && (
         <div className='banner'>
           Reminders are turned off, so PearCare cannot remind you.
-          <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>Turn reminders on</button>
+          <NotifyButton onDone={refresh}>Turn reminders on</NotifyButton>
+        </div>
+      )}
+      {ringsHere && notifOk && quiet && (
+        <div className='banner'>
+          PearCare's reminders are set to silent or off on this phone, so you may miss them.
+          <button className='btn' onClick={() => call('shell:notifications:open', { channel: true }).catch(() => {})}>Fix this</button>
         </div>
       )}
       {ringsHere && notifOk && !alarmOk && (
@@ -893,18 +934,19 @@ function Today ({ status, open, reload, onSetUp }) {
           <span className='due'>{pet ? 'You can add their tasks below.' : helped || forOther ? 'You can add their pills below.' : 'Add your first pill below.'}</span>
         </section>
       )}
-      {list && list.length > 0 && !next && waiting.length === 0 && (
+      {held && <MarkedCard o={held.o} give={give} undo={undoHeld} />}
+      {!held && list && list.length > 0 && !next && waiting.length === 0 && (
         <section className='note'>
           <p className='voice'>All done for today.</p>
         </section>
       )}
-      {list && !next && waiting.length > 0 && (
+      {!held && list && !next && waiting.length > 0 && (
         <section className='note'>
           <p className='voice'>I will remind you again at {clockWords(snoozed[occKey(waiting[0])])}.</p>
           <span className='due'>{titleOf(waiting[0])} {waiting[0].afterDone ? 'due ' + dueMomentWords(waiting[0].dueAt) : 'at ' + timeWords(waiting[0].time)}</span>
         </section>
       )}
-      {next && <NoteCard o={next} status={status} give={give} now={now} mark={mark} later={later} />}
+      {!held && next && <NoteCard o={next} status={status} give={give} now={now} done={done} later={later} />}
 
       {list && list.length > 0 && (
         <>
@@ -968,7 +1010,8 @@ function Today ({ status, open, reload, onSetUp }) {
 
       {status?.following > 0 && <SharedSection />}
 
-      <OccurrenceSheet o={sheetO} status={status} give={give} now={now} mark={mark} onClose={() => setSheetFor(null)} />
+      <OccurrenceSheet o={sheetO} status={status} give={give} now={now} mark={mark} done={done} onClose={() => setSheetFor(null)} />
+      <EarlySheet o={early} give={give} onYes={(o) => { setEarly(null); mark(o, 'done', true) }} onClose={() => setEarly(null)} />
     </div>
   )
 }
@@ -1055,7 +1098,7 @@ function saveSnoozed (m) {
 }
 
 // The note on the fridge: the voice line and the two answers.
-function NoteCard ({ o, status, give, now, mark, later }) {
+function NoteCard ({ o, status, give, now, done, later }) {
   const isPill = o.type === 'pill'
   const words = pillWords(give)
   const line = voiceLine(o, status)
@@ -1064,15 +1107,57 @@ function NoteCard ({ o, status, give, now, mark, later }) {
     ? (o.dueAt != null ? (overdue ? 'Overdue \u00b7 Due ' + dueMomentWords(o.dueAt) : 'Due ' + dueMomentWords(o.dueAt)) : afterDoneWords(o.afterDone))
     : ('at ' + timeWords(o.time))
   const due = [titleOf(o) + (o.afterDone ? ' \u00b7 ' : ' ') + whenPart, isPill ? o.detail : null].filter(Boolean).join(' \u00b7 ')
+  if (isEarly(o, now)) {
+    return (
+      <section className='note' aria-label='Next up'>
+        <p className='voice'>Next: {o.afterDone ? dueMomentWords(o.dueAt) : timeWords(o.time)}</p>
+        <span className='due'>{[titleOf(o), o.detail].filter(Boolean).join(' \u00b7 ')}</span>
+        <div className='acts'>
+          <button className='btn secondary' onClick={() => done(o, true)}>{words.early}</button>
+        </div>
+      </section>
+    )
+  }
   return (
     <section className='note' aria-label='Next up'>
       <p className='voice'>{line || titleOf(o)}</p>
       <span className='due' style={overdue ? { color: c.warn, fontWeight: 700 } : undefined}>{due}</span>
       <div className='acts'>
-        <button className='btn' data-haptic='success' onClick={() => mark(o, 'done')}>{isPill ? words.act : 'Done'}</button>
-        <button className='btn secondary later' onClick={() => later(o)}>Later</button>
+        <button className='btn' data-haptic='success' onClick={() => done(o, true)}>{isPill ? words.act : 'Done'}</button>
+        {/* Not due yet: it rings by itself at its time. */}
+        {dueMsOf(o) <= now && <button className='btn secondary later' onClick={() => later(o)}>Later</button>}
       </div>
     </section>
+  )
+}
+
+// The note for a few seconds after an answer.
+const HOLD_MS = 6000
+function MarkedCard ({ o, give, undo }) {
+  return (
+    <section className='note' role='status'>
+      <p className='voice'>{titleOf(o)}</p>
+      <div className='acts' style={{ alignItems: 'center' }}>
+        <span style={{ flex: '1 1 0', fontWeight: 700, color: c.success }}><CheckSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{o.type === 'pill' ? pillWords(give).done : 'Done'}</span>
+        <button className='btn secondary' onClick={undo}>Undo</button>
+      </div>
+    </section>
+  )
+}
+
+// "Take it early?" for a pill whose time is more than an hour away.
+function EarlySheet ({ o, give, onYes, onClose }) {
+  const last = useRef(o)
+  if (o) last.current = o
+  const x = o || last.current
+  if (!x) return null
+  const words = pillWords(give)
+  return (
+    <BottomSheet open={!!o} onClose={onClose} title={words.early + '?'}>
+      <p style={{ textAlign: 'center' }}>{titleOf(x)} is planned for {x.afterDone ? dueMomentWords(x.dueAt) : timeWords(x.time)}.</p>
+      <button className='btn' data-haptic='success' onClick={() => { if (o) onYes(o) }}>{words.earlyYes}</button>
+      <button className='btn secondary' onClick={onClose}>Not yet</button>
+    </BottomSheet>
   )
 }
 
@@ -1105,7 +1190,7 @@ function OccurrenceRow ({ o, give, now, onOpen }) {
 }
 
 // Tap a row: mark it, skip it or undo, the same choices the old cards had.
-function OccurrenceSheet ({ o, status, give, now, mark, onClose }) {
+function OccurrenceSheet ({ o, status, give, now, mark, done, onClose }) {
   const last = useRef(o)
   if (o) last.current = o
   const x = o || last.current
@@ -1127,7 +1212,7 @@ function OccurrenceSheet ({ o, status, give, now, mark, onClose }) {
       {x.status === 'skipped' && <p className='muted' style={{ fontWeight: 700 }}><MinusSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />Skipped</p>}
       {!x.status && (
         <>
-          <button className='btn' data-haptic='success' onClick={() => act('done')}>{isPill ? words.act : 'Done'}</button>
+          <button className='btn' data-haptic='success' onClick={() => { done(x); onClose() }}>{isPill ? words.act : 'Done'}</button>
           <button className='btn secondary' onClick={() => act('skipped')}>Skip this one</button>
         </>
       )}
@@ -1389,6 +1474,7 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
   const [items, setItems] = useState([])
   const [notifOk, setNotifOk] = useState(null)
+  const [quiet, setQuiet] = useState(false)
   const [alarm, setAlarm] = useState(null)
   const [voiceSheet, setVoiceSheet] = useState(false)
 
@@ -1396,7 +1482,9 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
   const ownId = status?.hasProfile ? status.profileId : null
   const refresh = useCallback(async () => {
     setItems(ownId ? await call('item:list', { care: ownId }).catch(() => []) : [])
-    setNotifOk(!!(await call('shell:notifications:status', {}).catch(() => ({}))).granted)
+    const n = await call('shell:notifications:status', {}).catch(() => ({}))
+    setNotifOk(!!n.granted)
+    setQuiet(!!n.quiet)
     setAlarm(await call('shell:alarms:status', {}).catch(() => null))
   }, [ownId])
   useEffect(() => { refresh(); return on('app:active', refresh) }, [refresh])
@@ -1458,8 +1546,9 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
       )}
 
       <Collapsible title='Notifications' icon={Bell} {...sec('notify')}>
-        <div className='setting-row'><span>{own ? 'Reminders' : 'Notifications'}</span><b>{notifOk === null ? '...' : notifOk ? 'On' : 'Off'}</b></div>
-        {notifOk === false && <button className='btn' onClick={async () => { await call('shell:notifications:request', {}).catch(() => {}); refresh() }}>{own ? 'Turn reminders on' : 'Turn notifications on'}</button>}
+        <div className='setting-row'><span>{own ? 'Reminders' : 'Notifications'}</span><b>{notifOk === null ? '...' : !notifOk ? 'Off' : quiet ? 'Silent or off' : 'On'}</b></div>
+        {notifOk === false && <NotifyButton onDone={refresh}>{own ? 'Turn reminders on' : 'Turn notifications on'}</NotifyButton>}
+        {notifOk && quiet && <button className='btn' onClick={() => call('shell:notifications:open', { channel: true }).catch(() => {})}>Fix this</button>}
         {own && alarm && alarm.applies && (
           <>
             <div className='setting-row' style={{ borderTop: `1px solid ${c.divider}`, paddingTop: 8 }}><span>Ring on time (Alarms and reminders)</span><b>{alarm.allowed ? 'On' : 'Off'}</b></div>

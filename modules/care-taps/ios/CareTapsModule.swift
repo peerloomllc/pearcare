@@ -17,6 +17,9 @@ import UserNotifications
 //   - "Later": adds the repeat itself ('later:' + occurrence id, same content
 //     and category, 10 minutes out);
 //   - "Took it": removes a pending 'later:' repeat.
+// An unanswered pill rings once more ('again:' + occurrence id, set by
+// lib/reminders.ts): "Took it" removes that one too and "Later" moves it to half
+// an hour after the repeat.
 // It returns true, so expo does not queue the response for JS. The expo
 // emitter still sees it, but PearCare's JS no longer listens for responses;
 // it drains the queue instead (lib/taps.ts). NotificationCenterManager calls
@@ -86,6 +89,8 @@ final class CareTapsStore {
 final class CareTapsDelegate: NotificationDelegate {
   static let shared = CareTapsDelegate()
   static let laterSeconds: TimeInterval = 10 * 60
+  // The same as AGAIN_MINUTES in src/reminderPlan.js.
+  static let againSeconds: TimeInterval = 30 * 60
 
   func didReceive(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) -> Bool {
     let action = response.actionIdentifier
@@ -107,15 +112,21 @@ final class CareTapsDelegate: NotificationDelegate {
     ])
 
     let center = UNUserNotificationCenter.current()
-    center.removeDeliveredNotifications(withIdentifiers: [request.identifier])
     let laterId = "later:" + occ
+    let againId = "again:" + occ
+    let pill = info["type"] as? String == "pill"
+    center.removeDeliveredNotifications(withIdentifiers: [occ, laterId, againId])
     if action == "later" {
       if let content = request.content.mutableCopy() as? UNMutableNotificationContent {
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: CareTapsDelegate.laterSeconds, repeats: false)
         center.add(UNNotificationRequest(identifier: laterId, content: content, trigger: trigger))
+        if pill {
+          let again = UNTimeIntervalNotificationTrigger(timeInterval: CareTapsDelegate.laterSeconds + CareTapsDelegate.againSeconds, repeats: false)
+          center.add(UNNotificationRequest(identifier: againId, content: content, trigger: again))
+        }
       }
     } else {
-      center.removePendingNotificationRequests(withIdentifiers: [laterId])
+      center.removePendingNotificationRequests(withIdentifiers: [laterId, againId])
       let afterDoneMs = (info["afterDoneMs"] as? NSNumber)?.int64Value ?? 0
       if afterDoneMs > 0, let itemId = info["itemId"] as? String, !itemId.isEmpty,
          let content = request.content.mutableCopy() as? UNMutableNotificationContent {
@@ -134,6 +145,10 @@ final class CareTapsDelegate: NotificationDelegate {
         let delay = max(1.0, TimeInterval(afterDoneMs) / 1000.0)
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
         center.add(UNNotificationRequest(identifier: nextOcc, content: content, trigger: trigger))
+        if pill {
+          let again = UNTimeIntervalNotificationTrigger(timeInterval: delay + CareTapsDelegate.againSeconds, repeats: false)
+          center.add(UNNotificationRequest(identifier: "again:" + nextOcc, content: content, trigger: again))
+        }
       }
     }
     NotificationCenter.default.post(name: .careTapsChanged, object: nil)
@@ -170,6 +185,32 @@ public class CareTapsModule: Module {
     }
     AsyncFunction("ack") { (ids: [String]) -> Int in
       return CareTapsStore.shared.ack(ids)
+    }
+    // expo-notifications stores the phone's time zone in every calendar trigger,
+    // so after travel it would ring at the old zone's clock time. Set those again
+    // without a zone: then iOS uses the zone the phone is in. Returns how many.
+    AsyncFunction("followClock") { (promise: Promise) in
+      let center = UNUserNotificationCenter.current()
+      center.getPendingNotificationRequests { requests in
+        let group = DispatchGroup()
+        var moved = 0
+        for request in requests {
+          guard let old = request.trigger as? UNCalendarNotificationTrigger, !old.repeats,
+                old.dateComponents.calendar != nil || old.dateComponents.timeZone != nil else { continue }
+          var clock = DateComponents()
+          clock.year = old.dateComponents.year
+          clock.month = old.dateComponents.month
+          clock.day = old.dateComponents.day
+          clock.hour = old.dateComponents.hour
+          clock.minute = old.dateComponents.minute
+          clock.second = old.dateComponents.second
+          let trigger = UNCalendarNotificationTrigger(dateMatching: clock, repeats: false)
+          moved += 1
+          group.enter()
+          center.add(UNNotificationRequest(identifier: request.identifier, content: request.content, trigger: trigger)) { _ in group.leave() }
+        }
+        group.notify(queue: .main) { promise.resolve(moved) }
+      }
     }
   }
 }

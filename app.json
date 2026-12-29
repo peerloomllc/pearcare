@@ -14,6 +14,9 @@
         "applinks:peerloomllc.com"
       ],
       "buildNumber": "10",
+      "entitlements": {
+        "com.apple.developer.usernotifications.time-sensitive": true
+      },
       "infoPlist": {
         "NSCameraUsageDescription": "Used only to scan a PearCare invite QR code. Nothing is recorded or sent."
       }

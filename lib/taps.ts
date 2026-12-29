@@ -16,7 +16,7 @@ const { planDrain, parseQueue } = require('../src/tapQueue')
 const { ymdOf, hhmmOf, slotOf } = require('../src/schedule')
 
 type Call = (method: string, args?: any) => Promise<any>
-type Native = { read(): Promise<string>, ack(ids: string[]): Promise<number>, addListener?: (ev: string, fn: () => void) => { remove(): void } }
+type Native = { read(): Promise<string>, ack(ids: string[]): Promise<number>, followClock?: () => Promise<number>, addListener?: (ev: string, fn: () => void) => { remove(): void } }
 
 const native: Native | null = Platform.OS === 'android'
   ? (NativeModules.CareTaps ?? null)
@@ -77,6 +77,13 @@ export function onTapQueued (fn: () => void): () => void {
     const sub = native.addListener?.('CareTapsChanged', fn)
     return () => sub?.remove()
   } catch { return () => {} }
+}
+
+// iPhone: let the clock reminders follow the phone to a new time zone (the iOS
+// half of CareZone, modules/care-taps).
+export async function followClock (): Promise<number> {
+  if (Platform.OS !== 'ios' || !native?.followClock) return 0
+  return native.followClock()
 }
 
 // "Set this phone up again": drop every queued tap, so none is written into the

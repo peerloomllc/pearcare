@@ -11,6 +11,11 @@ const { ymdOf, addDays, timeOfSlot, localInstant } = require('./schedule')
 const DEFAULT_GRACE_MINUTES = 120
 const MAX_ALERTS = 16
 const ID_PREFIX = 'see:'
+// Per-pill alerts cover today and tomorrow. This phone gets no news while
+// PearCare stays closed, so after that it cannot know what was taken: one
+// "please check" a day follows, up to and including day CHECK_DAYS.
+const PILL_DAYS = 2
+const CHECK_DAYS = 14
 
 // "Morning pills" reads "their morning pills" inside a sentence; a pill's own
 // name stays as the owner wrote it.
@@ -51,7 +56,8 @@ function pillsFor (f, date, today) {
 //   follows       the reply to follow:list
 //   now           ms
 //   timeWords, dateWords  as for lastUpdateWords
-// Returns [{ id, at, title, body, shareId }], soonest first, at most `limit`.
+// Returns [{ id, at, title, body, shareId }], soonest first, at most `limit`
+// per-pill alerts and then the daily checks.
 function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, limit = MAX_ALERTS } = {}) {
   const today = ymdOf(now)
   const out = []
@@ -60,7 +66,7 @@ function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, li
     const grace = Number.isInteger(f.alerts.graceMinutes) ? f.alerts.graceMinutes : DEFAULT_GRACE_MINUTES
     const name = (f.ownerName || '').trim() || 'they'
     const last = lastUpdateWords(f.lastUpdate, { now, timeWords, dateWords })
-    for (const date of [today, addDays(today, 1)]) {
+    for (const date of Array.from({ length: PILL_DAYS }, (_, i) => addDays(today, i))) {
       let n = 0
       for (const e of pillsFor(f, date, today)) {
         if (e.status !== 'open' || !/^\d{4}$/.test(e.slot)) continue
@@ -78,7 +84,39 @@ function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, li
     }
   }
   out.sort((a, b) => a.at - b.at)
-  return out.slice(0, limit)
+  return out.slice(0, limit).concat(planChecks(follows, { today, dateWords }))
 }
 
-module.exports = { planFollowAlerts, lastUpdateWords, entryState, inSentence, DEFAULT_GRACE_MINUTES, MAX_ALERTS, ID_PREFIX }
+// The daily checks: one a day for everyone followed together, when the first
+// alert of that day would come. The last one says that they stop.
+function planChecks (follows, { today, dateWords }) {
+  const people = []
+  for (const f of follows || []) {
+    if (!f || f.revoked || !f.alerts || f.alerts.pills !== true) continue
+    const grace = Number.isInteger(f.alerts.graceMinutes) ? f.alerts.graceMinutes : DEFAULT_GRACE_MINUTES
+    const slots = pillsFor(f, addDays(today, 1), today).map((e) => e.slot).filter((s) => /^\d{4}$/.test(s)).sort()
+    if (slots.length) people.push({ name: (f.ownerName || '').trim(), grace, slot: slots[0], last: f.lastUpdate, shareId: f.shareId })
+  }
+  if (!people.length) return []
+  const one = people.length === 1 ? people[0] : null
+  const names = people.map((p) => p.name || 'someone')
+  const news = !one
+    ? 'No news lately from ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + '.'
+    : Number.isFinite(one.last) && one.last > 0
+      ? 'No news from ' + (one.name ? one.name + "'s" : 'their') + ' phone since ' + dateWords(one.last) + '.'
+      : 'No news from ' + (one.name ? one.name + "'s" : 'their') + ' phone yet.'
+  const out = []
+  for (let i = PILL_DAYS; i < CHECK_DAYS; i++) {
+    const date = addDays(today, i)
+    out.push({
+      id: ID_PREFIX + 'check:' + date,
+      at: Math.min(...people.map((p) => localInstant(date, timeOfSlot(p.slot)) + p.grace * 60 * 1000)),
+      shareId: people[0].shareId,
+      title: (one && one.name) || 'PearCare',
+      body: news + ' Open PearCare to check their pills.' + (i === CHECK_DAYS - 1 ? ' This is the last alert until you do.' : ''),
+    })
+  }
+  return out
+}
+
+module.exports = { planFollowAlerts, lastUpdateWords, entryState, inSentence, DEFAULT_GRACE_MINUTES, MAX_ALERTS, ID_PREFIX, CHECK_DAYS }

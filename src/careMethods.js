@@ -13,7 +13,7 @@ const wire = require('./careWire')
 const viewWire = require('./viewWire')
 const { projectDay, projectTasks, sameEntries } = require('./shareProjection')
 const { encodeSeeLink } = require('./shareLink')
-const { occurrencesOnDate, addDays, ymdOf, isAfterDone, afterDoneOccurrence } = require('./schedule')
+const { dayOccurrences, answeredKeys, addDays, ymdOf, isAfterDone, afterDoneOccurrence } = require('./schedule')
 const { decideDid, adhocEntries } = require('./didIt')
 const { VOICE_IDS, DEFAULT_VOICE } = require('./voices')
 const { putPersonal, getPersonal, listPersonal, getDeviceLink, provisionMnemonic, currentDeviceLink } = require('./deviceLink')
@@ -133,10 +133,15 @@ async function readItems (base) {
   return out
 }
 
-async function readLogs (base, fromYmd, toYmd) {
+// Log rows of a date range, by date: { yyyymmdd: { key: row } }.
+async function readLogDays (base, fromYmd, toYmd) {
   const out = {}
   for await (const { key, value } of base.view.createReadStream(wire.logRange(fromYmd, toYmd))) {
-    if (value && !value.deleted && value.status) out[key] = value.status
+    if (!value || value.deleted || !value.status) continue
+    const k = wire.parseLogKey(key)
+    if (!k) continue
+    if (!out[k.date]) out[k.date] = {}
+    out[k.date][key] = value
   }
   return out
 }
@@ -781,10 +786,7 @@ const methods = {
     const { base } = await requireCare(ctx, care)
     const items = await readItems(base)
     const logRows = await readLogRows(base, ymd)
-    const out = occurrencesOnDate(items, ymd).map((o) => {
-      const row = logRows[wire.logKey(ymd, o.itemId, o.slot)]
-      return { ...o, status: row ? row.status : null }
-    })
+    const out = dayOccurrences(items, ymd, logRows).map(({ log, ...o }) => o)
     // Things noted as they happen ("Did it") and today's afterDone completions.
     const noted = adhocEntries(items, ymd, logRows)
     const dated = out.concat(noted).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : String(a.name).localeCompare(String(b.name))))
@@ -884,7 +886,10 @@ const methods = {
         }
         out.items.push(pub)
       }
-      Object.assign(out.status, await readLogs(base, addDays(fromYmd, -1), addDays(fromYmd, n)))
+      for (const [ymd, rows] of Object.entries(await readLogDays(base, addDays(fromYmd, -1), addDays(fromYmd, n)))) {
+        for (const [key, row] of Object.entries(rows)) out.status[key] = row.status
+        Object.assign(out.status, answeredKeys(items, ymd, rows))
+      }
     }
     return out
   },

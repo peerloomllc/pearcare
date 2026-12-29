@@ -152,7 +152,7 @@ export function NewShare ({ myName, onNamed, onMade, person, kind }) {
         <span>{alertWords}</span>
         <Toggle on={alerts} onChange={setAlerts} label={alertWords} />
       </div>
-      {alerts && <p className='muted'>Their phone tells them if a pill is still not marked 2 hours after its time.</p>}
+      {alerts && <p className='muted'>Their phone tells them if a pill is still not marked 2 hours after its time. If they do not open PearCare for two days, it asks them once a day to check, for two weeks.</p>}
       <p className='muted'>They never see {person ? 'the' : 'your'} plan, notes or weight, and they cannot change anything.</p>
       {msg && <p className='banner'>{msg}</p>}
       <button className='btn' data-haptic='success' disabled={busy} onClick={make}>Make the invite</button>
