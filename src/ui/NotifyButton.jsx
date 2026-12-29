@@ -21,7 +21,7 @@ export default function NotifyButton ({ onDone, children }) {
       <BottomSheet open={help} onClose={() => setHelp(false)} title='Turn on notifications'>
         <p style={{ textAlign: 'center' }}>
           {window.__pearPlatform === 'ios'
-            ? <>On the next screen, tap <b>Notifications</b> and turn on <b>Allow Notifications</b>. Then come back here.</>
+            ? <>On the next screen, turn on <b>Allow Notifications</b>. Then come back here.</>
             : <>On the next screen, turn on <b>notifications</b> for PearCare. Then come back here.</>}
         </p>
         <button className='btn' onClick={openSettings}>Open the setting</button>
