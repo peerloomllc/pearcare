@@ -38,6 +38,9 @@ try {
 const Hyperswarm = require('hyperswarm')
 const relay = require('./relay')
 
+// Hyperswarm can swap a working connection for a dead one; see src/hyperswarmDupPatch.js.
+require('./hyperswarmDupPatch').applyDupFix(Hyperswarm)
+
 const engine = createGroupEngine({
   mark,
   // The relay backstop (proposals/2026-11-30-blind-relay-adoption.md, as in
