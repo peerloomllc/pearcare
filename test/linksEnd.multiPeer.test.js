@@ -163,3 +163,22 @@ test('cancelled with 1.0.2: the update moves the log once', async (t) => {
   await pause(17000)
   assert.equal((await row()).groupId, groupId, 'once')
 })
+
+test('a helper who was stopped while their phone was off: what they marked does not count', async (t) => {
+  const net = await testNet(t)
+  const { owner, ann, itemId, log } = await withAnn(net)
+  const old = await log()
+  const ben = await net.phone()
+  const { inv } = await letHelp(owner, ben, 'Ben')
+  await ben.online(false)
+  await ben.call('log:mark', { date: DATE, itemId, slot: '0800', status: 'done', care: old })
+  await ann.online(false) // still helps, so the old log stays
+  await ann.call('log:mark', { date: DATE, itemId, slot: '2000', status: 'done', care: old })
+  await owner.call('help:remove', { inv })
+  await ben.online(true)
+  await pause(17000)
+  await ann.online(true)
+  await waitFor("Ann's mark arrives", async () => (await dose(owner, itemId, '2000')) === 'done')
+  await pause(17000)
+  assert.equal(await owner.call('raw:get', { groupId: await log(), key: 'log:' + DATE + ':' + itemId + ':0800' }), null)
+})

@@ -983,7 +983,7 @@ const methods = {
   //   care   the own profile (profileId); default the one shown
   'help:create': async ({ label = '', care } = {}, ctx) => {
     ensure(ctx)
-    await endLinks(ctx, await requireOwn(ctx, care))
+    await endLinks(ctx, await requireOwn(ctx, care)).catch(() => {})
     const own = await requireOwn(ctx, care)
     const inv = newEntityId()
     const now = Date.now()

@@ -94,16 +94,15 @@ async function readRange (base, range) {
 // The base a row's care log moved from, then the ones before it.
 const olderBases = (row) => [row?.movedFrom, ...(Array.isArray(row?.alsoFrom) ? row.alsoFrom : [])].filter(Boolean)
 
-// Rows this phone wrote to an old base that the new one lacks (marked while the
-// move ran or while the phone was off). They keep their signature: this phone
-// is a member on the new base.
-async function copyOwnRows (ctx, oldBase, newBase) {
-  const me = pubkeyHex(ctx)
+// Rows an old base has and the new one lacks (marked while the move ran or while
+// a phone was off), written by `signers`: this phone, or on an owner device
+// everyone who is a member on the new base. They keep their signature.
+async function copyMissed (ctx, oldBase, newBase, signers = new Set([pubkeyHex(ctx)])) {
   const ops = []
   for (const range of [wire.ITEM_RANGE, { gt: 'log:', lt: 'log:~' }, { gte: 'about', lte: 'about' }]) {
     for (const { key, value } of await readRange(oldBase, range)) {
-      if (!value || value.signer !== me) continue
-      const out = mw.copiedRow(key, value, { carried: new Set([me]), identity: ctx.identity, existing: await viewGet(newBase, key) })
+      if (!value || !signers.has(value.signer)) continue
+      const out = mw.copiedRow(key, value, { carried: signers, identity: ctx.identity, existing: await viewGet(newBase, key) })
       if (out) ops.push({ type: 'put', key, value: out })
     }
   }
@@ -333,7 +332,7 @@ async function copyLate (ctx, m, own) {
   const seen = ob.view.version
   if (m.seen === seen) return m
   const members = (await readRange(nb, wire.MEMBER_RANGE)).filter((r) => wire.roleOf(r.value)).map((r) => r.value.pubkey)
-  await copyRows(ctx, ob, own.groupId, new Set(members))
+  await copyMissed(ctx, ob, nb, new Set(members))
   m = { ...m, seen }
   await putMarker(ctx, m)
   return m
@@ -478,7 +477,7 @@ async function _finishFollow (ctx, row) {
   if (!nb || !nb.writable) return false
   for (const g of olderBases(row)) {
     const ob = ctx.bases.get(g)
-    if (ob) await copyOwnRows(ctx, ob, nb)
+    if (ob) await copyMissed(ctx, ob, nb)
     // Device-local choices follow the person.
     if ((await ctx.localDb.get('local:active').catch(() => null))?.value?.id === g) await profiles.setActive(ctx, to)
     const map = await profiles.remindMap(ctx)
@@ -509,7 +508,7 @@ module.exports = {
   followMove,
   finishFollow,
   olderBases,
-  copyOwnRows,
+  copyMissed,
   _hooks,
   MARKER,
   DEVICE_OFF,

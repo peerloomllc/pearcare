@@ -345,7 +345,7 @@ async function finishOneMove (ctx, own) {
   for (const g of move.olderBases(own)) {
     const ob = ctx.bases.get(g)
     if (!ob || (await ctx.localDb.get(move.MARKER + g).catch(() => null))?.value) continue
-    await move.copyOwnRows(ctx, ob, nb)
+    await move.copyMissed(ctx, ob, nb)
     await ctx.localDb.del('groups:joined:' + g).catch(() => {})
     await ctx.localDb.del(OWN_MOUNT + g).catch(() => {})
     await ctx.destroyGroup(g).catch(() => {})
