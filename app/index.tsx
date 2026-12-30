@@ -8,7 +8,7 @@
 // worklet.
 
 import { useEffect, useRef, useState } from 'react'
-import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking, Appearance, KeyboardAvoidingView, PermissionsAndroid } from 'react-native'
+import { View, Platform, StatusBar, BackHandler, AppState, NativeModules, Share, Linking, Appearance, KeyboardAvoidingView, PermissionsAndroid, PixelRatio } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -58,11 +58,10 @@ const phoneTheme = (): Theme => (Appearance.getColorScheme() === 'dark' ? 'dark'
 // scales the WebView's text with textZoom; iOS with -webkit-text-size-adjust.
 // Both scale text only, so boxes and buttons grow to fit it.
 const TEXT_SIZE_KEY = 'pearcare:textSize'
-// The default by profile, kept only so the next start paints at that size.
+// The default (src/textSize.js), kept only so the next start paints at that size.
 const TEXT_SIZE_AUTO_KEY = 'pearcare:textSizeAuto'
-// Small (90) is the default; 100 up is for an older person looking after
-// themselves. Until the person picks one, the UI applies a
-// default by profile without storing it (shell:textSize:set with auto).
+// Until the person picks one, the UI applies a default from the phone's text size
+// and the profile without storing it (shell:textSize:set with auto).
 // Small was 80% until 2026-11-30; it took secondary text under DESIGN.md's
 // 17px floor, so it is now 90% and a stored 80 reads as 90.
 const TEXT_SIZES = [90, 100, 120, 140]
@@ -623,7 +622,7 @@ export default function Shell () {
           } catch { _osUiActive = false; return reply(id, { granted: false }) }
         }
         case 'shell:textSize:get':
-          return reply(id, { size: await loadTextSize(), stored: !!(await AsyncStorage.getItem(TEXT_SIZE_KEY).catch(() => null)) })
+          return reply(id, { size: await loadTextSize(), stored: !!(await AsyncStorage.getItem(TEXT_SIZE_KEY).catch(() => null)), phone: PixelRatio.getFontScale() })
         case 'shell:textSize:set': {
           const size = cleanTextSize(args?.size)
           setTextSize(size)

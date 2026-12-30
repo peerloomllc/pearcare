@@ -33,6 +33,7 @@ import { todayYmd, clockWords, phoneZone, otherClock, setShownZone, shownZone, c
 import { isZone, clockIn, instantIn, cityOf } from '../zone.js'
 import { addDays, isLate } from '../schedule.js'
 import { twiceWords } from '../marks.js'
+import { defaultTextSize } from '../textSize.js'
 
 // Where first run got to: a setup step name, or 'allset', 'done', 'follow' or
 // 'help' (see src/onboarding.js).
@@ -162,14 +163,16 @@ export default function App () {
     return () => document.removeEventListener('click', onTap, true)
   }, [])
   const [status, setStatus] = useState(null)
-  // No size picked yet: follow the phone's first profile (defaultTextSize).
+  // No size picked yet: follow the phone's text size (src/textSize.js).
   useEffect(() => {
     if (!status) return
-    call('shell:textSize:get', {}).then((r) => {
+    const follow = () => call('shell:textSize:get', {}).then((r) => {
       if (r?.stored) return
-      const want = defaultTextSize(status)
+      const want = defaultTextSize(status, r?.phone)
       if (r?.size !== want) { markTextSize(want); call('shell:textSize:set', { size: want, auto: true }).catch(() => {}) }
     }).catch(() => {})
+    follow()
+    return on('app:active', follow)
   }, [status])
   setShownZone(status?.active?.zone)
   // Their time zone can change, or arrive, while PearCare is open.
@@ -1559,14 +1562,6 @@ const BUILT_IN = {
 function markTextSize (size) { try { document.documentElement.dataset.textsize = String(size) } catch {} }
 
 const TEXT_SIZE_CHOICES = [[90, 'Small'], [100, 'Medium'], [120, 'Large'], [140, 'Larger']]
-
-// The text size before the person picks one: larger for someone looking after
-// themselves (the first own profile is 'self'), the suite's usual size for
-// everyone else, including a phone that only follows or helps others.
-function defaultTextSize (status) {
-  const first = (status?.profiles || []).find((p) => p.own)
-  return first && first.kind === 'self' ? 100 : 90
-}
 
 const SETTINGS_OPEN_KEY = 'pearcare:settingsOpen'
 

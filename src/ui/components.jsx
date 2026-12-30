@@ -147,7 +147,7 @@ export function BottomSheet ({ open, onClose, title, children, z = 100 }) {
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: z, background: shown ? 'var(--scrim)' : 'rgba(0,0,0,0)', transition: 'background 280ms ease', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
       <div ref={sheetRef} role='dialog' aria-label={title} onClick={(e) => e.stopPropagation()} style={{ position: 'relative', width: '100%', maxWidth: 640, background: c.surface.card, borderRadius: `${r.sheet}px ${r.sheet}px 0 0`, maxHeight: '88dvh', overflowY: 'auto', overscrollBehavior: 'contain', transform: shown ? 'translateY(0)' : 'translateY(100%)', transition: SHEET_EASE, padding: `${sp.sm}px ${sp.lg}px calc(var(--pear-safe-bottom) + ${sp.xl}px)` }}>
-        <div style={{ width: 40, height: 5, borderRadius: 3, background: c.track, margin: '6px auto 12px' }} />
+        <div style={{ width: 40, height: 5, borderRadius: 3, background: c.edge, margin: '6px auto 12px' }} />
         <IconButton label='Close' onClick={onClose} style={{ position: 'absolute', top: sp.xs, right: sp.xs }}><X size={26} weight='regular' /></IconButton>
         {title ? <h2 style={{ textAlign: 'center', fontFamily: SERIF, fontSize: 24, margin: `0 0 ${sp.base}px`, padding: '0 48px' }}>{title}</h2> : null}
         {children}
@@ -160,8 +160,8 @@ export function BottomSheet ({ open, onClose, title, children, z = 100 }) {
 export function Toggle ({ on: isOn, onChange, label, disabled }) {
   return (
     <button role='switch' aria-checked={!!isOn} aria-label={label} disabled={disabled} onClick={() => { if (!disabled) onChange(!isOn) }} style={{ minWidth: 72, minHeight: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', padding: 0, cursor: disabled ? 'default' : 'pointer', flexShrink: 0, opacity: disabled ? 0.5 : 1 }}>
-      <span style={{ position: 'relative', width: 60, height: 34, borderRadius: r.full, background: isOn ? c.primary : c.track, transition: 'background 160ms' }}>
-        <span style={{ position: 'absolute', top: 3, left: isOn ? 29 : 3, width: 28, height: 28, borderRadius: '50%', background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,0.35)', transition: 'left 160ms' }} />
+      <span style={{ position: 'relative', width: 60, height: 34, borderRadius: r.full, background: isOn ? c.primary : c.edge, transition: 'background 160ms' }}>
+        <span style={{ position: 'absolute', top: 3, left: isOn ? 29 : 3, width: 28, height: 28, borderRadius: '50%', background: c.text.onPrimary, boxShadow: '0 1px 3px rgba(0,0,0,0.35)', transition: 'left 160ms' }} />
       </span>
     </button>
   )

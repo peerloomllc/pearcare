@@ -18,7 +18,7 @@ export const colors = {
   error: v('error'), warn: v('warn'), warnBg: v('warn-bg'), success: v('success'), note: v('note'),
   text: { primary: v('text-primary'), secondary: v('text-secondary'), muted: v('text-muted'), onPrimary: v('text-on-primary') },
   surface: { base: v('surface-base'), card: v('surface-card'), elevated: v('surface-elevated'), input: v('surface-input') },
-  border: v('border'), divider: v('divider'), track: v('track'),
+  border: v('border'), divider: v('divider'), edge: v('edge'),
 }
 
 // Light (the paper) is the plain :root, so a page with no data-theme yet is
@@ -29,7 +29,7 @@ const THEME_VARS = `
   --color-error:#a3271d; --color-warn:#8a4f00; --color-warn-bg:#fbecc8; --color-success:#2f5a3e; --color-note:#c98b4a;
   --color-text-primary:#2a2620; --color-text-secondary:#5e5546; --color-text-muted:#6b6152; --color-text-on-primary:#ffffff;
   --color-surface-base:#f4efe4; --color-surface-card:#fffdf8; --color-surface-elevated:#efe7d7; --color-surface-input:#fffdf8;
-  --color-border:#ddd4c2; --color-divider:#e6ddcb; --color-track:#cfc5b1;
+  --color-border:#ddd4c2; --color-divider:#e6ddcb; --color-edge:#94815b;
   --note-shadow:0 1px 0 #d9cfbd, 0 8px 22px rgba(60,45,20,0.12); --scrim:rgba(42,38,32,0.55);
 }
 :root[data-theme="dark"]{
@@ -37,7 +37,7 @@ const THEME_VARS = `
   --color-error:#f0897c; --color-warn:#f0c070; --color-warn-bg:#3a2e1a; --color-success:#93cfa0; --color-note:#c98b4a;
   --color-text-primary:#f1ece2; --color-text-secondary:#bdb29f; --color-text-muted:#9e9381; --color-text-on-primary:#10261a;
   --color-surface-base:#1c1915; --color-surface-card:#28231d; --color-surface-elevated:#332d25; --color-surface-input:#221e19;
-  --color-border:#3d362c; --color-divider:#3a332a; --color-track:#4a4238;
+  --color-border:#3d362c; --color-divider:#3a332a; --color-edge:#847664;
   --note-shadow:0 1px 0 #14110e, 0 8px 22px rgba(0,0,0,0.35); --scrim:rgba(0,0,0,0.6);
 }`
 
@@ -149,7 +149,7 @@ b{font-weight:700}
 .notice{border:1px solid var(--color-border);border-left:6px solid var(--color-note);background:var(--color-surface-card);border-radius:10px;padding:14px 16px;margin:12px 0}
 
 label{display:block;font-weight:700;margin:18px 4px 8px}
-input[type=text],input[type=password],input[type=time],input[type=number],input[type=date],select,textarea{width:100%;min-height:60px;font:400 22px/1.3 ${FONT};padding:8px 14px;border:2px solid var(--color-border);border-radius:10px;background:var(--color-surface-input);color:var(--color-text-primary);outline:none;-webkit-user-select:text;user-select:text}
+input[type=text],input[type=password],input[type=time],input[type=number],input[type=date],select,textarea{width:100%;min-height:60px;font:400 22px/1.3 ${FONT};padding:8px 14px;border:2px solid var(--color-edge);border-radius:10px;background:var(--color-surface-input);color:var(--color-text-primary);outline:none;-webkit-user-select:text;user-select:text}
 input[type=text]:focus,input[type=password]:focus,input[type=time]:focus,input[type=number]:focus,input[type=date]:focus,select:focus,textarea:focus{border-color:var(--color-primary)}
 input::placeholder,textarea::placeholder{color:var(--color-text-muted)}
 
