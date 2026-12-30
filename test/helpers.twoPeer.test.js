@@ -213,11 +213,11 @@ test('a helper asks with a link, waits, is approved by the owner and helps; reus
 
   // Stop helping: he is no longer a writer and the app stops showing Rose. The
   // profile moves to a fresh care base (nobody else helps, so the old one is
-  // dropped at once); the unused invite carried the old keys, so it ends.
+  // dropped at once); the invite that ran out stays in the list.
   const res = await O.call('help:remove', { inv: waiting.inv })
   assert.ok(res.movedTo && res.movedTo !== groupId)
   await waitFor('the helper sees he was removed', async () => (await H.call('help:mine', {}))[0]?.state === 'removed')
-  assert.deepEqual((await O.call('help:list', {})).map((x) => x.state), [])
+  assert.deepEqual((await O.call('help:list', {})).map((x) => x.state), ['expired'])
   await waitFor('his writer is revoked', () => hb.writable === false)
   assert.deepEqual((await H.call('care:status', {})).profiles, [])
   assert.equal(O.engine.bases.get(groupId), undefined, 'the owner dropped the old base')
