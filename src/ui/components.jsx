@@ -168,16 +168,16 @@ export function Toggle ({ on: isOn, onChange, label, disabled }) {
 }
 
 // Phone / Light / Dark as one segmented control, as in PearList. 'auto' follows
-// the phone.
+// the phone. Choices whose words do not fit next to each other go on a second row.
 const THEME_CHOICES = [['auto', 'Phone'], ['light', 'Light'], ['dark', 'Dark']]
 export function ThemePicker ({ value, onChange, choices = THEME_CHOICES, label = 'Theme' }) {
   return (
-    <div role='radiogroup' aria-label={label} className='segmented' style={{ display: 'flex', gap: 4, padding: 4, borderRadius: r.xl, background: c.surface.input, border: `1px solid ${c.border}` }}>
+    <div role='radiogroup' aria-label={label} className='segmented' style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: 4, borderRadius: r.xl, background: c.surface.input, border: `1px solid ${c.border}` }}>
       {choices.map(([key, text]) => {
         const on = value === key
         return (
           <button key={key} role='radio' aria-checked={on} onClick={() => onChange(key)}
-            style={{ flex: '1 1 0', minWidth: 0, padding: '6px 8px', minHeight: 52, borderRadius: r.lg, border: 'none', background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.primary, fontSize: 19, fontWeight: on ? 700 : 500, cursor: 'pointer' }}>{text}</button>
+            style={{ flex: '1 1 0', minWidth: 'min-content', padding: '6px 8px', minHeight: 52, borderRadius: r.lg, border: 'none', background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.primary, fontSize: 19, fontWeight: on ? 700 : 500, cursor: 'pointer' }}>{text}</button>
         )
       })}
     </div>

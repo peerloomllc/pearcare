@@ -9,7 +9,8 @@ const TEXT_SIZES = [90, 100, 120, 140]
 //   phoneScale  the phone's font scale, 1 is normal
 function defaultTextSize (status, phoneScale) {
   const first = (status?.profiles || []).find((p) => p.own)
-  const want = (first && first.kind === 'self' ? 100 : 90) * (phoneScale > 0 ? phoneScale : 1)
+  // Rounded: Android's 1.3 arrives as 1.2999999523162842.
+  const want = Math.round((first && first.kind === 'self' ? 100 : 90) * (phoneScale > 0 ? phoneScale : 1))
   // Halfway between two sizes, the larger one.
   return TEXT_SIZES.reduce((a, b) => (Math.abs(b - want) <= Math.abs(a - want) ? b : a))
 }
