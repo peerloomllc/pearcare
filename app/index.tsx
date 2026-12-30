@@ -810,8 +810,9 @@ export default function Shell () {
         onMessage={onMessage}
         onLoad={onLoad}
         onRenderProcessGone={() => {
+          // A new WebView, a reload of this one forgets textZoom.
           webViewLoaded.current = false
-          webViewRef.current?.reload()
+          setWebViewGen((g) => g + 1)
         }}
         onContentProcessDidTerminate={() => {
           webViewLoaded.current = false
@@ -822,6 +823,7 @@ export default function Shell () {
         javaScriptEnabled
         domStorageEnabled
         textZoom={textSize}
+        injectedJavaScript={Platform.OS === 'ios' ? `document.body.style.webkitTextSizeAdjust='${textSize}%'; true;` : undefined}
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType='grant'
