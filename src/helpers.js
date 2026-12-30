@@ -1097,12 +1097,16 @@ const methods = {
   'help:leave': async ({ groupId } = {}, ctx) => {
     const row = await profiles.helpingRow(ctx, String(groupId))
     if (!row) return { ok: true, already: true }
+    const st = ensure(ctx)
+    // After an answer that is being saved right now, which would bring the row back.
+    const save = () => putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
+    const forget = () => st ? rowLock(st, save) : save()
     if (!profiles.madeHere(ctx, row)) {
       // The device that joined was removed and none of the others can take
       // over: there is nobody to tell, so just forget it (proposals/2026-12-
       // 04-removing-a-helper-device-from-another.md).
       if ((await profiles.helpingInfo(ctx, row)).state === 'lost') {
-        await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
+        await forget()
         return { ok: true }
       }
       // Only the device that joined can tell the owner it left.
@@ -1111,13 +1115,12 @@ const methods = {
     const gone = await removedHere(ctx, row.groupId)
     const info = await profiles.helpingInfo(ctx, row)
     const noLeave = gone || ['declined', 'expired', 'used', 'gone', 'removed'].includes(info.state)
-    await putPersonal(ctx, 'helping', helpingKey(row.groupId), signPersonal(ctx, { groupId: row.groupId, removed: true, removedAt: Date.now() }))
+    await forget()
     // Already removed or refused: nobody will answer a leave, so forget the base now.
     if (noLeave) { await dropLeaving(ctx, row.groupId); return { ok: true } }
     // Tell the owner (proposals/2026-11-30-helper-leaves.md): keep the base,
     // hidden, until an owner device answers, then drop it.
     await ctx.localDb.put(LEAVING + row.groupId, { at: Date.now(), inv: row.inv, owner: row.owner })
-    const st = ensure(ctx)
     if (st) {
       for (const conn of ctx.swarm?.connections || []) openChannel(st, conn, row.groupId)
       for (const e of st.channels.get(row.groupId) || []) sendRequest(st, row.groupId, e).catch(() => {})
