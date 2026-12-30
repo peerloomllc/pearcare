@@ -1,6 +1,7 @@
 // One phone in a process of its own (test/support/phones.js starts it), so it has
 // its own clock and time zone and can run another version of the code.
-//   env  PHONE_SRC  the src folder to run     PHONE_DIR  where it stores
+//   env  PHONE_SRC  the src folder to run     PHONE_DIR  where it stores (or '', and
+//                                             init gets a dataDir, as in the app)
 //        PHONE_NET  the test network          PHONE_SHIFT  how far its clock is off (ms)
 //        TZ         its time zone
 
@@ -31,7 +32,7 @@ const own = {
 let online = true
 const engine = createGroupEngine({
   appId: 'pearcare',
-  corestore: new Corestore(process.env.PHONE_DIR),
+  corestore: process.env.PHONE_DIR ? new Corestore(process.env.PHONE_DIR) : undefined,
   createSwarm: ({ keyPair }) => {
     const s = new Hyperswarm({ keyPair, bootstrap: JSON.parse(process.env.PHONE_NET), firewall: () => !online })
     s.on('connection', (c) => { if (!online) c.destroy() })
@@ -47,7 +48,7 @@ engine.start({
   write: (buf) => {
     for (const line of String(buf).split('\n')) {
       if (!line.trim()) continue
-      try { const m = JSON.parse(line); if (m.id != null) process.send({ id: m.id, result: m.result, error: m.error }) } catch {}
+      try { const m = JSON.parse(line); if (m.id != null) process.send({ id: m.id, result: m.result, error: m.error, code: m.code }) } catch {}
     }
   },
 })

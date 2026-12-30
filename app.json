@@ -18,7 +18,12 @@
         "com.apple.developer.usernotifications.time-sensitive": true
       },
       "infoPlist": {
-        "NSCameraUsageDescription": "Used only to scan a PearCare invite QR code. Nothing is recorded or sent."
+        "NSCameraUsageDescription": "Used only to scan a PearCare invite QR code. Nothing is recorded or sent.",
+        "NSLocalNetworkUsageDescription": "PearCare connects directly to your own devices and to the family you invite, on your Wi-Fi.",
+        "NSBonjourServices": [
+          "_hyperswarm._udp",
+          "_pearcarelan._tcp"
+        ]
       }
     },
     "android": {
@@ -135,7 +140,12 @@
       "./plugins/with-android-queries",
       "./plugins/with-android-care-taps",
       "./plugins/with-android-keep-connected",
-      "expo-secure-store"
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ]
     ],
     "assets": [
       "./assets/bare-universal.bundle",

@@ -2,6 +2,22 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-29 - A new phone starts again, and nothing goes into phone backups
+Tier: T3 (device keys)
+Context: the storage refuses data that was copied from another phone, so that two
+phones never write as one. PearCare then only said it could not start.
+Choice: a page explains it (`src/ui/Copied.jsx`) with "Start again on this phone".
+That calls `init` with `startOver`, which sets the copy aside in `store-copied` and
+never deletes it, and clears the old phone's reminders, settings and recovery phrase.
+Linking to the old phone brings everything back. Nothing PearCare stores goes into
+Google's backup or along in a direct move, the planned reminders included, and on
+iPhone the page's own storage stays out of iCloud Backup too.
+Alternatives: using the copy after a check that the old phone is gone (needs its own
+proposal).
+Consequence: text size and light or dark are chosen again on a new phone. Nothing
+changes between phones.
+Rollback: revert. A folder already set aside stays where it is.
+
 ## 2026-12-29 - The later row counts by its own dates, on every phone alike
 Tier: T3 (wire amendment, sections 4 and 5 of the wire protocol)
 Context: a row dated more than 5 minutes ahead of the reading phone's clock
