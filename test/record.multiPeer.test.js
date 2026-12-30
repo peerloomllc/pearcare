@@ -5,6 +5,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { testNet, letHelp, waitFor, MINUTE } = require('./support/phones')
+const { linkPhone } = require('./support/linkPhone')
 const { ymdOf } = require('../src/schedule')
 
 const D = ymdOf(Date.now())
@@ -74,8 +75,7 @@ test('one person\'s two phones count as one; a late tap from a closed app keeps 
   const { net, ann, ben, mum, heart, groupId, dose } = await home(t)
   const tab = await net.phone()
   await tab.call('care:status')
-  const { url } = await ann.call('device:startPairing')
-  await tab.call('device:consumePairLink', { url })
+  await linkPhone(ann, tab)
   await waitFor('the tablet has Mum', async () => (await tab.call('care:status')).profiles?.some((p) => p.id === mum))
   await waitFor('the tablet may write', async () => (await dose(tab, mum)) && tab.call('log:mark', { date: D, itemId: heart, slot: '2000', status: 'done', care: mum }), 30000)
   await waitFor('Ann sees the tablet', async () => (await dose(ann, mum, '2000')).status === 'done')

@@ -96,17 +96,19 @@ function sendToWorklet (msg: any) {
 // a screen that never loads.
 const IPC_TIMEOUT_MS = 20_000
 const IPC_TIMEOUT_SLOW_MS = 120_000
-const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status', 'device:consumePairLink', 'device:startPairing', 'device:remove', 'help:remove', 'backup:make'])
+const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status', 'device:startPairing', 'device:remove', 'help:remove', 'backup:make'])
 // Pairing with a seeder waits up to its 5-minute pairing window (core's
 // PAIR_WINDOW_MS); answering "could not reach" after 20 s while it was still
 // trying sent the person away from a pairing that might have worked.
 // A long care log takes a while to open from a backup.
 const PAIR_METHODS = new Set(['seeder:pair', 'backup:open'])
 const IPC_TIMEOUT_PAIR_MS = 330_000
+// The person has to tap Link on the other phone first. A code lasts 10 minutes.
+const LINK_TIMEOUT_MS = 11 * 60_000
 function callRaw (method: string, args: any = {}): Promise<any> {
   return new Promise((resolve) => {
     const id = _nextId++
-    const ms = PAIR_METHODS.has(method) ? IPC_TIMEOUT_PAIR_MS : SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
+    const ms = method === 'device:consumePairLink' ? LINK_TIMEOUT_MS : PAIR_METHODS.has(method) ? IPC_TIMEOUT_PAIR_MS : SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
     const timer = setTimeout(() => {
       if (!_pending.delete(id)) return
       resolve({ id, error: `the engine did not answer ${method} within ${Math.round(ms / 1000)}s` })
@@ -114,6 +116,14 @@ function callRaw (method: string, args: any = {}): Promise<any> {
     _pending.set(id, (msg) => { clearTimeout(timer); resolve(msg) })
     sendToWorklet({ id, method, args })
   })
+}
+// A plain name for this device: its name in Your devices until the person changes it,
+// and in the question on the other phone while linking.
+function deviceModel (): string {
+  const k: any = (Platform as any).constants || {}
+  if (Platform.OS !== 'android') return (Platform as any).isPad ? 'iPad' : 'iPhone'
+  const model = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim() || 'Android phone'
+  return model.charAt(0).toUpperCase() + model.slice(1)
 }
 function emitEvent (event: string, data?: any) {
   _webViewRef?.current?.injectJavaScript(`window.__pearEvent(${JSON.stringify(event)}, ${JSON.stringify(data ?? null)}); true;`)
@@ -533,13 +543,7 @@ export default function Shell () {
         }
         case 'shell:backup:open':
           return reply(id, await openBackup(call, String(args?.password || '')))
-        case 'shell:deviceModel': {
-          const k: any = (Platform as any).constants || {}
-          const android = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim()
-          const ios = (Platform as any).isPad ? 'iPad' : 'iPhone'
-          const model = Platform.OS === 'android' ? (android || 'Android phone') : ios
-          return reply(id, { model: model.charAt(0).toUpperCase() + model.slice(1) })
-        }
+        case 'shell:deviceModel': return reply(id, { model: deviceModel() })
         case 'shell:camera:allow': {
           if (Platform.OS !== 'android') return reply(id, { granted: true })
           try {
@@ -674,7 +678,7 @@ export default function Shell () {
           return reply(id, { count: all.length })
         }
         default: {
-          const wm = await callRaw(method, args)
+          const wm = await callRaw(method, method === 'device:consumePairLink' ? { ...args, phoneName: deviceModel() } : args)
           if (wm?.error) return replyError(id, wm.error)
           return reply(id, wm?.result)
         }

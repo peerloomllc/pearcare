@@ -142,6 +142,11 @@ function makeMirror (localDb, ctx) {
   }
 }
 
+// This phone's name for the question on the other one, from the shell with
+// device:consumePairLink.
+let _phoneName = ''
+function setPhoneName (name) { _phoneName = typeof name === 'string' ? name : '' }
+
 let _dlPromise = null
 let _dl = null
 function getDeviceLink (ctx) {
@@ -169,6 +174,10 @@ function getDeviceLink (ctx) {
       moveLegacyBases: false,
       channel: PAIR_CHANNEL,
       platform: '',
+      // The phone with the care log asks before it links, and both show the same
+      // number (src/ui/LinkConfirm.jsx).
+      confirmLink: true,
+      deviceName: () => _phoneName,
       // This device's core identity key on its roster row, so "Remove this
       // device" can find its member rows on the care and view bases.
       appPubkey: () => { try { return ctx.identity?.publicKey ? b4a.toString(ctx.identity.publicKey, 'hex') : null } catch { return null } },
@@ -449,4 +458,4 @@ async function listPersonal (localDb, prefix) {
   return out
 }
 
-module.exports = { currentDeviceLink, decideLegacyCleanup, cleanupOldPersonal, adoptPersonalRow, republishRecordsOnce, listMirrorRecords, _setRepublishAfterLinkForTest, PERSONAL_TYPES, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }
+module.exports = { currentDeviceLink, setPhoneName, decideLegacyCleanup, cleanupOldPersonal, adoptPersonalRow, republishRecordsOnce, listMirrorRecords, _setRepublishAfterLinkForTest, PERSONAL_TYPES, setMirrorHook, setGroupPluginFactory, isDeviceLinkStarted, getDeviceLink, provisionMnemonic, republishMirror, putPersonal, getPersonal, listPersonal, makeRecords, makeMirror, makeKeystore, validPersonalRow, _resetForTest, MIRROR_PREFIX }

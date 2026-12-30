@@ -24,6 +24,7 @@ const { signValue } = require('@peerloom/core/records')
 const { applyCareOp } = require('../src/careWire')
 const admission = require('../src/admission')
 const { encodePairLink, parsePairLink } = require('../src/pairLink')
+const { linkPhone } = require('./support/linkPhone')
 
 const dirs = []
 const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-dev-')); dirs.push(d); return d }
@@ -142,7 +143,7 @@ test('a second own phone links, sees everything, writes, indexes, keeps a viewer
 
   // B links with the QR's link.
   assert.equal((await B.call('care:status', {})).hasProfile, false)
-  await B.call('device:consumePairLink', { url: pairing.url })
+  await linkPhone(A, B, pairing.url)
   const dlA = await phones.A.deviceLink.getDeviceLink(A.engine)
   const dlB = await phones.B.deviceLink.getDeviceLink(B.engine)
   assert.equal(dlB.identityPublicKeyHex, dlA.identityPublicKeyHex, 'the same person')
@@ -284,8 +285,7 @@ test('a phone linked after two moves opens the current care base and is admitted
   // A row written only on the current base.
   await A.call('log:mark', { date: DATE, itemId, slot: '1500', status: 'done' })
 
-  const pairing = await A.call('device:startPairing', {})
-  await B.call('device:consumePairLink', { url: pairing.url })
+  await linkPhone(A, B)
   await waitFor('B can write the current care base', () => B.engine.bases.get(current)?.writable === true)
   await waitFor('B sees the row written after the moves', async () => (await B.call('today:get', { date: DATE })).find((o) => o.slot === '1500')?.status === 'done')
   for (const g of groups.slice(0, 2)) assert.equal(B.engine.bases.get(g), undefined, 'B never opens a care base the profile moved away from')
@@ -367,8 +367,7 @@ async function longPersonalBase (t, { afterLink, repair = false }) {
   const benState = async (p) => (await p.engine.localDb.get('personal:helper:' + profileId + ':' + w.inv).catch(() => null))?.value?.state
   assert.equal(await benState(A), 'removed')
 
-  const pairing = await A.call('device:startPairing', {})
-  await B.call('device:consumePairLink', { url: pairing.url })
+  await linkPhone(A, B)
   await waitFor('B shows Rose', async () => { const s = await B.call('care:status', {}); return s.hasProfile && s.ready })
   await waitFor('B has the newest voice', async () => (await B.call('care:status', {})).pref?.voice === 'snarky', 30000)
   await waitFor('B knows Ben was removed', async () => (await benState(B)) === 'removed', 30000)
@@ -427,8 +426,7 @@ test('removing one of three own devices: the others move, the removed one reads 
   const oldGroup = await groupOf(A)
 
   for (const p of [B, C]) {
-    const pairing = await A.call('device:startPairing', {})
-    await p.call('device:consumePairLink', { url: pairing.url })
+    await linkPhone(A, p)
     await waitFor('linked phone shows Rose', async () => { const s = await p.call('care:status', {}); return s.hasProfile && s.ready })
     await waitFor('linked phone writes the care base', () => p.engine.bases.get(oldGroup)?.writable === true)
   }

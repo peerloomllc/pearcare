@@ -3,6 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { testNet, letHelp, waitFor, released } = require('./support/phones')
+const { linkPhone } = require('./support/linkPhone')
 const { ymdOf, addDays } = require('../src/schedule')
 const file = require('../src/backupFile')
 
@@ -107,7 +108,7 @@ test('a new and still empty "Myself" makes room, one with medicines stays', asyn
   assert.deepEqual((await busy.call('item:list')).map((i) => i.name), ['New pill'])
 })
 
-test('phones with 1.0.2 work with a restored care log', async (t) => {
+test('a linked tablet and a helper with 1.0.2 work with a restored care log', async (t) => {
   const net = await testNet(t)
   const src = released('v1.0.2', net.tmp())
   if (!src) return t.skip('this clone has no v1.0.2 tag')
@@ -116,9 +117,8 @@ test('phones with 1.0.2 work with a restored care log', async (t) => {
   const phone = await net.phone()
   const care = (await phone.call('backup:open', { text, password: PASSWORD })).added[0].profileId
 
-  const [tablet, cas] = await Promise.all([net.phone({ src }), net.phone({ src })])
-  const { url } = await phone.call('device:startPairing')
-  await tablet.call('device:consumePairLink', { url })
+  const [tablet, cas] = await Promise.all([net.phone(), net.phone({ src })])
+  await linkPhone(phone, tablet)
   const { groupId } = await letHelp(phone, cas, 'Cas', care)
   const dose = async (p, id, slot) => (await p.call('today:get', { date: D, care: id })).find((o) => o.slot === slot)
   for (const [p, id] of [[tablet, care], [cas, groupId]]) {
@@ -165,8 +165,7 @@ test('Today asks for a backup after a week, again after a month and never with a
 
   await phone.setClock(0)
   const tablet = await net.phone()
-  const { url } = await phone.call('device:startPairing')
-  await tablet.call('device:consumePairLink', { url })
+  await linkPhone(phone, tablet)
   await waitFor('the tablet is listed', async () => (await phone.call('device:list')).some((d) => !d.self))
   assert.equal(await ask(60), null)
 })

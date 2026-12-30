@@ -228,6 +228,11 @@ export default function App () {
     setScreen({ name: 'join', link, back: cur.name === 'join' ? cur.back : cur })
   }), [])
 
+  // Linked while the page was loaded again, so the join screen that waited for it is gone.
+  useEffect(() => on('paired', (d) => {
+    if (d?.role === 'secondary' && screenRef.current.name !== 'join') setScreen({ name: 'join', mode: 'pair', linked: true })
+  }), [])
+
   // Home: Today, or "Shared with me" for someone who only follows.
   const home = status && !status.hasProfile && !(status.helping > 0) ? 'shared' : 'today'
 
@@ -263,6 +268,7 @@ export default function App () {
         key={screen.link || 'paste'}
         link={screen.link}
         mode={screen.mode}
+        linked={screen.linked}
         defaultName={status?.me || status?.name || ''}
         onBack={() => setScreen(screen.back || { name: home })}
         onJoined={async (r) => {

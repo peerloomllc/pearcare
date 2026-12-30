@@ -37,8 +37,10 @@ function scheduleResync () {
 }
 
 const CALL_TIMEOUT_MS = 30_000
-const SLOW = new Set(['profile:create', 'care:status', 'help:remove', 'device:remove', 'device:consumePairLink', 'device:startPairing'])
+const SLOW = new Set(['profile:create', 'care:status', 'help:remove', 'device:remove', 'device:startPairing'])
 const VERY_SLOW = new Set(['seeder:pair'])
+// Waits for a tap on the other phone, see LINK_TIMEOUT_MS in app/index.tsx.
+const LINK_TIMEOUT_MS = 12 * 60_000
 // These wait on a system dialog or settings screen.
 const UNBOUNDED = new Set(['shell:notifications:request', 'shell:alarms:open', 'shell:backup:send', 'shell:backup:save', 'shell:backup:pick', 'shell:backup:open'])
 
@@ -47,7 +49,7 @@ export function call (method, args) {
   if (typeof window === 'undefined' || !window.ReactNativeWebView) return Promise.reject(new Error('not running inside the app'))
   return new Promise((resolve, reject) => {
     const id = nextId++
-    const ms = UNBOUNDED.has(method) ? 0 : VERY_SLOW.has(method) ? 350_000 : SLOW.has(method) ? 150_000 : CALL_TIMEOUT_MS
+    const ms = method === 'device:consumePairLink' ? LINK_TIMEOUT_MS : UNBOUNDED.has(method) ? 0 : VERY_SLOW.has(method) ? 350_000 : SLOW.has(method) ? 150_000 : CALL_TIMEOUT_MS
     const timer = ms > 0 ? setTimeout(() => { if (pending.delete(id)) reject(Object.assign(new Error('PearCare is taking too long. Try again in a moment.'), { method, timeout: true })) }, ms) : null
     pending.set(id, {
       resolve: (r) => { clearTimeout(timer); if (RESYNC_AFTER.has(method)) scheduleResync(); resolve(r) },
