@@ -230,4 +230,19 @@ function helperReminder ({ type, person = '', pill = '' } = {}) {
   return { title: (who ? who + ': ' : '') + (name || 'To do'), body: who ? 'Time to do this for ' + who + '.' : 'Time to do this.' }
 }
 
-module.exports = { helperReminder, namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }
+// Title and body of a reminder's notification.
+//   o     the occurrence { id, type, name, moves }
+//   who   the person { helped, kind, name, voice }
+//   hide  name no medicine and no person ("Hide names on the lock screen")
+function reminderWords (o, who, hide = false) {
+  const other = who.helped || (who.kind && who.kind !== 'self')
+  if (hide && other) return { title: o.type === 'pill' ? 'Time for a pill' : (TITLES[o.type] || 'Reminder'), body: 'Open PearCare to see who it is for.' }
+  if (hide && o.type === 'pill') return { title: 'Time for your pill', body: 'Open PearCare to see which one.' }
+  if (other) return helperReminder({ type: o.type, person: who.name, pill: o.name })
+  return {
+    title: o.type === 'pill' ? o.name : (TITLES[o.type] || 'Reminder'),
+    body: lineFor({ kind: who.kind, type: o.type, voice: who.voice, vars: { pill: o.name, person: hide ? '' : who.name, moves: o.moves }, seed: o.id }),
+  }
+}
+
+module.exports = { reminderWords, helperReminder, namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }

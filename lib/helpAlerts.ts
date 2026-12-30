@@ -9,11 +9,12 @@
 import { AppState } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import { CHANNEL_ID } from './reminders'
+import { namesHidden } from './hideNames'
 
 export async function notifyHelpRequest (data: any): Promise<void> {
   if (AppState.currentState === 'active') return
   const inv = typeof data?.inv === 'string' ? data.inv : ''
-  const name = typeof data?.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 40) : 'Someone'
+  const name = typeof data?.name === 'string' && data.name.trim() && !(await namesHidden()) ? data.name.trim().slice(0, 40) : 'Someone'
   try {
     if ((await Notifications.getPermissionsAsync()).status !== 'granted') return
     await Notifications.scheduleNotificationAsync({

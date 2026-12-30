@@ -11,7 +11,7 @@
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives, LockKey } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives, LockKey, Lock } from '@phosphor-icons/react'
 import { call, on, haptic, plainError } from './ipc.js'
 import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
@@ -771,8 +771,7 @@ function Today ({ status, open, reload, onSetUp }) {
   const [resetErr, setResetErr] = useState('')
   const resetPhone = async () => {
     setResetting(true); setResetErr('')
-    const r = await call('shell:erase', {}).catch((e) => ({ ok: false, reason: e.message }))
-    if (!r || !r.ok) { setResetting(false); setResetErr('PearCare could not clear this phone. Close it and try again.') }
+    if (!(await erasePhone())) { setResetting(false); setResetErr('PearCare could not clear this phone. Close it and try again.') }
   }
   useEffect(() => {
     const check = () => call('device:list', {}).then((l) => setRemovedHere(Array.isArray(l) && l.some((d) => d.self && d.removed))).catch(() => {})
@@ -1593,6 +1592,9 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup
   const [textSize, setTextSize] = useState(100)
   useEffect(() => { call('shell:textSize:get', {}).then((r) => setTextSize(r?.size || 100)).catch(() => {}) }, [])
   const pickTextSize = async (size) => { setTextSize(size); markTextSize(size); await call('shell:textSize:set', { size }).catch(() => {}) }
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => { call('shell:hideNames:get', {}).then((r) => setHidden(!!r?.on)).catch(() => {}) }, [])
+  const hideNames = async (on) => { setHidden(on); await call('shell:hideNames:set', { on }).then((r) => setHidden(!!r?.on)).catch(() => setHidden(!on)) }
   const pickVoice = async (v) => {
     const prev = voice
     setVoice(v)
@@ -1657,6 +1659,15 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup
             <button className='btn secondary' onClick={() => call('shell:alarms:open', {}).catch(() => {})}>{alarm.allowed ? 'Open the alarms setting' : 'Turn it on'}</button>
           </>
         )}
+        <div className='setting-row' style={{ borderTop: `1px solid ${c.divider}`, paddingTop: 8 }}>
+          <span>Hide names on the lock screen</span>
+          <Toggle on={hidden} onChange={hideNames} label='Hide names on the lock screen' />
+        </div>
+        <p className='muted'>{hidden ? 'Notifications say "Time for your pill". You see which one when you open PearCare.' : 'Notifications show the names of medicines and people, also while your phone is locked.'}</p>
+      </Collapsible>
+
+      <Collapsible title='Lock the app' icon={Lock} {...sec('lock')}>
+        <AppLock />
       </Collapsible>
 
       <Collapsible title='Appearance' icon={TextAa} {...sec('look')}>
@@ -1689,11 +1700,73 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup
       )}
 
       {own && <People status={status} reload={reload} part='foot' />}
+      <ErasePhone onBackup={openKey === 'backup' ? null : sec('backup').onToggle} />
 
       <BottomSheet open={voiceSheet} onClose={() => setVoiceSheet(false)} title='Who should remind you?'>
         {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => { pickVoice(v.id); setVoiceSheet(false) }} />)}
       </BottomSheet>
     </div>
+  )
+}
+
+// The phone's own unlock before PearCare opens. The shell owns it (lib/appLock.tsx),
+// because it can cover the screen before this page has drawn anything.
+function AppLock () {
+  const [lock, setLock] = useState({ on: false, available: true })
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const check = () => call('shell:lock:get', {}).then((r) => { if (r) setLock(r) }).catch(() => {})
+  useEffect(() => { check(); return on('app:active', check) }, [])
+  const change = async (want) => {
+    if (busy) return
+    setBusy(true)
+    setNote('')
+    const r = await call('shell:lock:set', { on: want }).catch(() => null)
+    if (r) setLock(r)
+    if (!r || r.refused) setNote(want ? 'The lock is not on, because the phone was not unlocked.' : 'The lock is still on. Unlock with your phone to turn it off.')
+    setBusy(false)
+  }
+  return (
+    <>
+      <div className='setting-row'><span>Lock PearCare</span><Toggle on={lock.on} onChange={change} label='Lock PearCare' /></div>
+      {note && <p className='banner' role='alert'>{note}</p>}
+      <p className='muted'>PearCare then asks for your face, your fingerprint or your phone's code before it opens.</p>
+      {!lock.available && <p className='banner'>Your phone has no lock yet. Set a code, fingerprint or face in your phone's settings first.</p>}
+      {lock.on && <p className='muted'>It asks again when PearCare was closed for a minute. Reminders still ring, and "Took it" and "Later" work without unlocking. To hide names in reminders, open Notifications above.</p>}
+    </>
+  )
+}
+
+// Everything PearCare holds on this phone goes, this page's own settings too.
+// The shell then opens the welcome page.
+async function erasePhone () {
+  const r = await call('shell:erase', {}).catch(() => null)
+  if (!r || !r.ok) return false
+  try { localStorage.clear() } catch {}
+  return true
+}
+
+function ErasePhone ({ onBackup }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const erase = async () => {
+    setBusy(true)
+    setFailed(false)
+    if (!(await erasePhone())) { setBusy(false); setFailed(true) }
+  }
+  return (
+    <>
+      <button className='btn danger' data-haptic='warn' onClick={() => { setFailed(false); setOpen(true) }}>Erase PearCare from this phone</button>
+      <BottomSheet open={open} onClose={() => { if (!busy) setOpen(false) }} title='Erase PearCare from this phone?'>
+        <p style={{ textAlign: 'center' }}>All medicines, reminders and records go from this phone. You cannot undo this.</p>
+        <p style={{ textAlign: 'center' }}>Is this your only phone with PearCare? Then make a backup first, or everything is lost.</p>
+        {failed && <p className='banner' role='alert'>PearCare could not erase this phone. Close it and try again.</p>}
+        <button className='btn secondary' disabled={busy} onClick={() => { setOpen(false); if (onBackup) onBackup() }}>Make a backup first</button>
+        <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={erase}>{busy ? 'Erasing...' : 'Yes, erase everything'}</button>
+        <button className='btn secondary' disabled={busy} onClick={() => setOpen(false)}>No, keep it</button>
+      </BottomSheet>
+    </>
   )
 }
 
@@ -1841,6 +1914,7 @@ function People ({ status, reload, part }) {
 
       <BottomSheet open={stopping} onClose={() => { if (!busy) setStopping(false) }} title={'Stop looking after ' + stopWho + '?'}>
         <p style={{ textAlign: 'center' }}>{cur?.kind !== 'self' ? 'Their' : 'Your'} reminders stop on this phone and your other phones. Family who can see {cur?.kind !== 'self' ? 'their' : 'your'} day stop getting updates, and helpers can no longer change anything.</p>
+        <p style={{ textAlign: 'center' }}>The record stays on this phone.</p>
         {msg && <p className='banner'>{msg}</p>}
         <button className='btn danger solid' data-haptic='warn' disabled={busy} onClick={stop}>Yes, stop</button>
         <button className='btn secondary' disabled={busy} onClick={() => setStopping(false)}>No, keep it</button>

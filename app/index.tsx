@@ -24,11 +24,13 @@ import { excludeFromBackup } from '../modules/backup-exclusion'
 import { requestLocalNetworkPermission } from '../modules/local-network'
 import {
   setupNotifications, notificationsStatus, requestNotifications, openNotificationSettings, exactAlarmStatus,
-  openExactAlarmSettings, syncReminders, remindLater,
+  openExactAlarmSettings, syncReminders, remindLater, hideNames,
 } from '../lib/reminders'
 import { drainTaps, onTapQueued, clearTaps } from '../lib/taps'
 import { sendBackup, saveBackup, pickBackup, openBackup, readBackupPassword, forgetBackupPassword, deleteBackupCopies } from '../lib/backup'
 import { notifyHelpRequest } from '../lib/helpAlerts'
+import { namesHidden } from '../lib/hideNames'
+import { lockIsOn, saveLock, canAuthenticate, promptUnlock, LockCover, LOCK_GRACE_MS } from '../lib/appLock'
 import { syncKeepConnected, stopKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
 
 const APP_STORE_DIR = 'pearcare'
@@ -385,8 +387,44 @@ export default function Shell () {
   const [theme, setThemeState] = useState<Theme>(phoneTheme)
   const themeRef = useRef<Theme>(theme)
   const [textSize, setTextSize] = useState(100)
+  // "Lock the app" (lib/appLock.tsx). `locked`: the cover is up. needsAuth: the person
+  // still has to unlock; without it the cover goes again when the app is back in front.
+  const [locked, setLocked] = useState(false)
+  const [unlocking, setUnlocking] = useState(false)
+  const lockOnRef = useRef(false)
+  const lockedRef = useRef(false)
+  const needsAuthRef = useRef(false)
+  const unlockingRef = useRef(false)
+  const leftAt = useRef(0)
 
   useEffect(() => { _webViewRef = webViewRef })
+
+  const cover = (v: boolean) => { lockedRef.current = v; setLocked(v) }
+  // The page itself is hidden too, also for screen readers and keyboards.
+  const hidePage = () => {
+    webViewRef.current?.injectJavaScript(`document.documentElement.style.visibility='${needsAuthRef.current ? 'hidden' : ''}'; true;`)
+  }
+  const setNeedsAuth = (v: boolean) => { needsAuthRef.current = v; hidePage() }
+  const lockOff = () => { lockOnRef.current = false; leftAt.current = 0; setNeedsAuth(false); cover(false) }
+  const tryUnlock = async () => {
+    if (unlockingRef.current) return
+    unlockingRef.current = true
+    setUnlocking(true)
+    try {
+      if (!(await canAuthenticate())) { await saveLock(false); lockOff() } // nothing left to ask for
+      else if (await promptUnlock()) { leftAt.current = 0; setNeedsAuth(false); cover(false) } // typing the code may take minutes
+    } finally { unlockingRef.current = false; setUnlocking(false) }
+  }
+  // The cover goes up before the page has drawn anything.
+  useEffect(() => {
+    lockIsOn().then((on) => {
+      if (!on) return
+      lockOnRef.current = true
+      setNeedsAuth(true)
+      cover(true)
+      return tryUnlock()
+    }).catch(() => {})
+  }, [])
 
   const injectInsets = () => {
     webViewRef.current?.injectJavaScript(
@@ -461,6 +499,18 @@ export default function Shell () {
         if (isKeepingConnected()) setTimeout(() => { try { _worklet?.resume() } catch {} }, 0)
         else keepRediscovering(false)
       }
+      // The cover goes up as soon as the app is no longer in front, before iPhone takes
+      // the picture for the app switcher.
+      if (lockOnRef.current) {
+        if (s === 'background' || s === 'inactive') {
+          if (leftAt.current === 0) leftAt.current = Date.now()
+          cover(true)
+        } else if (s === 'active') {
+          const awayMs = leftAt.current ? Date.now() - leftAt.current : 0
+          leftAt.current = 0
+          if (awayMs >= LOCK_GRACE_MS) { setNeedsAuth(true); tryUnlock() } else if (!needsAuthRef.current) cover(false)
+        }
+      }
       if (Platform.OS !== 'android') return
       if (s === 'background' || s === 'inactive') {
         if (_backgroundedAt === 0) _backgroundedAt = Date.now()
@@ -480,6 +530,7 @@ export default function Shell () {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (lockedRef.current) return false
       if (canBackRef.current) { emitEvent('back'); return true }
       return false
     })
@@ -658,6 +709,7 @@ export default function Shell () {
           try { await Notifications.cancelAllScheduledNotificationsAsync() } catch {}
           try { await Notifications.dismissAllNotificationsAsync() } catch {}
           try { await clearTaps() } catch {}
+          lockOff()
           setTextSize(100)
           reply(id, { ok: true, filesGone, reason: null })
           const err = await restartWorklet({ startOver })
@@ -671,6 +723,31 @@ export default function Shell () {
           return reply(id, await keepConnectedInfo(call))
         case 'shell:keepConnected:set':
           return reply(id, await setKeepConnected(call, !!args?.on))
+        case 'shell:hideNames:get':
+          return reply(id, { on: await namesHidden() })
+        case 'shell:hideNames:set':
+          await hideNames(call, !!args?.on)
+          return reply(id, { on: await namesHidden() })
+        // `available`: this phone has a code, fingerprint or face to ask for.
+        case 'shell:lock:get':
+          return reply(id, { on: lockOnRef.current, available: await canAuthenticate() })
+        case 'shell:lock:set': {
+          const want = !!args?.on
+          if (want === lockOnRef.current) return reply(id, { on: want, available: await canAuthenticate() })
+          if (!(await canAuthenticate())) {
+            if (!want) { await saveLock(false); lockOff() }
+            return reply(id, { on: false, available: false })
+          }
+          // On: first see that they can get back in. Off: only for who can unlock.
+          if (unlockingRef.current) return reply(id, { on: !want, available: true, refused: true })
+          unlockingRef.current = true
+          const ok = await promptUnlock(want ? 'Lock PearCare' : 'Turn off the lock').finally(() => { unlockingRef.current = false })
+          if (!ok) return reply(id, { on: !want, available: true, refused: true })
+          await saveLock(want)
+          if (want) lockOnRef.current = true
+          else lockOff()
+          return reply(id, { on: want, available: true })
+        }
         case 'shell:alarms:status':
           return reply(id, await exactAlarmStatus())
         case 'shell:alarms:open': {
@@ -708,18 +785,22 @@ export default function Shell () {
     webViewLoaded.current = true
     excludePageFromBackup()
     injectInsets()
+    if (needsAuthRef.current) hidePage()
   }
 
   const bg = PAPER[theme]
   const barStyle = theme === 'dark' ? 'light-content' : 'dark-content'
-  if (!html) return <View style={{ flex: 1, backgroundColor: bg }}><StatusBar barStyle={barStyle} translucent backgroundColor='transparent' /></View>
+  const lockCover = locked && <LockCover dark={theme === 'dark'} bg={bg} scale={textSize / 100} busy={unlocking} onUnlock={tryUnlock} />
+  if (!html) return <View style={{ flex: 1, backgroundColor: bg }}><StatusBar barStyle={barStyle} translucent backgroundColor='transparent' />{lockCover}</View>
   // iOS does not resize a WebView for the keyboard: it scrolls the whole page
   // instead, so the heading slid under the clock and the sticky Back/Next sat
   // behind the keyboard (Simulator, 2026-11-29). Shrinking the WebView itself
   // keeps the page's own layout (100dvh, sticky footers) above the keyboard.
   // Android already resizes the window (adjustResize).
+  // The WebView stays mounted under the cover, so the person finds their screen again.
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} enabled={Platform.OS === 'ios'}>
+    <View style={{ flex: 1, backgroundColor: bg }}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} enabled={Platform.OS === 'ios'} pointerEvents={locked ? 'none' : 'auto'} importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={locked}>
       <StatusBar barStyle={barStyle} translucent backgroundColor='transparent' />
       <WebView
         key={webViewGen}
@@ -749,5 +830,7 @@ export default function Shell () {
         contentInsetAdjustmentBehavior='never'
       />
     </KeyboardAvoidingView>
+    {lockCover}
+    </View>
   )
 }

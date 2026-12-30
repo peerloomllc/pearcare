@@ -31,6 +31,7 @@ import * as Notifications from 'expo-notifications'
 import { planAlerts, setAlerts, countPending } from './followAlerts'
 import { followClock } from './taps'
 import { noticeTwice } from './twiceNotice'
+import { namesHidden, setNamesHidden } from './hideNames'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const schedule = require('../src/schedule')
@@ -133,14 +134,7 @@ export async function openExactAlarmSettings (): Promise<boolean> {
 // looks after (any kind but 'self'), is worded for the carer: plain, with the name.
 function contentFor (o: any, plan: any) {
   const who = (o.care && plan.people && plan.people[o.care]) || plan
-  let title: string
-  let body: string
-  if (who.helped || (who.kind && who.kind !== 'self')) {
-    ;({ title, body } = voices.helperReminder({ type: o.type, person: who.name, pill: o.name }))
-  } else {
-    body = voices.lineFor({ kind: who.kind, type: o.type, voice: who.voice, vars: { pill: o.name, person: who.name, moves: o.moves }, seed: o.id })
-    title = o.type === 'pill' ? o.name : (voices.TITLES[o.type] || 'Reminder')
-  }
+  const { title, body } = voices.reminderWords(o, who, plan.hideNames)
   const data: any = { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at, v: SET_VERSION }
   if (o.afterDoneMs > 0) data.afterDoneMs = o.afterDoneMs
   if (o.zone) data.zone = o.zone
@@ -179,6 +173,12 @@ let _again = false
 // The "Alarms and reminders" permission when the reminders were last all handed
 // over; null until the first run after PearCare starts.
 let _exactSeen: boolean | null = null
+// "Hide names on the lock screen" changed: every reminder gets its new words.
+export async function hideNames (call: Call, on: boolean) {
+  await setNamesHidden(on)
+  _exactSeen = null
+  return syncReminders(call)
+}
 export function syncReminders (call: Call): Promise<any> {
   if (_running) { _again = true; return _running }
   _running = (async () => {
@@ -198,6 +198,7 @@ async function syncOnce (call: Call) {
   const res = await call('plan:get', { from: schedule.ymdOf(now), days: WINDOW_DAYS })
   if (res?.error) return { error: res.error }
   const plan = res?.result ?? res
+  if (plan) plan.hideNames = await namesHidden()
   const status: Record<string, string> = plan?.status || {}
   const lastDone: Record<string, number> = plan?.lastDone || {}
   const answered = (occId: string) => !!status['log:' + occId.slice('occ:'.length)]
@@ -223,7 +224,7 @@ async function syncOnce (call: Call) {
 
   // Room first: what this run no longer wants goes before anything is added, so
   // iOS (64 at most) never holds more than it keeps and drops some silently.
-  const alerts = await planAlerts(call).catch(() => null)
+  const alerts = await planAlerts(call, plan?.hideNames).catch(() => null)
   const items: any[] = plan?.items || []
   const have = new Map<string, any>() // still ahead: the plan below decides
   const open = new Set<string>() // due and unanswered, or put off: left as they are
@@ -331,6 +332,7 @@ export async function remindLater (call: Call, o: { date: string, itemId: string
   const res = await call('plan:get', { from: o.date, days: 1 })
   if (res?.error) return { error: res.error }
   const plan = res?.result ?? res
+  if (plan) plan.hideNames = await namesHidden()
   const item = (plan?.items || []).find((i: any) => i.itemId === o.itemId)
   if (!item) return { error: 'item not found' }
   const occ = schedule.occurrenceId(o)

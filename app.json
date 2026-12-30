@@ -140,6 +140,13 @@
       "./plugins/with-android-queries",
       "./plugins/with-android-care-taps",
       "./plugins/with-android-keep-connected",
+      "./plugins/with-android-no-recents-picture",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Unlock PearCare with Face ID, so whoever picks up your phone cannot read your care log."
+        }
+      ],
       [
         "expo-secure-store",
         {

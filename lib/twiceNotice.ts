@@ -30,7 +30,7 @@ export async function noticeTwice (plan: any, channelId: string): Promise<number
     const name = who && (who.helped || who.kind !== 'self') && who.name ? who.name + ': ' : ''
     await Notifications.scheduleNotificationAsync({
       identifier: 'twice:' + t.key,
-      content: { title: name + t.item + ' was marked twice', body: twiceWords(t.marks, timeWords), sound: 'default', data: { twice: t.key } },
+      content: { title: plan.hideNames ? 'A pill was marked twice' : name + t.item + ' was marked twice', body: plan.hideNames ? 'Open PearCare to see which one.' : twiceWords(t.marks, timeWords), sound: 'default', data: { twice: t.key } },
       trigger: { channelId } as any,
     })
     shown++
