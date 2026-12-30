@@ -412,7 +412,7 @@ export default function Shell () {
     setUnlocking(true)
     try {
       if (!(await canAuthenticate())) { await saveLock(false); lockOff() } // nothing left to ask for
-      else if (await promptUnlock()) { setNeedsAuth(false); cover(false) }
+      else if (await promptUnlock()) { leftAt.current = 0; setNeedsAuth(false); cover(false) } // typing the code may take minutes
     } finally { unlockingRef.current = false; setUnlocking(false) }
   }
   // The cover goes up before the page has drawn anything.
