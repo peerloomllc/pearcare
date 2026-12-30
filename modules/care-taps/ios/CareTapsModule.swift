@@ -20,6 +20,8 @@ import UserNotifications
 // An unanswered pill rings once more ('again:' + occurrence id, set by
 // lib/reminders.ts): "Took it" removes that one too and "Later" moves it to half
 // an hour after the repeat.
+// A reminder for several pills (src/together.js) has `itemIds`: its tap is queued
+// once per pill.
 // It returns true, so expo does not queue the response for JS. The expo
 // emitter still sees it, but PearCare's JS no longer listens for responses;
 // it drains the queue instead (lib/taps.ts). NotificationCenterManager calls
@@ -100,16 +102,18 @@ final class CareTapsDelegate: NotificationDelegate {
     guard let occ = info["occ"] as? String, occ.hasPrefix("occ:") else { return false }
 
     let tapAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-    CareTapsStore.shared.append([
-      "id": UUID().uuidString,
-      "action": action,
-      "notificationId": request.identifier,
-      "occ": occ,
-      "date": info["date"] as? String ?? "",
-      "itemId": info["itemId"] as? String ?? "",
-      "slot": info["slot"] as? String ?? "",
-      "tapAt": tapAtMs,
-    ])
+    for itemId in (info["itemIds"] as? String ?? info["itemId"] as? String ?? "").components(separatedBy: ",") {
+      CareTapsStore.shared.append([
+        "id": UUID().uuidString,
+        "action": action,
+        "notificationId": request.identifier,
+        "occ": occ,
+        "date": info["date"] as? String ?? "",
+        "itemId": itemId,
+        "slot": info["slot"] as? String ?? "",
+        "tapAt": tapAtMs,
+      ])
+    }
 
     let center = UNUserNotificationCenter.current()
     let laterId = "later:" + occ
@@ -117,14 +121,19 @@ final class CareTapsDelegate: NotificationDelegate {
     let pill = info["type"] as? String == "pill"
     center.removeDeliveredNotifications(withIdentifiers: [occ, laterId, againId])
     if action == "later" {
-      if let content = request.content.mutableCopy() as? UNMutableNotificationContent {
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: CareTapsDelegate.laterSeconds, repeats: false)
-        center.add(UNNotificationRequest(identifier: laterId, content: content, trigger: trigger))
-        if pill {
-          let again = UNTimeIntervalNotificationTrigger(timeInterval: CareTapsDelegate.laterSeconds + CareTapsDelegate.againSeconds, repeats: false)
-          center.add(UNNotificationRequest(identifier: againId, content: content, trigger: again))
-        }
+      // lib/reminders.ts reads `ringsAt`. Sound and level: a reminder it showed again
+      // without ringing has neither.
+      func put(_ id: String, _ seconds: TimeInterval) {
+        guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else { return }
+        var next = info
+        next["ringsAt"] = tapAtMs + Int64(seconds * 1000)
+        content.userInfo = next
+        content.sound = .default
+        if pill, #available(iOS 15.0, *) { content.interruptionLevel = .timeSensitive }
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)))
       }
+      put(laterId, CareTapsDelegate.laterSeconds)
+      if pill { put(againId, CareTapsDelegate.laterSeconds + CareTapsDelegate.againSeconds) }
     } else {
       center.removePendingNotificationRequests(withIdentifiers: [laterId, againId])
       let afterDoneMs = (info["afterDoneMs"] as? NSNumber)?.int64Value ?? 0

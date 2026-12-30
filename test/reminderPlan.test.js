@@ -21,15 +21,15 @@ test('two pills a day on an iPhone: 14 days are set, with a second ring for the 
 })
 
 test('many pills: three full days come before any second ring', () => {
-  const { occ, again } = plan([1, 2, 3, 4, 5].map((n) => pill(n, ['08:00', '12:00', '20:00'])))
+  const { occ, again } = plan([1, 2, 3, 4, 5].map((n) => pill(n, ['08:0' + n, '12:0' + n, '20:0' + n])))
   assert.equal(occ.length, 45)
   assert.equal(occ[44].date, addDays(D, 2))
   assert.equal(again.length, 8)
-  assert.equal(plan([1, 2, 3, 4, 5].map((n) => pill(n, ['08:00', '12:00', '20:00'])), { limit: 10 }).again.length, 0)
+  assert.equal(plan([1, 2, 3, 4, 5].map((n) => pill(n, ['08:0' + n, '12:0' + n, '20:0' + n])), { limit: 10 }).again.length, 0)
 })
 
 test('Android has room for everything', () => {
-  const { occ, again } = plan([1, 2, 3].map((n) => pill(n, ['08:00', '20:00'])), { limit: 390 })
+  const { occ, again } = plan([1, 2, 3].map((n) => pill(n, ['08:0' + n, '20:0' + n])), { limit: 390 })
   assert.equal(occ.length, 84)
   assert.equal(again.length, 84)
 })
@@ -52,7 +52,7 @@ test('a dose that rang ten minutes ago still gets its second ring', () => {
 
 test('a weekly item set for after the window is kept when room is short', () => {
   const weekly = pill(7, undefined, { schedule: { afterDone: { value: 1, unit: 'weeks' } }, lastDoneAt: NOW })
-  const { occ } = plan([weekly, ...[1, 2, 3, 4, 5, 6].map((n) => pill(n, ['08:00', '20:00']))], { limit: 10 })
+  const { occ } = plan([weekly, ...[1, 2, 3, 4, 5, 6].map((n) => pill(n, ['08:0' + n, '20:0' + n]))], { limit: 10 })
   assert.equal(occ.length, 10)
   assert.equal(occ[9].itemId, id(7))
 })

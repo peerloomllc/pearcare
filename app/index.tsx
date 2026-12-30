@@ -143,8 +143,8 @@ function emitEvent (event: string, data?: any) {
 
 // Show reminders even when the app is in front.
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false,
+  handleNotification: async (n) => ({
+    shouldShowBanner: (n.request.content as any).interruptionLevel !== 'passive', shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false,
   }),
 })
 

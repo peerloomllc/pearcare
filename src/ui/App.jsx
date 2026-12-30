@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives, LockKey, Lock } from '@phosphor-icons/react'
 import { call, on, haptic, plainError } from './ipc.js'
 import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
-import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
+import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder, togetherLine, togetherWords } from '../voices.js'
 import About, { DonationNudge } from './About.jsx'
 import WhatsNew, { readWhatsNew } from './WhatsNew.jsx'
 import Sharing, { NewShare, Invite } from './Sharing.jsx'
@@ -32,6 +32,7 @@ import { colors as c, setTheme, loadTheme, setSystemScheme, currentTheme } from 
 import { todayYmd, clockWords, phoneZone, otherClock, setShownZone, shownZone, clockThere, whoseTime, zoneLine } from './dates.js'
 import { isZone, clockIn, instantIn, cityOf } from '../zone.js'
 import { addDays, isLate } from '../schedule.js'
+import { togetherId } from '../together.js'
 import { twiceWords } from '../marks.js'
 import { defaultTextSize } from '../textSize.js'
 
@@ -726,6 +727,10 @@ function AlarmsStep ({ steps, go }) {
 const pillWords = (give) => (give
   ? { act: 'Gave it', done: 'Given', early: 'Give it early', earlyYes: 'Yes, I gave it' }
   : { act: 'Took it', done: 'Taken', early: 'Take it early', earlyYes: 'Yes, I took it' })
+// The same for several pills at once.
+const allWords = (give) => (give
+  ? { act: 'Gave them all', done: 'Given', early: 'Give them early', earlyYes: 'Yes, I gave them' }
+  : { act: 'Took them all', done: 'Taken', early: 'Take them early', earlyYes: 'Yes, I took them' })
 
 const titleOf = (o) => (o.type === 'pill' ? o.name : o.type === 'move' ? 'Time to move' : o.type === 'eat' ? 'Protein check' : o.name)
 
@@ -737,6 +742,24 @@ const voiceLine = (o, status) => {
   const a = status?.active
   if (a && (!a.own || (a.kind && a.kind !== 'self'))) return helperReminder({ type: o.type, person: a.name, pill: o.name }).body
   return lineFor({ kind: status?.kind || 'self', type: o.type, voice: status?.pref?.voice, vars: { pill: o.name, person: status?.name, moves: o.moves }, seed: 'occ:' + o.date + ':' + o.itemId + ':' + o.slot })
+}
+
+// What the note shows: one thing, or the open pills at one time (src/together.js),
+// as the reminder has them. `head` is "Morning pills: 5".
+function noteOf (os, status) {
+  const o = os[0]
+  if (os.length < 2) return { head: titleOf(o), count: titleOf(o), line: voiceLine(o, status) }
+  const a = status?.active
+  const other = a && (!a.own || (a.kind && a.kind !== 'self'))
+  const kind = other ? a.kind : status?.kind || 'self'
+  const words = togetherWords(o.slot, kind)
+  return {
+    head: words + ': ' + os.length,
+    count: os.length + (kind === 'pet' ? ' medicines' : ' pills'),
+    line: other
+      ? helperReminder({ type: 'pill', person: a.name, pill: words.toLowerCase() }).body
+      : togetherLine({ id: togetherId({ ...o, care: a?.id }), slot: o.slot }, { kind, voice: status?.pref?.voice }, status?.name),
+  }
 }
 
 // Switch between the person's own profile and the people they help. Shown
@@ -832,7 +855,7 @@ function Today ({ status, open, reload, onSetUp }) {
   const [markMsg, setMarkMsg] = useState(null)
   // Today could not be read: say so instead of showing an empty day.
   const [loadErr, setLoadErr] = useState(false)
-  // Just marked from the note: { o, req, saved, since }. It stays on the note
+  // Just marked from the note: { os, reqs, saved, since }. It stays on the note
   // with Undo for a few seconds, so a second tap cannot mark the next thing.
   const [held, setHeld] = useState(null)
   useEffect(() => {
@@ -841,34 +864,37 @@ function Today ({ status, open, reload, onSetUp }) {
     return () => clearTimeout(t)
   }, [held])
   useEffect(() => { setHeld(null) }, [careId])
-  const mark = async (o, st, hold = false) => {
+  // One thing after another, so what the family sees is written in order.
+  const markAll = async (reqs) => { for (const r of reqs) await call('log:mark', r) }
+  const mark = async (os, st, hold = false) => {
     // A removed phone cannot save; bring the banner that says so into view.
     if (removedHere && !helped) {
       document.getElementById('removed-banner')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       return
     }
     setMarkMsg(null)
-    let req
+    const o = os[0]
+    let reqs
     if (o.afterDone && st != null) {
       // Completing or skipping a repeating item logs it at the current clock
       // minute; refresh() then brings back both the done row and the new due time.
-      req = { date: clockThere().date, itemId: o.itemId, slot: clockThere().time.replace(':', ''), status: st, care: careId }
+      reqs = [{ date: clockThere().date, itemId: o.itemId, slot: clockThere().time.replace(':', ''), status: st, care: careId }]
     } else {
-      setList((cur) => cur.map((x) => (x === o ? { ...x, status: st } : x)))
-      req = { date: o.date, itemId: o.itemId, slot: o.slot, status: st, care: careId }
+      setList((cur) => cur.map((x) => (os.includes(x) ? { ...x, status: st } : x)))
+      reqs = os.map((x) => ({ date: x.date, itemId: x.itemId, slot: x.slot, status: st, care: careId }))
     }
-    const saved = call('log:mark', req).then(() => true).catch(() => false)
-    setHeld(hold ? { o, req, saved, since: Date.now() } : null)
+    const saved = markAll(reqs).then(() => true).catch(() => false)
+    setHeld(hold ? { os, reqs, saved, since: Date.now() } : null)
     if (!(await saved)) { setHeld(null); setMarkMsg('PearCare could not save that. Try again in a moment.') }
     refresh()
   }
   const undoHeld = async () => {
     // The second half of a double tap on "Took it" can land here.
     if (!held || Date.now() - held.since < 1000) return
-    const { req, saved } = held
+    const { reqs, saved } = held
     setHeld(null)
     if (await saved) {
-      const ok = await call('log:mark', { ...req, status: null }).then(() => true).catch(() => false)
+      const ok = await markAll(reqs.map((r) => ({ ...r, status: null }))).then(() => true).catch(() => false)
       if (!ok) setMarkMsg('PearCare could not undo that. Try again in a moment.')
     }
     refresh()
@@ -882,17 +908,18 @@ function Today ({ status, open, reload, onSetUp }) {
   }
   // A pill far ahead asks first.
   const [early, setEarly] = useState(null)
-  const done = (o, hold) => { if (isEarly(o, Date.now())) setEarly(o); else mark(o, 'done', hold) }
+  const done = (os, hold) => { if (isEarly(os[0], Date.now())) setEarly(os); else mark(os, 'done', hold) }
 
   // "Later" from the note: remember until when, on this phone, so the note
   // moves on to the next thing meanwhile. The reminder itself comes back as a
-  // notification (shell:reminders:later).
+  // notification (shell:reminders:later), with every open pill of that time.
   const [snoozed, setSnoozed] = useState(loadSnoozed)
   const [now, setNow] = useState(Date.now)
-  const later = async (o) => {
+  const later = async (os) => {
+    const o = os[0]
     const r = await call('shell:reminders:later', { date: o.date, itemId: o.itemId, slot: o.slot }).catch(() => null)
     const at = r && r.at ? r.at : Date.now() + 10 * 60 * 1000
-    const nextSnoozed = { ...pruneSnoozed(snoozed), [occKey(o)]: at }
+    const nextSnoozed = { ...pruneSnoozed(snoozed), ...Object.fromEntries(os.map((x) => [occKey(x), at])) }
     setSnoozed(nextSnoozed)
     saveSnoozed(nextSnoozed)
   }
@@ -904,7 +931,9 @@ function Today ({ status, open, reload, onSetUp }) {
 
   // The note shows the soonest thing still to do that is not put off.
   const openList = list ? list.filter((o) => !o.status && !(snoozed[occKey(o)] > now)).sort((a, b) => dueMsOf(a) - dueMsOf(b)) : []
-  const next = openList[0] || null
+  // Pills at the same time are one note, as they are one reminder.
+  const withFirst = (l) => l.filter((o, i) => i === 0 || (o.type === 'pill' && l[0].type === 'pill' && !o.afterDone && !l[0].afterDone && o.date === l[0].date && o.slot === l[0].slot))
+  const next = openList.length ? withFirst(openList) : null
   const waiting = list ? list.filter((o) => !o.status && snoozed[occKey(o)] > now).sort((a, b) => dueMsOf(a) - dueMsOf(b)) : []
   const sheetO = sheetFor && list ? list.find((o) => o.date === sheetFor.date && o.itemId === sheetFor.itemId && o.slot === sheetFor.slot && !!o.afterDone === !!sheetFor.afterDone) : null
 
@@ -991,7 +1020,7 @@ function Today ({ status, open, reload, onSetUp }) {
           {pills.length + checks.length === 0 && <span className='due'>{pet ? 'You can add their tasks below.' : helped || forOther ? 'You can add their pills below.' : 'Add your first pill below.'}</span>}
         </section>
       )}
-      {held && <MarkedCard o={held.o} give={give} undo={undoHeld} />}
+      {held && <MarkedCard os={held.os} status={status} give={give} undo={undoHeld} />}
       {!held && list && list.length > 0 && !next && waiting.length === 0 && (
         <section className='note'>
           <p className='voice'>All done for today.</p>
@@ -1000,10 +1029,10 @@ function Today ({ status, open, reload, onSetUp }) {
       {!held && list && !next && waiting.length > 0 && (
         <section className='note'>
           <p className='voice'>I will remind you again at {clockWords(snoozed[occKey(waiting[0])])}.</p>
-          <span className='due'>{titleOf(waiting[0])} {waiting[0].afterDone ? 'due ' + dueMomentWords(waiting[0].dueAt) : 'at ' + timeWords(waiting[0].time)}</span>
+          <span className='due'>{noteOf(withFirst(waiting), status).count} {waiting[0].afterDone ? 'due ' + dueMomentWords(waiting[0].dueAt) : 'at ' + timeWords(waiting[0].time)}</span>
         </section>
       )}
-      {!held && next && <NoteCard o={next} status={status} give={give} now={now} done={done} later={later} />}
+      {!held && next && <NoteCard os={next} status={status} give={give} now={now} done={done} later={later} />}
 
       {list && list.length > 0 && (
         <>
@@ -1072,7 +1101,7 @@ function Today ({ status, open, reload, onSetUp }) {
       {status?.following > 0 && <SharedSection />}
 
       <OccurrenceSheet o={sheetO} status={status} give={give} now={now} mark={mark} done={done} onClose={() => setSheetFor(null)} />
-      <EarlySheet o={early} give={give} onYes={(o) => { setEarly(null); mark(o, 'done', true) }} onClose={() => setEarly(null)} />
+      <EarlySheet os={early} status={status} give={give} onYes={(os) => { setEarly(null); mark(os, 'done', true) }} onClose={() => setEarly(null)} />
     </div>
   )
 }
@@ -1198,46 +1227,54 @@ function saveSnoozed (m) {
 }
 
 // The note on the fridge: the voice line and the two answers.
-function NoteCard ({ o, status, give, now, done, later }) {
+//   os  one thing, or the pills open at one time
+function NoteCard ({ os, status, give, now, done, later }) {
+  const o = os[0]
   const isPill = o.type === 'pill'
-  const words = pillWords(give)
-  const line = voiceLine(o, status)
+  const several = os.length > 1
+  const words = several ? allWords(give) : pillWords(give)
+  const { head, count, line } = noteOf(os, status)
   const late = notMarked(o, now)
   const overdue = isOverdue(o, now) || late
   const whenPart = o.afterDone
     ? (o.dueAt != null ? (overdue ? 'Overdue \u00b7 Due ' + dueMomentWords(o.dueAt) : 'Due ' + dueMomentWords(o.dueAt)) : afterDoneWords(o.afterDone))
     : ('at ' + timeWords(o.time) + (otherClock(shownZone(), now) ? ' ' + whoseTime(status?.active?.name) : ''))
-  const due = [titleOf(o) + (o.afterDone ? ' \u00b7 ' : ' ') + whenPart, late ? 'Not marked' : null, isPill ? o.detail : null].filter(Boolean).join(' \u00b7 ')
+  const due = [count + (o.afterDone ? ' \u00b7 ' : ' ') + whenPart, late ? 'Not marked' : null, isPill && !several ? o.detail : null].filter(Boolean).join(' \u00b7 ')
+  const names = several && <ul className='names'>{os.map((x) => <li key={occKey(x)}>{x.name}{x.detail && <span className='due'> {'\u00b7 ' + x.detail}</span>}</li>)}</ul>
   if (isEarly(o, now)) {
     return (
       <section className='note' aria-label='Next up'>
         <p className='voice'>Next: {o.afterDone ? dueMomentWords(o.dueAt) : timeWords(o.time)}</p>
-        <span className='due'>{[titleOf(o), o.detail].filter(Boolean).join(' \u00b7 ')}</span>
+        <span className='due'>{[head, several ? null : o.detail].filter(Boolean).join(' \u00b7 ')}</span>
+        {names}
         <div className='acts'>
-          <button className='btn secondary' onClick={() => done(o, true)}>{words.early}</button>
+          <button className='btn secondary' onClick={() => done(os, true)}>{words.early}</button>
         </div>
       </section>
     )
   }
   return (
     <section className='note' aria-label='Next up'>
-      <p className='voice'>{line || titleOf(o)}</p>
+      <p className='voice'>{line || head}</p>
       <span className='due' style={overdue ? { color: c.warn, fontWeight: 700 } : undefined}>{due}</span>
+      {names}
       <div className='acts'>
-        <button className='btn' data-haptic='success' onClick={() => done(o, true)}>{isPill ? words.act : 'Done'}</button>
+        <button className='btn' data-haptic='success' onClick={() => done(os, true)}>{isPill ? words.act : 'Done'}</button>
         {/* Not due yet: it rings by itself at its time. */}
-        {dueMsOf(o) <= now && <button className='btn secondary later' onClick={() => later(o)}>Later</button>}
+        {dueMsOf(o) <= now && <button className='btn secondary later' onClick={() => later(os)}>Later</button>}
       </div>
+      {several && <span className='due' style={{ textAlign: 'center' }}>Not all of them? Tap a {give && status?.active?.kind === 'pet' ? 'medicine' : 'pill'} in the list below.</span>}
     </section>
   )
 }
 
 // The note for a few seconds after an answer.
 const HOLD_MS = 6000
-function MarkedCard ({ o, give, undo }) {
+function MarkedCard ({ os, status, give, undo }) {
+  const o = os[0]
   return (
     <section className='note' role='status'>
-      <p className='voice'>{titleOf(o)}</p>
+      <p className='voice'>{noteOf(os, status).head}</p>
       <div className='acts' style={{ alignItems: 'center' }}>
         <span style={{ flex: '1 1 0', fontWeight: 700, color: c.success }}><CheckSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{o.type === 'pill' ? pillWords(give).done : 'Done'}</span>
         <button className='btn secondary' onClick={undo}>Undo</button>
@@ -1247,16 +1284,18 @@ function MarkedCard ({ o, give, undo }) {
 }
 
 // "Take it early?" for a pill whose time is more than an hour away.
-function EarlySheet ({ o, give, onYes, onClose }) {
-  const last = useRef(o)
-  if (o) last.current = o
-  const x = o || last.current
-  if (!x) return null
-  const words = pillWords(give)
+function EarlySheet ({ os, status, give, onYes, onClose }) {
+  const last = useRef(os)
+  if (os) last.current = os
+  const xs = os || last.current
+  if (!xs) return null
+  const x = xs[0]
+  const several = xs.length > 1
+  const words = several ? allWords(give) : pillWords(give)
   return (
-    <BottomSheet open={!!o} onClose={onClose} title={words.early + '?'}>
-      <p style={{ textAlign: 'center' }}>{titleOf(x)} is planned for {x.afterDone ? dueMomentWords(x.dueAt) : timeWords(x.time)}.</p>
-      <button className='btn' data-haptic='success' onClick={() => { if (o) onYes(o) }}>{words.earlyYes}</button>
+    <BottomSheet open={!!os} onClose={onClose} title={words.early + '?'}>
+      <p style={{ textAlign: 'center' }}>{several ? 'These ' + noteOf(xs, status).count + ' are' : titleOf(x) + ' is'} planned for {x.afterDone ? dueMomentWords(x.dueAt) : timeWords(x.time)}.</p>
+      <button className='btn' data-haptic='success' onClick={() => { if (os) onYes(os) }}>{words.earlyYes}</button>
       <button className='btn secondary' onClick={onClose}>Not yet</button>
     </BottomSheet>
   )
@@ -1306,7 +1345,7 @@ function OccurrenceSheet ({ o, status, give, now, mark, done, onClose }) {
   const overdue = isOverdue(x, now) || late
   const marks = x.twice || x.marks || []
   const mine = marks.length > 1 && marks.some((m) => m.me)
-  const act = (st) => { mark(x, st); onClose() }
+  const act = (st) => { mark([x], st); onClose() }
   return (
     <BottomSheet open={!!o} onClose={onClose} title={titleOf(x)}>
       <p className='muted' style={{ textAlign: 'center', color: overdue ? c.warn : undefined, fontWeight: overdue ? 700 : undefined }}>
@@ -1320,7 +1359,7 @@ function OccurrenceSheet ({ o, status, give, now, mark, done, onClose }) {
       {x.status === 'skipped' && <p className='muted' style={{ fontWeight: 700 }}><MinusSquare size={24} style={{ verticalAlign: '-5px', marginRight: 8 }} />{markWords('Skipped', marks[0] || {}, x.date)}</p>}
       {!x.status && (
         <>
-          <button className='btn' data-haptic='success' onClick={() => { done(x); onClose() }}>{isPill ? words.act : 'Done'}</button>
+          <button className='btn' data-haptic='success' onClick={() => { done([x]); onClose() }}>{isPill ? words.act : 'Done'}</button>
           <button className='btn secondary' onClick={() => act('skipped')}>Skip this one</button>
         </>
       )}

@@ -20,6 +20,9 @@
 // An unanswered pill rings once more ('again:' + occurrence id, set by
 // lib/reminders.ts): "Took it" cancels that one and "Later" moves it to half an
 // hour after the repeat. When it rings, the earlier one leaves the screen.
+// A reminder for several pills (src/together.js) has `itemIds`: its tap is queued
+// once per pill. When one of them is answered elsewhere, lib/reminders.ts shows the
+// reminder again with the rest and no time to ring at, which is shown silently.
 // It does NOT pass these taps on to expo, so the JS listener never sees them and
 // each tap has one owner. JS drains the queue (CareTaps.read / CareTaps.ack) on
 // start, on every app open and on the CareTapsChanged event the module sends
@@ -60,6 +63,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import expo.modules.notifications.notifications.model.Notification
+import expo.modules.notifications.notifications.model.NotificationBehaviorRecord
+import expo.modules.notifications.notifications.triggers.DateTrigger
 import expo.modules.notifications.service.NotificationsService
 
 ${HEADER}
@@ -79,7 +84,12 @@ class PearCareNotificationsService : NotificationsService() {
 
     override fun onReceiveNotification(context: Context, intent: Intent) {
         try {
-            val id = intent.getParcelableExtra<Notification>(NotificationsService.NOTIFICATION_KEY)?.notificationRequest?.identifier
+            val notification = intent.getParcelableExtra<Notification>(NotificationsService.NOTIFICATION_KEY)
+            val id = notification?.notificationRequest?.identifier
+            if (id != null && id.contains("occ:") && notification.notificationRequest.trigger !is DateTrigger) {
+                getPresentationDelegate(context).presentNotification(notification, NotificationBehaviorRecord(shouldShowBanner = true, shouldShowList = true))
+                return
+            }
             if (id != null && id.startsWith("again:")) getPresentationDelegate(context).dismissNotifications(CareTaps.idsOf(id.removePrefix("again:")) - id)
         } catch (e: Throwable) {}
         try { makeRoom(context) } catch (e: Throwable) {}
@@ -186,16 +196,18 @@ object CareTaps {
         if (!occ.startsWith("occ:")) return false
         val now = System.currentTimeMillis()
 
-        val entry = JSONObject()
-            .put("id", UUID.randomUUID().toString())
-            .put("action", action)
-            .put("notificationId", request.identifier)
-            .put("occ", occ)
-            .put("date", body.optString("date", ""))
-            .put("itemId", body.optString("itemId", ""))
-            .put("slot", body.optString("slot", ""))
-            .put("tapAt", now)
-        append(ctx, entry)
+        for (itemId in body.optString("itemIds", "").ifEmpty { body.optString("itemId", "") }.split(",")) {
+            val entry = JSONObject()
+                .put("id", UUID.randomUUID().toString())
+                .put("action", action)
+                .put("notificationId", request.identifier)
+                .put("occ", occ)
+                .put("date", body.optString("date", ""))
+                .put("itemId", itemId)
+                .put("slot", body.optString("slot", ""))
+                .put("tapAt", now)
+            append(ctx, entry)
+        }
 
         try { presentation.dismissNotifications(idsOf(occ)) } catch (e: Throwable) { Log.w("PearCare", "dismiss failed: " + e.message) }
 

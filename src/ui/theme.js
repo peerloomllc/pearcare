@@ -133,8 +133,10 @@ b{font-weight:700}
 .note .voice{margin:0;font-family:${SERIF};font-size:24px;line-height:1.35;font-weight:500}
 .note .due{font-size:19px;color:var(--color-text-secondary)}
 .note .acts{display:flex;gap:12px}
+.note .names{margin:0;padding:0 0 0 24px;font-size:20px}
+.note .names li{padding:3px 0}
 .note .acts .btn{margin:0}
-.note .acts .btn{flex:1 1 0;min-width:0}
+.note .acts .btn{flex:1 1 0;min-width:0;padding-left:8px;padding-right:8px}
 
 .list-row{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:14px 16px;border:0;border-bottom:1px solid var(--color-divider);background:transparent;color:var(--color-text-primary);font:inherit;text-align:left;cursor:pointer}
 .list-row:last-child{border-bottom:0}
