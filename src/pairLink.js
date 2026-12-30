@@ -8,8 +8,8 @@
 // src/pair-link.js): `topic` the short-lived pairing topic, `handshake` the
 // one-time token, `identity` the person's identity key and `expires` when the
 // link stops working. `v` is 2: the phone that shows the code asks first and both
-// show the same number. A code from before that has no `v`. Built and read by hand here (no URL global needed), so
-// the worklet and the WebView both run it.
+// show the same number. A code from before that has no `v`. Built and read by hand
+// here (no URL global needed), so the worklet and the WebView both run it.
 //
 // The link hands over the person's identity, so it is shown as a QR between two
 // of their own devices and never sent to anyone. It works for 10 minutes
