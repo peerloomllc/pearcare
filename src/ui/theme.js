@@ -149,6 +149,9 @@ b{font-weight:700}
 .notice{border:1px solid var(--color-border);border-left:6px solid var(--color-note);background:var(--color-surface-card);border-radius:10px;padding:14px 16px;margin:12px 0}
 
 label{display:block;font-weight:700;margin:18px 4px 8px}
+.days{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0 8px}
+.days button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:76px;padding:8px 0;border:2px solid var(--color-edge);border-radius:12px;background:var(--color-surface-card);color:var(--color-text-primary);font-size:19px;font-weight:500;cursor:pointer}
+.days button.on{border-color:var(--color-primary);background:var(--color-primary-tint);color:var(--color-primary);font-weight:700}
 input[type=text],input[type=password],input[type=time],input[type=number],input[type=date],select,textarea{width:100%;min-height:60px;font:400 22px/1.3 ${FONT};padding:8px 14px;border:2px solid var(--color-edge);border-radius:10px;background:var(--color-surface-input);color:var(--color-text-primary);outline:none;-webkit-user-select:text;user-select:text}
 input[type=text]:focus,input[type=password]:focus,input[type=time]:focus,input[type=number]:focus,input[type=date]:focus,select:focus,textarea:focus{border-color:var(--color-primary)}
 input::placeholder,textarea::placeholder{color:var(--color-text-muted)}

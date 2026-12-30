@@ -80,6 +80,11 @@ function scheduleSummary (s) {
   return 'When noted'
 }
 
+// ISO weekday 1 (Monday) to 7 in the phone's language. January 1, 2024 was a Monday.
+const weekdayWord = (n, weekday = 'short') => new Date(2024, 0, n).toLocaleDateString(undefined, { weekday })
+// "Mon, Thu", or null for every day.
+const daysSummary = (s) => (s?.times?.length && s.days?.length ? s.days.map((n) => weekdayWord(n)).join(', ') : null)
+
 // `from`: the day it is said on (yyyymmdd), today unless given.
 function dueMomentWords (ms, from) {
   if (!Number.isFinite(ms)) return 'Ready'
@@ -982,8 +987,8 @@ function Today ({ status, open, reload, onSetUp }) {
       {list === null && !loadErr && <p className='muted'>Loading...</p>}
       {!loadErr && list && list.length === 0 && (
         <section className='note'>
-          <p className='voice'>Nothing due today yet.</p>
-          <span className='due'>{pet ? 'You can add their tasks below.' : helped || forOther ? 'You can add their pills below.' : 'Add your first pill below.'}</span>
+          <p className='voice'>{pills.length + checks.length > 0 ? 'Nothing due today.' : 'Nothing due today yet.'}</p>
+          {pills.length + checks.length === 0 && <span className='due'>{pet ? 'You can add their tasks below.' : helped || forOther ? 'You can add their pills below.' : 'Add your first pill below.'}</span>}
         </section>
       )}
       {held && <MarkedCard o={held.o} give={give} undo={undoHeld} />}
@@ -1035,6 +1040,7 @@ function Today ({ status, open, reload, onSetUp }) {
                 <span className='label'>
                   <span className='name'>{p.name}</span>
                   {p.detail && <span className='sub'>{p.detail}</span>}
+                  {daysSummary(p.schedule) && <span className='sub'>{daysSummary(p.schedule)}</span>}
                 </span>
                 <span className='when'>{scheduleSummary(p.schedule)}</span>
                 <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
@@ -1053,6 +1059,7 @@ function Today ({ status, open, reload, onSetUp }) {
                 <span className='label'>
                   <span className='name'>{p.name}</span>
                   {p.detail && <span className='sub'>{p.detail}</span>}
+                  {daysSummary(p.schedule) && <span className='sub'>{daysSummary(p.schedule)}</span>}
                 </span>
                 <span className='when'>{scheduleSummary(p.schedule)}</span>
                 <CaretRight size={22} color={c.text.secondary} style={{ flexShrink: 0 }} />
@@ -1152,7 +1159,7 @@ function DidIt ({ title, items, careId, onDone, onOpen }) {
           <div key={p.itemId} className='list-row' style={{ cursor: 'default', gap: 8 }}>
             <button className='label' onClick={() => onOpen(p)} style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', color: 'inherit', font: 'inherit', cursor: 'pointer', display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }} aria-label={p.name + '. Change'}>
               <span className='name'>{p.name}</span>
-              <span className='sub'>{scheduleSummary(p.schedule)}</span>
+              <span className='sub'>{[daysSummary(p.schedule), scheduleSummary(p.schedule)].filter(Boolean).join(' \u00b7 ')}</span>
             </button>
             <RoundIcon icon={Check} label={(p.type === 'pill' ? 'Gave ' : 'Did ') + p.name + ' just now'} haptic='success' disabled={busy} onClick={() => note(p)} />
           </div>
@@ -1390,6 +1397,34 @@ function parseFirstAt (dateStr, timeStr) {
   return Number.isFinite(ms) && ms > 0 ? ms : null
 }
 
+// "Which days" under the set times: every day, or the days that are ticked.
+function WhichDays ({ days, setDays, some, setSome }) {
+  const names = days.map((n) => weekdayWord(n, 'long'))
+  return (
+    <>
+      <label>Which days</label>
+      <div style={{ margin: '8px 0 12px' }}>
+        <ThemePicker label='Which days' value={some ? 'some' : 'all'} onChange={(v) => setSome(v === 'some')} choices={[['all', 'Every day'], ['some', 'Certain days']]} />
+      </div>
+      {some && (
+        <>
+          <div className='days'>
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => {
+              const on = days.includes(n)
+              return (
+                <button key={n} role='checkbox' aria-checked={on} aria-label={weekdayWord(n, 'long')} className={on ? 'on' : ''} onClick={() => setDays(on ? days.filter((x) => x !== n) : [...days, n].sort())}>
+                  {on ? <CheckSquare size={26} weight='fill' /> : <Square size={26} />}{weekdayWord(n)}
+                </button>
+              )
+            })}
+          </div>
+          <p className='muted' role='status'>{names.length === 7 ? 'Rings every day.' : names.length ? 'Rings on ' + [names.slice(0, -1).join(', '), names[names.length - 1]].filter(Boolean).join(' and ') + '.' : 'Tap the days it should ring.'}</p>
+        </>
+      )}
+    </>
+  )
+}
+
 function EditPill ({ item, type: kind, medicine, picks = [], carer, who, done }) {
   const type = item?.type || kind || 'pill'
   const w = (medicine && type === 'pill' ? EDIT_WORDS.medicine : EDIT_WORDS[type]) || EDIT_WORDS.pill
@@ -1398,6 +1433,8 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, who, done })
   const [times, setTimes] = useState(item?.schedule?.times?.length ? item.schedule.times : ['08:00'])
   const initMode = item?.schedule?.afterDone ? 'afterDone' : (item && !item.schedule?.times?.length ? 'none' : 'times')
   const [mode, setMode] = useState(initMode)
+  const [days, setDays] = useState(item?.schedule?.days || [])
+  const [someDays, setSomeDays] = useState(days.length > 0)
   const [afterVal, setAfterVal] = useState(String(item?.schedule?.afterDone?.value ?? 4))
   const [afterUnit, setAfterUnit] = useState(item?.schedule?.afterDone?.unit || 'hours')
   const initFirst = item?.schedule?.afterDone?.firstAt || defaultFirstAt()
@@ -1438,7 +1475,9 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, who, done })
     } else {
       const t = times.filter(Boolean)
       if (!t.length) return setMsg('Please add at least one time.')
+      if (someDays && !days.length) return setMsg('Please tap at least one day.')
       schedule = { times: t }
+      if (someDays && days.length < 7) schedule.days = days
     }
     setBusy(true)
     setMsg('')
@@ -1526,6 +1565,7 @@ function EditPill ({ item, type: kind, medicine, picks = [], carer, who, done })
           </div>
         ))}
         {mode === 'times' && <button className='btn secondary' onClick={() => setTimes([...times, '20:00'])}><Plus size={24} weight='bold' />Add another time</button>}
+        {mode === 'times' && <WhichDays days={days} setDays={(d) => { setDays(d); setMsg('') }} some={someDays} setSome={setSomeDays} />}
         {msg && <p className='banner'>{msg}</p>}
         <button className='btn' data-haptic='success' disabled={busy} onClick={save}>{busy ? 'Saving...' : 'Save'}</button>
         <button className='btn plain' disabled={busy} onClick={done}>Cancel</button>

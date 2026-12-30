@@ -108,6 +108,7 @@ async function publicFollow (ctx, row, date) {
     today: null, // today's entries, or null when their phone has not written today
     tasks: null, // today's tasks and noted entries (whole-day shares), or null
     latest: null, // { date, entries } the most recent day this phone has
+    days: {}, // { date: [{ label, slot }] } their pills on the days of the last two weeks (for the alerts)
     lastUpdate: null, // the newest updatedAt from their phone
     zone: null, // the clock their times are on, when their phone says so
   }
@@ -127,8 +128,10 @@ async function publicFollow (ctx, row, date) {
   if (out.zone) date = clockIn(out.zone, Date.now()).date
   const from = addDays(date, -LOOKBACK_DAYS)
   try {
-    for await (const { value } of base.view.createReadStream({ gte: viewWire.dayKey(from), lte: viewWire.dayKey(date) })) {
+    for await (const { value } of base.view.createReadStream({ gte: viewWire.dayKey(addDays(from, -LOOKBACK_DAYS)), lte: viewWire.dayKey(date) })) {
       if (!value || !Array.isArray(value.entries)) continue
+      out.days[value.date] = value.entries.filter((e) => e.type === 'pill').map(({ label, slot }) => ({ label, slot }))
+      if (value.date < from) continue
       if (value.updatedAt > (out.lastUpdate || 0)) out.lastUpdate = value.updatedAt
       if (value.date === date) out.today = value.entries
       out.latest = { date: value.date, entries: value.entries }
