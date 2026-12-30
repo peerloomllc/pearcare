@@ -49,7 +49,7 @@ html,body,#root{min-height:100%;margin:0}
 /* The shell paints a background before JS runs (app/index.tsx buildHtml); the
    theme background must win on all three, or the overscroll area shows it. */
 html,body,#root{background:var(--color-surface-base)}
-body{color:var(--color-text-primary);font:400 20px/1.45 ${FONT};-webkit-font-smoothing:antialiased}
+body{color:var(--color-text-primary);font:400 20px/1.45 ${FONT};-webkit-font-smoothing:antialiased;overflow-wrap:break-word}
 button{font-family:${FONT};transition:transform 120ms cubic-bezier(0.2,0,0,1)}
 button:active{transform:scale(0.97)}
 button:disabled:active{transform:none}
