@@ -19,6 +19,7 @@ import * as FileSystem from 'expo-file-system/legacy'
 import * as Haptics from 'expo-haptics'
 import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
+import { uuid } from 'expo-modules-core'
 import { excludeFromBackup } from '../modules/backup-exclusion'
 import { requestLocalNetworkPermission } from '../modules/local-network'
 import {
@@ -31,6 +32,16 @@ import { notifyHelpRequest } from '../lib/helpAlerts'
 import { syncKeepConnected, stopKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
 
 const APP_STORE_DIR = 'pearcare'
+// The WebView only ever shows the app's own page (from PearNote). Android
+// reports a message's sender as an origin, with no trailing slash.
+const PAGE_URL = 'https://localhost/'
+const isOwnPage = (url: any) => url === 'about:blank' || /^https:\/\/localhost(\/|$)/.test(String(url))
+// A web link opens in the phone's browser; anything else is dropped.
+const onShouldStartLoad = (req: any) => {
+  if (isOwnPage(req.url)) return true
+  if (req.isTopFrame !== false && /^(https?|mailto|tel):/i.test(req.url)) Linking.openURL(req.url).catch(() => {})
+  return false
+}
 // The paper color of each theme (DESIGN.md surface-base), for the moments the
 // page has not painted yet: boot, a WebView reload, the error screen. The UI
 // reports the theme it shows ('shell:statusBar:set') and it is kept for the
@@ -272,7 +283,11 @@ function buildHtml (jsBundle: string, bg: string, textSize = 100, scene: number 
   const platform = JSON.stringify(Platform.OS)
   const shot = scene != null ? `window.__PEARCARE_SCREENSHOT_SCENE=${scene};` : ''
   const copied = _copied ? 'window.__pearCopied=true;' : ''
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${textSize}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};${copied}${shot}</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+  // Only these scripts run, and the page loads nothing from the internet
+  // (assets/index.html has the same policy, scripts/build-ui.mjs).
+  const nonce = uuid.v4()
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${textSize}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};${copied}${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
 }
 async function loadUiHtml (bg: string, textSize = 100, scene: number | null = null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
@@ -485,6 +500,7 @@ export default function Shell () {
     webViewRef.current?.injectJavaScript(`window.__pearResponse(${JSON.stringify({ id, error: String(error) })}); true;`)
 
   const onMessage = async (e: any) => {
+    if (!isOwnPage(e.nativeEvent.url)) return
     let msg: any
     try { msg = JSON.parse(e.nativeEvent.data) } catch { return }
     const { id, method, args } = msg
@@ -503,7 +519,7 @@ export default function Shell () {
           return reply(id, { ok: true })
         }
         case 'shell:openUrl': {
-          if (!args?.url) return replyError(id, 'url required')
+          if (!/^(https|mailto|lightning|bitcoin):/i.test(String(args?.url))) return replyError(id, 'this link cannot be opened')
           await Linking.openURL(String(args.url)); return reply(id, { ok: true })
         }
         case 'shell:canOpenURL': {
@@ -708,7 +724,9 @@ export default function Shell () {
       <WebView
         key={webViewGen}
         ref={webViewRef}
-        source={{ html, baseUrl: 'https://localhost/' }}
+        source={{ html, baseUrl: PAGE_URL }}
+        onShouldStartLoadWithRequest={onShouldStartLoad}
+        setSupportMultipleWindows={false}
         onMessage={onMessage}
         onLoad={onLoad}
         onRenderProcessGone={() => {

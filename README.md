@@ -55,7 +55,7 @@ If you run a [PeerLoom Seeder](https://github.com/peerloomllc/peerloom-seeder) o
 All sync traffic is encrypted, and every entry is signed by the device that wrote it, so nobody can forge entries in your care log.
 
 ### Invites
-You share by a one-time link or QR code. Help invites last 24 hours and work once.
+You share by a link or QR code. A help invite works once and ends after 24 hours. A link for someone who only sees your day works for whoever has it until you stop sharing, and PearCare lists everyone who opened it.
 
 ---
 

@@ -447,14 +447,24 @@ Amended 2026-11-29 (sharing slice step 5, `src/careMove.js`, rules in
 6. writes the `moved` row on the old base, sealed to each member who stays,
    and sends it over `pearcare/help/1` (id = old group id) to every peer on
    that channel and again to each one that opens it later;
-7. stops announcing the old base: it is joined client only (and
-   `groups:joined` says `announce: false`), so a helper who was offline, and
-   still announces it, is found and gets the pointer;
+7. keeps announcing the old base, so a helper who was offline finds it and
+   gets the pointer (until 2026-12-30 it was joined client only, and a helper
+   who opened the app second could wait 10 minutes);
 8. refreshes every view base from the new care base (same view bases, same
    viewers, no new invites);
 9. drops the old base (closes it, removes it from `groups:joined`) once every
    member who stayed has a `writerKey` on the new base, is no longer a
-   member or 30 days have passed.
+   member or a year has passed (30 days until 2026-12-30). Rows that reach the
+   old base meanwhile are copied first.
+
+Since 2026-12-30 the same move also runs when a "Can help" link ends without
+letting anyone in: cancelled or declined (at once), or run out (the next time
+PearCare runs on the device that made it, any own device after an hour). It waits
+while another link for the same base is open or someone waits for an answer. The
+old base is then kept until the ended link's 24 hours are over, so whoever opens
+it is told it was cancelled. The personal `profile:` row and the helper's
+`helping:` row name older bases in `alsoFrom`, so a phone that was off during
+several moves copies its own rows from each of them.
 
 Each step skips what is already done, so the marker lets a killed app finish
 the move on the next start. Until step 5 the old base is the one in use and

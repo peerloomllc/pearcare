@@ -37,7 +37,6 @@ const { defaultEncodeInvite } = require('@peerloom/core/engine')
 const wire = require('./careWire')
 const { putRow: putCare } = require('./careRow')
 const dw = require('./deviceWire')
-const mw = require('./moveWire')
 const { signAddWriter, mintRevokeWriter } = require('./admission')
 const { toInviteKey } = require('./shareLink')
 const { encodePairLink, parsePairLink, pairLinkExpired, PAIR_TTL_MS } = require('./pairLink')
@@ -50,7 +49,6 @@ const seeders = require('./seeders')
 
 const TICK_MS = 15_000
 const CONSUME_TIMEOUT_MS = 90_000
-const BATCH = 100
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 // A care base this phone mounted for the own profile (seedGroups or mount), so
 // one the profile has since moved away from can be dropped.
@@ -121,7 +119,11 @@ async function runOnce (st) {
   // writes.md): vouch, ask and tell the owner about removed devices; on an
   // owner device, remove vouched devices whose helper is gone.
   await helpers.deviceWork(ctx).catch(() => 0)
-  for (const own of await profiles.ownProfiles(ctx).catch(() => [])) await helpers.sweepVouched(ctx, own).catch(() => 0)
+  for (const own of await profiles.ownProfiles(ctx).catch(() => [])) {
+    await helpers.sweepVouched(ctx, own).catch(() => 0)
+    await helpers.endLinks(ctx, own).catch(() => false)
+  }
+  await move.checkMovesDone(ctx)
   // Not a writer on the personal base yet (just linked): ask again soon, for
   // a minute or so; after that the 15 s tick keeps trying.
   if (announced) st.retries = 0
@@ -179,7 +181,7 @@ async function mount (ctx) {
 async function mountLinked (ctx, own) {
   const me = pubkeyHex(ctx)
   const mine = new Set()
-  for (const o of own) { mine.add(o.groupId); if (o.movedFrom) mine.add(o.movedFrom) }
+  for (const o of own) for (const g of [o.groupId, ...move.olderBases(o)]) mine.add(g)
   const keep = new Set()
   const drop = new Set()
   const want = []
@@ -309,11 +311,11 @@ async function mountOne (ctx, own) {
 
 // A care base this phone mounted for an own profile that no own profile
 // names any more (an older row arrived first, or the profile moved again):
-// drop it. The base the profile moved from is left to finishOwnMove, and a base this
+// drop it. The bases the profile moved from are left to finishOwnMove, and a base this
 // phone is moving away from itself to careMove.
 async function dropStale (ctx, all) {
   const keep = new Set()
-  for (const own of all) { keep.add(own.groupId); if (own.movedFrom) keep.add(own.movedFrom) }
+  for (const own of all) for (const g of [own.groupId, ...move.olderBases(own)]) keep.add(g)
   for await (const { key } of ctx.localDb.createReadStream({ gt: OWN_MOUNT, lt: OWN_MOUNT + '~' })) {
     const g = key.slice(OWN_MOUNT.length)
     if (keep.has(g)) continue
@@ -337,26 +339,20 @@ async function finishOwnMove (ctx) {
 }
 
 async function finishOneMove (ctx, own) {
-  if (!own || !own.movedFrom) return false
-  const ob = ctx.bases.get(own.movedFrom)
-  const nb = ctx.bases.get(own.groupId)
-  if (!ob || !nb || !nb.writable) return false
-  if ((await ctx.localDb.get(move.MARKER + own.movedFrom).catch(() => null))?.value) return false
-  const me = pubkeyHex(ctx)
-  const ops = []
-  for (const range of [wire.ITEM_RANGE, { gt: 'log:', lt: 'log:~' }, { gte: 'about', lte: 'about' }]) {
-    for await (const { key, value } of ob.view.createReadStream(range)) {
-      if (!value || value.signer !== me) continue
-      const out = mw.copiedRow(key, value, { carried: new Set([me]), identity: ctx.identity, existing: await viewGet(nb, key) })
-      if (out) ops.push({ type: 'put', key, value: out })
-    }
+  const nb = own && ctx.bases.get(own.groupId)
+  if (!nb || !nb.writable) return false
+  let done = false
+  for (const g of move.olderBases(own)) {
+    const ob = ctx.bases.get(g)
+    if (!ob || (await ctx.localDb.get(move.MARKER + g).catch(() => null))?.value) continue
+    await move.copyOwnRows(ctx, ob, nb)
+    await ctx.localDb.del('groups:joined:' + g).catch(() => {})
+    await ctx.localDb.del(OWN_MOUNT + g).catch(() => {})
+    await ctx.destroyGroup(g).catch(() => {})
+    done = true
   }
-  for (let i = 0; i < ops.length; i += BATCH) await nb.append(ops.slice(i, i + BATCH))
-  await ctx.localDb.del('groups:joined:' + own.movedFrom).catch(() => {})
-  await ctx.localDb.del(OWN_MOUNT + own.movedFrom).catch(() => {})
-  await ctx.destroyGroup(own.movedFrom).catch(() => {})
-  ctx.emit('care:changed', { moved: true })
-  return true
+  if (done) ctx.emit('care:changed', { moved: true })
+  return done
 }
 
 // This phone's writer keys on the bases the person owns, and on the care

@@ -21,6 +21,7 @@
 // ('expired'). Nothing is written to the care base until an owner approves.
 
 const { signValue, verifyValue, verifyValueWithSigner } = require('@peerloom/core/records')
+const { parseHelpLink } = require('./shareLink')
 
 const PROTOCOL = 'pearcare/help/1'
 const INVITE_TTL_MS = 24 * 60 * 60 * 1000
@@ -142,6 +143,33 @@ function inviteView (invite, now = Date.now()) {
   if (invite.state === 'approved') return 'helping'
   if (invite.state === 'left') return 'left'
   return 'ended'
+}
+
+// A helper link ended without anyone being let in, so the care log moves to a
+// fresh base (src/careMove.js), as after Stop helping. Pure.
+//   invites  the profile's helper: rows    groupId  the care base in use
+//   me       this device
+// Returns { why: 'cancelled' | 'declined' | 'expired', linkUntil } or null.
+// A move ends every link made for the base, so it waits while another one is
+// open or someone waits for an answer. One device does it: the one that
+// cancelled or declined, or the one that made a link that ran out. After an
+// hour any other may, for a phone that is off or has an older version.
+const OTHER_DEVICE_MS = 60 * 60 * 1000
+function endedLink (invites, { groupId, me, now = Date.now() }) {
+  const ended = []
+  let linkUntil = 0
+  for (const r of invites || []) {
+    let link
+    try { link = parseHelpLink(r.link) } catch { continue }
+    if (link.groupId !== groupId) continue
+    const view = inviteView(r, now)
+    if (view === 'open' || view === 'waiting') return null
+    if (r.expiresAt > linkUntil) linkUntil = r.expiresAt
+    if (view === 'expired') ended.push({ why: 'expired', at: r.expiresAt, by: link.owner })
+    else if (r.state === 'declined') ended.push({ why: r.request ? 'declined' : 'cancelled', at: r.endedAt, by: r.pubkey })
+  }
+  const mine = ended.find((e) => e.by === me || now - e.at > OTHER_DEVICE_MS)
+  return mine ? { why: mine.why, linkUntil } : null
 }
 
 // Where a joiner stands, from what this phone holds. Pure.
@@ -421,6 +449,7 @@ module.exports = {
   validAnswer,
   decideRequest,
   inviteView,
+  endedLink,
   joinerState,
   cleanName,
   HELPER_DEVICES,

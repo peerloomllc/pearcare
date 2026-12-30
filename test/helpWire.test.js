@@ -515,3 +515,36 @@ test('careDecision keeps replacedBy and anchoredFrom; an owner may drop via; a h
   const self = row(devB, { pubkey: B, role: 'helper', addedBy: OWNER, addedAt: 2, writerKey: WK, inv: INV })
   assert.equal(careDecision('member:' + B, self, bVia, { signerMember: bVia, anyMember: true, now: NOW }), 'reject')
 })
+
+test('a link that ended unused: when the care log moves, and on which device', () => {
+  const HOUR = 60 * 60 * 1000
+  const [ME, OTHER] = [H('d'), H('e')]
+  const link = (over = {}) => encodeHelpLink({ ...fields, ...over })
+  const inv = (over) => ({ link: link(), expiresAt: NOW + 24 * HOUR, pubkey: ME, state: 'open', ...over })
+  const end = (rows, now = NOW) => hw.endedLink(rows, { groupId: GID, me: ME, now })
+  const cancelled = inv({ state: 'declined', endedAt: NOW })
+
+  assert.equal(end([]), null)
+  assert.equal(end([inv()]), null, 'still open')
+  assert.deepEqual(end([cancelled]), { why: 'cancelled', linkUntil: NOW + 24 * HOUR })
+  assert.equal(end([inv({ state: 'declined', endedAt: NOW, request: {} })]).why, 'declined')
+  assert.equal(end([inv()], NOW + 24 * HOUR + 1).why, 'expired')
+  for (const state of ['approved', 'removed', 'left']) assert.equal(end([inv({ state })]), null, state)
+
+  // Another link still open, or someone waiting for an answer.
+  assert.equal(end([cancelled, inv()]), null)
+  assert.equal(end([cancelled, inv({ state: 'waiting', request: {} })], NOW + 90 * 24 * HOUR), null)
+  assert.ok(end([cancelled, inv({ state: 'approved' })]), 'the other one was used')
+
+  // A link for an older base has no keys that are in use.
+  assert.equal(end([{ ...cancelled, link: link({ groupId: GID.replace('A', 'B') }) }]), null)
+  assert.equal(end([{ ...cancelled, link: 'broken' }]), null)
+
+  // Another own device ended it, or made the link that ran out: it goes first.
+  const theirs = { ...cancelled, pubkey: OTHER }
+  assert.equal(end([theirs]), null)
+  assert.ok(end([theirs], NOW + HOUR + 1))
+  const ranOut = inv({ link: link({ owner: OTHER }), expiresAt: NOW })
+  assert.equal(end([ranOut], NOW + 1), null)
+  assert.ok(end([ranOut], NOW + HOUR + 1))
+})

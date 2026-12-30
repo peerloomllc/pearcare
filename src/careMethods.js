@@ -450,12 +450,14 @@ async function shareOwner (ctx, shareId) {
 }
 
 async function publicShare (ctx, share) {
-  let viewer = null
+  // Everyone who opened the link, one entry per device, by the name they gave.
+  const viewers = []
   const vb = ctx.bases.get(share.shareId)
   if (vb && !share.revoked) {
+    const owners = (await viewGet(vb, viewWire.META_KEY))?.owners || []
     const me = pubkeyHex(ctx)
     for await (const { value } of vb.view.createReadStream(wire.MEMBER_RANGE)) {
-      if (value && value.pubkey && value.pubkey !== me) { viewer = { pubkey: value.pubkey, name: value.displayName || '' }; break }
+      if (value && value.pubkey && value.pubkey !== me && !owners.includes(value.pubkey)) viewers.push({ pubkey: value.pubkey, name: value.displayName || '' })
     }
   }
   return {
@@ -470,7 +472,8 @@ async function publicShare (ctx, share) {
     stuck: !share.revoked && await isStuck(ctx, share.shareId),
     link: share.revoked ? null : share.link,
     seeder: share.seeder === true,
-    viewer,
+    viewer: viewers[0] || null,
+    viewers,
   }
 }
 

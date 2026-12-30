@@ -116,7 +116,7 @@ test('rejoin: signed by the member, admitted only through a carried member row',
   assert.deepEqual(mw.decideRejoin({ ...carried, removed: true }, req), { write: false, answer: 'gone' })
 })
 
-test('the old base is kept until everyone who stayed has rejoined, or for 30 days', () => {
+test('the old base is kept until everyone who stayed has rejoined, or for a year', () => {
   const members = { [ANN]: { role: 'helper' }, [BEN]: { role: 'helper', writerKey: 'd'.repeat(64) } }
   assert.deepEqual(mw.stillPending([ANN, BEN], members, NOW, NOW), [ANN])
   assert.deepEqual(mw.stillPending([ANN], { [ANN]: { role: 'helper', removed: true } }, NOW, NOW), [], 'removed later')

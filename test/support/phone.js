@@ -27,17 +27,16 @@ const deviceLink = load('deviceLink')
 const own = {
   'raw:get': async ({ groupId, key }, ctx) => (await ctx.bases.get(groupId)?.view.get(key))?.value ?? null,
   'raw:local': async ({ key }, ctx) => (await ctx.localDb.get(key))?.value ?? null,
+  'raw:count': async ({ groupId, prefix }, ctx) => { let n = 0; for await (const _ of ctx.bases.get(groupId).view.createReadStream({ gt: prefix, lt: prefix + '~' })) n++; return n },
+  'raw:writable': async ({ groupId }, ctx) => !!ctx.bases.get(groupId)?.writable,
   // The profile row of an own profile.
   'raw:profile': async ({ care }, ctx) => (await ctx.bases.get((await deviceLink.getPersonal(ctx.localDb, 'profile:' + care)).groupId).view.get('profile')).value,
 }
-let online = true
 const engine = createGroupEngine({
   appId: 'pearcare',
   corestore: process.env.PHONE_DIR ? new Corestore(process.env.PHONE_DIR) : undefined,
   createSwarm: ({ keyPair }) => {
-    const s = new Hyperswarm({ keyPair, bootstrap: JSON.parse(process.env.PHONE_NET), firewall: () => !online })
-    s.on('connection', (c) => { if (!online) c.destroy() })
-    return s
+    return new Hyperswarm({ keyPair, bootstrap: JSON.parse(process.env.PHONE_NET) })
   },
   applyOps: load('careWire').applyCareOp,
   methods: { ...load('careMethods'), ...own },
@@ -57,9 +56,8 @@ engine.start({
 process.on('message', async (m) => {
   if (m.method === 'clock') { shift = m.args.shift; return process.send({ id: m.id, result: Date.now() }) }
   if (m.method === 'online') {
-    online = m.args.on
-    if (!online) { for (const c of engine.swarm.connections) c.destroy() } else engine.swarm.flush().catch(() => {})
-    return process.send({ id: m.id, result: online })
+    if (m.args.on) await engine.swarm.resume(); else await engine.swarm.suspend()
+    return process.send({ id: m.id, result: m.args.on })
   }
   if (m.method === 'stop') {
     try { const d = await deviceLink.getDeviceLink(engine); await d.stop() } catch {}

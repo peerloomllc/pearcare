@@ -32,6 +32,19 @@ function scopesFor (person, kind) {
 }
 const scopeWords = (s, person, kind) => (scopesFor(person, kind).find((x) => x.id === s.scope)?.label || '') + (s.scope === 'daily' && s.names ? ', with names' : '')
 
+// Who opened the link, by the name they typed. Several devices with the same
+// name count as one person.
+function whoJoined (viewers) {
+  const byName = new Map()
+  for (const v of viewers || []) byName.set(v.name, (byName.get(v.name) || 0) + 1)
+  return [...byName].map(([name, n]) => (name || 'someone without a name') + (n > 1 ? ' (' + n + ' devices)' : ''))
+}
+function joinedWords (people) {
+  if (!people.length) return 'Has not joined yet'
+  if (people.length === 1) return 'Joined: ' + people[0]
+  return people.length + ' people have joined: ' + people.slice(0, -1).join(', ') + ' and ' + people[people.length - 1]
+}
+
 // QR of the invite, on a white box so it scans in dark mode (PearList's QrImage).
 export function QrImage ({ text, size = 220 }) {
   const [url, setUrl] = useState(null)
@@ -59,17 +72,18 @@ function sendInvite (link, person) {
 // family member had joined).
 export function Invite ({ share, onDone, person }) {
   const who = share.label || 'them'
-  const [joined, setJoined] = useState(false)
+  const [joined, setJoined] = useState(null)
   useEffect(() => {
     let alive = true
-    let wasJoined = null
+    let before = null
     const check = async () => {
       const list = await call('share:list', {}).catch(() => null)
       const me = Array.isArray(list) ? list.find((x) => x.shareId === share.shareId) : null
       if (!alive || !me) return
-      if (wasJoined === null) { wasJoined = !!me.viewer; return }
-      if (me.viewer && !wasJoined) {
-        setJoined(true)
+      if (!before) { before = new Set(me.viewers.map((v) => v.pubkey)); return }
+      const added = me.viewers.find((v) => !before.has(v.pubkey))
+      if (added) {
+        setJoined(added.name || who)
         haptic('success')
         setTimeout(() => { if (alive) onDone() }, 4000)
       }
@@ -83,7 +97,7 @@ export function Invite ({ share, onDone, person }) {
     return (
       <div style={{ textAlign: 'center' }}>
         <div className='disc' style={{ width: 76, height: 76, margin: '8px auto 12px' }}><Check size={40} weight='bold' /></div>
-        <p style={{ fontWeight: 700 }}>{who} has joined.</p>
+        <p style={{ fontWeight: 700 }}>{joined} has joined.</p>
         <p>They can see {person !== undefined ? (person ? person + "'s" : 'their') : 'your'} day now.</p>
         <button className='btn' onClick={onDone}>Done</button>
       </div>
@@ -92,6 +106,7 @@ export function Invite ({ share, onDone, person }) {
   return (
     <>
       <p style={{ textAlign: 'center' }}>Ask {who} to scan this with their phone camera, or send them the link.</p>
+      <p style={{ textAlign: 'center' }}>Only send it to {who}: whoever has this link can see {person !== undefined ? (person ? person + "'s" : 'their') : 'your'} day until you stop sharing.</p>
       <QrImage text={share.link} />
       <button className='btn' onClick={() => sendInvite(share.link, person)}>Send the invite</button>
       <button className='btn plain' data-haptic='success' onClick={onDone}>Done</button>
@@ -212,7 +227,8 @@ export default function Sharing ({ myName = '', onNamed, person, kind }) {
             <RoundIcon icon={Trash} label={'Stop sharing with ' + (s.label || 'them')} tone='danger' onClick={() => { setStopErr(''); setStopping(s) }} />
           </CardHead>
           <div className='muted'>{scopeWords(s, person, kind)}</div>
-          <div className='muted'>{s.viewer ? 'Has joined' : 'Has not joined yet'}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
+          <div className='muted'>{joinedWords(whoJoined(s.viewers))}{s.alerts ? '. Told if a pill is not marked' : ''}</div>
+          {whoJoined(s.viewers).length > 1 && <p className='muted'>Should someone here not see this? Stop sharing, then invite the others again.</p>}
           {hasSeeder && (
             <div className='toggle-row'>
               <span>Updates through your seeder, even when your phone is off</span>
