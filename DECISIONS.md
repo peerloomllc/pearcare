@@ -2,6 +2,19 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - A helper link that ends unused changes the care log's keys
+Tier: T3 (when the care log moves). Proposal approved by Tim 2026-12-30.
+Context: a "Can help" link carries the keys of the care log.
+Choice: when a link is cancelled, declined or runs out, the care log moves to a fresh
+base, as after Stop helping. One move covers all links that ended. It waits while another
+link is open or someone waits for an answer, because a move ends every link for the base. What decides is `endedLink` in `src/helpWire.js`, from the link kept
+in the invite row, so there is no new field and rows from older versions count too.
+Moves now happen without anyone asking for them, so a phone that was off must lose
+nothing: own rows are copied from every older base, the owner copies late rows, the old
+base is kept for a year and stays announced.
+Not covered: a link that was used. Links without keys inside are the next step and need
+their own proposal.
+
 ## 2026-12-30 - Linking a device asks first and shows the same number on both
 Tier: T3 (the own-device link). Proposal approved by Tim 2026-12-29.
 Decision: device-link runs with `confirmLink: true` (0.5.1). The phone with the care log

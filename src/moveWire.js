@@ -41,9 +41,10 @@ const { sortTime } = require('./careRow')
 const MOVED_KEY = 'moved'
 const MAX_SEALED = 64
 const MAX_SEALED_HEX = 2048
-// How long an owner device keeps the old base (not announced) so a member who
-// was offline during the move can still pick up the pointer.
-const MOVE_WAIT_MS = 30 * 24 * 60 * 60 * 1000
+// How long an owner device keeps the old base so a member who
+// was offline during the move can still pick up the pointer. A helper who
+// rarely opens PearCare would otherwise be cut off without knowing.
+const MOVE_WAIT_MS = 365 * 24 * 60 * 60 * 1000
 const FUTURE_TOLERANCE_MS = 5 * 60 * 1000
 
 const isHex = (s, n) => typeof s === 'string' && s.length === n && /^[0-9a-f]+$/.test(s)

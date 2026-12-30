@@ -21,7 +21,6 @@ const Hyperswarm = require('hyperswarm')
 const createTestnet = require('@hyperswarm/testnet')
 const { createGroupEngine } = require('@peerloom/core/engine')
 const { signValue } = require('@peerloom/core/records')
-const { topicForKey } = require('@peerloom/core/swarm')
 const { applyCareOp } = require('../src/careWire')
 const admission = require('../src/admission')
 const { parseHelpLink } = require('../src/shareLink')
@@ -146,7 +145,7 @@ test('removing helper B moves the profile: A follows, the viewer keeps seeing, B
 
   const { O, helpers: [A, B], itemId, groupId: oldId } = await setUp(mkSwarm, ['Ann', 'Ben'])
   phones.push(O, A, B)
-  const oldGroupKey = (await O.call('raw:profileRow', {})).groupKey
+  const oldKey = (await O.call('raw:local', { key: 'groups:joined:' + oldId })).encryptionKey
   const ak = hex(A)
   const bk = hex(B)
 
@@ -175,7 +174,7 @@ test('removing helper B moves the profile: A follows, the viewer keeps seeing, B
   assert.ok(newId && newId !== oldId, 'a new care base')
   const prof = await O.call('raw:profileRow', {})
   assert.equal(prof.groupId, newId, 'profile:{profileId} points at the new base')
-  assert.notEqual(prof.careEncKey, (await O.call('raw:local', { key: 'groups:joined:' + oldId })).encryptionKey, 'with a new key')
+  assert.notEqual(prof.careEncKey, oldKey, 'with a new key')
 
   // Everything came along: the plan, the whole log, A's row with A's own
   // signature, B's row signed again by the owner with origBy.
@@ -196,10 +195,6 @@ test('removing helper B moves the profile: A follows, the viewer keeps seeing, B
   const aMember = await O.call('raw:get', { groupId: newId, key: 'member:' + ak })
   assert.equal(aMember.role, 'helper')
 
-  // The owner no longer announces the old base.
-  const disc = O.engine.swarm.status(topicForKey(oldGroupKey))
-  assert.ok(!disc || disc.isServer === false, 'the old base is not announced')
-
   // A follows: mounts the new base, rejoins without an invite, becomes a writer
   // there, and the old base goes from A's phone.
   await waitFor('A is a writer on the new base', () => A.engine.bases.get(newId)?.writable === true)
@@ -207,7 +202,7 @@ test('removing helper B moves the profile: A follows, the viewer keeps seeing, B
     const mine = await A.call('help:mine', {})
     return mine.length === 1 && mine[0].groupId === newId && mine[0].state === 'helping'
   })
-  assert.equal(A.engine.bases.get(oldId), undefined, 'A dropped the old base')
+  await waitFor('A dropped the old base', () => A.engine.bases.get(oldId) === undefined)
   const st = await A.call('care:status', {})
   assert.deepEqual(st.profiles.map((p) => [p.id, p.name]), [[newId, 'Rose']])
   assert.equal(st.active.id, newId)
@@ -346,7 +341,7 @@ test('a helper whose phone was off during the move follows it the next time both
 
   const res = await O.call('help:remove', { inv: B.inv })
   const newId = res.movedTo
-  // The owner keeps the old base, not announced, while it waits for A.
+  // The owner keeps the old base while it waits for A.
   assert.ok(O.engine.bases.get(oldId), 'old base kept for A')
   assert.equal((await O.call('raw:markers', {}))[0].state, 'waiting')
 

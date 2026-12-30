@@ -8,7 +8,8 @@
 //   help:approve  admit the waiting person: their member row (role helper,
 //                 with their writer key), then the owner-signed addWriter
 //                 with role helper, so they write but never index
-//   help:decline  say no to a waiting person, or cancel an unused invite
+//   help:decline  say no to a waiting person, or cancel an unused invite; the
+//                 link's keys then end too (endLinks)
 //   help:remove   "Stop helping": member row removed plus revokeWriter, then
 //                 the move to a fresh care base (src/careMove.js, step 5)
 // Helper side
@@ -961,6 +962,19 @@ async function findOwnInvite (ctx, inv, care) {
   throw new Error('invite not found')
 }
 
+// A helper link that ended unused has the care log's keys inside, so the log
+// moves to new ones (hw.endedLink says when). Called on every tick
+// (src/ownDevices.js), after Cancel and Decline and before a new link is made.
+async function endLinks (ctx, own) {
+  const base = ctx.bases.get(own.groupId)
+  if (!base || !base.writable || !(await amOwner(ctx, own.groupId))) return false
+  const end = hw.endedLink(await listPersonal(ctx.localDb, 'helper:' + own.profileId + ':'), { groupId: own.groupId, me: pubkeyHex(ctx) })
+  if (!end) return false
+  rca('link ' + end.why + ', new keys, g=' + short(own.groupId))
+  await moveCare(ctx, [], own.profileId, end.linkUntil)
+  return true
+}
+
 // --- methods --------------------------------------------------------------------
 
 const methods = {
@@ -969,6 +983,7 @@ const methods = {
   //   care   the own profile (profileId); default the one shown
   'help:create': async ({ label = '', care } = {}, ctx) => {
     ensure(ctx)
+    await endLinks(ctx, await requireOwn(ctx, care)).catch(() => {})
     const own = await requireOwn(ctx, care)
     const inv = newEntityId()
     const now = Date.now()
@@ -1022,6 +1037,7 @@ const methods = {
     if (row.state === 'declined') return { ok: true, already: true }
     await putPersonal(ctx, 'helper', inviteKey(own.profileId, row.inv), signPersonal(ctx, { ...strip(row), state: 'declined', endedAt: Date.now() }))
     if (row.request) pushAnswer(ctx, own.groupId, row.inv, 'declined').catch(() => {})
+    endLinks(ctx, own).catch(() => {}) // the next tick tries again
     return { ok: true }
   },
 
@@ -1139,14 +1155,14 @@ const methods = {
 }
 
 // Move one own profile (profileId) to a fresh care base with `removed` left
-// out. Used by handleLeft above and by removing an own device
+// out. Used by handleLeft and endLinks above and by removing an own device
 // (src/ownDevices.js).
-async function moveCare (ctx, removed, profileId) {
+async function moveCare (ctx, removed, profileId, linkUntil) {
   const st = ensure(ctx)
   const own = await requireOwn(ctx, profileId)
-  const m = await move.startMove(ctx, st ? deps(st) : { refreshShares: _refreshShares }, { from: own.groupId, removed })
+  const m = await move.startMove(ctx, st ? deps(st) : { refreshShares: _refreshShares }, { from: own.groupId, removed, linkUntil })
   if (st) watchOwnBase(st, await profiles.ownProfileById(ctx, own.profileId), _refreshShares)
   return m
 }
 
-module.exports = { methods, ensure, openChannel, moveCare, deviceWork, sweepVouched }
+module.exports = { methods, ensure, openChannel, moveCare, deviceWork, sweepVouched, endLinks }

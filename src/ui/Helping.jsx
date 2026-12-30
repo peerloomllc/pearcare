@@ -150,6 +150,7 @@ export function HelpInvite ({ invite, onDone, person }) {
   return (
     <>
       <p style={{ textAlign: 'center' }}>Ask {who} to scan this with their phone camera, or send them the link. It works for one person, until {untilWords(invite.expiresAt)}.</p>
+      <p style={{ textAlign: 'center' }}>Only send it to {who}: whoever has this link can read the care log.</p>
       <QrImage text={invite.link} />
       <button className='btn' onClick={() => sendHelpInvite(invite.link, person)}>Send the invite</button>
       <button className='btn plain' data-haptic='success' onClick={onDone}>Done</button>
@@ -242,6 +243,7 @@ export function HelperList ({ myName, onNamed, person }) {
   const [stopping, setStopping] = useState(null)
   const [moving, setMoving] = useState(false)
   const [stopErr, setStopErr] = useState('')
+  const [cancelling, setCancelling] = useState(null)
   const close = () => { setSheet(null); refresh() }
   // Stop helping also moves the care log to a fresh private copy, which can
   // take a little while with a long history.
@@ -285,7 +287,7 @@ export function HelperList ({ myName, onNamed, person }) {
             <>
               <CardHead title={h.label || 'Someone'}>
                 <RoundIcon icon={QrCode} label={'Show the invite for ' + (h.label || 'them')} onClick={() => setSheet({ mode: 'invite', invite: h })} />
-                <RoundIcon icon={Trash} label={'Cancel the invite for ' + (h.label || 'them')} tone='danger' onClick={async () => { await call('help:decline', { inv: h.inv }).catch(() => {}); refresh() }} />
+                <RoundIcon icon={Trash} label={'Cancel the invite for ' + (h.label || 'them')} tone='danger' onClick={() => setCancelling(h)} />
               </CardHead>
               <div className='muted'>Has not opened the invite yet. It works until {untilWords(h.expiresAt)}.</div>
             </>
@@ -322,6 +324,12 @@ export function HelperList ({ myName, onNamed, person }) {
         {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
         <button className='btn danger solid' data-haptic='warn' disabled={moving} onClick={stop}>{moving ? 'Moving the care log...' : 'Yes, stop'}</button>
         <button className='btn secondary' disabled={moving} onClick={() => setStopping(null)}>No, keep them</button>
+      </BottomSheet>
+
+      <BottomSheet open={!!cancelling} onClose={() => setCancelling(null)} title={'Cancel the invite for ' + (cancelling?.label || 'them') + '?'}>
+        <p style={{ textAlign: 'center' }}>The link stops working. Whoever has it sees nothing new.</p>
+        <button className='btn danger solid' data-haptic='warn' onClick={async () => { await call('help:decline', { inv: cancelling.inv }).catch(() => {}); setCancelling(null); refresh() }}>Yes, cancel it</button>
+        <button className='btn secondary' onClick={() => setCancelling(null)}>No, keep it</button>
       </BottomSheet>
     </>
   )
