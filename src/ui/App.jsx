@@ -11,7 +11,7 @@
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives, LockKey } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives, LockKey, Lock } from '@phosphor-icons/react'
 import { call, on, haptic, plainError } from './ipc.js'
 import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
@@ -1666,6 +1666,10 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup
         <p className='muted'>{hidden ? 'Notifications say "Time for your pill". You see which one when you open PearCare.' : 'Notifications show the names of medicines and people, also while your phone is locked.'}</p>
       </Collapsible>
 
+      <Collapsible title='Lock the app' icon={Lock} {...sec('lock')}>
+        <AppLock />
+      </Collapsible>
+
       <Collapsible title='Appearance' icon={TextAa} {...sec('look')}>
         <label>Text size</label>
         <ThemePicker label='Text size' value={textSize} onChange={pickTextSize} choices={TEXT_SIZE_CHOICES} />
@@ -1702,6 +1706,34 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup
         {VOICES.map((v) => <VoiceChoice key={v.id} v={v} on={voice === v.id} onPick={() => { pickVoice(v.id); setVoiceSheet(false) }} />)}
       </BottomSheet>
     </div>
+  )
+}
+
+// The phone's own unlock before PearCare opens. The shell owns it (lib/appLock.tsx),
+// because it can cover the screen before this page has drawn anything.
+function AppLock () {
+  const [lock, setLock] = useState({ on: false, available: true })
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const check = () => call('shell:lock:get', {}).then((r) => { if (r) setLock(r) }).catch(() => {})
+  useEffect(() => { check(); return on('app:active', check) }, [])
+  const change = async (want) => {
+    if (busy) return
+    setBusy(true)
+    setNote('')
+    const r = await call('shell:lock:set', { on: want }).catch(() => null)
+    if (r) setLock(r)
+    if (!r || r.refused) setNote(want ? 'The lock is not on, because the phone was not unlocked.' : 'The lock is still on. Unlock with your phone to turn it off.')
+    setBusy(false)
+  }
+  return (
+    <>
+      <div className='setting-row'><span>Lock PearCare</span><Toggle on={lock.on} onChange={change} label='Lock PearCare' /></div>
+      <p className='muted'>PearCare then asks for your face, your fingerprint or your phone's code before it opens.</p>
+      {!lock.available && <p className='banner'>Your phone has no lock yet. Set a code, fingerprint or face in your phone's settings first.</p>}
+      {lock.on && <p className='muted'>It asks again when PearCare was closed for a minute. Reminders still ring, and "Took it" and "Later" work without unlocking. To hide names in reminders, open Notifications above.</p>}
+      {note && <p className='banner' role='alert'>{note}</p>}
+    </>
   )
 }
 
