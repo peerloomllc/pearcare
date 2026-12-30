@@ -11,7 +11,8 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 ## Download
 
 - **Android:** [Zapstore](https://zapstore.dev) or the APK from [GitHub Releases](../../releases)
-- **iOS and Google Play:** coming soon
+- **iPhone:** [App Store](https://apps.apple.com/us/app/pearcare-care-reminders/id6841224611)
+- **Google Play:** in early testing. [Join the tester list](https://groups.google.com/g/pearcare-testers) with the Google account you use on the Play Store
 
 ---
 
