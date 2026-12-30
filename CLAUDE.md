@@ -106,6 +106,9 @@ Slice 1 (one person, one phone, no sharing UI):
   `local:move:{oldGroupId}`. Helpers who stay follow a `moved` row on the old
   base whose new keys are sealed to each of them, then rejoin over
   `pearcare/help/1` (`helpRejoin`). Pure rules in `src/moveWire.js`.
+- A "Can help" link that is cancelled, declined or runs out unused also moves the care
+  base (`endedLink` in `src/helpWire.js`, `endLinks` in `src/helpers.js`, on the tick of
+  `src/ownDevices.js`). DECISIONS 2026-12-30.
 - Own devices (sharing slice step 6): `src/ownDevices.js` links a second phone
   or tablet through device-link (groupPlugin, roster, removal) and admits it on
   the care base as an owner that indexes (member row plus owner-signed addWriter
