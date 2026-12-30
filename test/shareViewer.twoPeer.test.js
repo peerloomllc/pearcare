@@ -197,6 +197,7 @@ test('a whole-day viewer sees a pet\'s tasks and what was noted as it happened',
   await Promise.all([O.engine.swarm.flush(), V.engine.swarm.flush()])
   const seen = async () => (await V.call('follow:list', { date: DATE }))[0]
   await waitFor('the viewer sees the walk to do', async () => (await seen())?.tasks?.some((e) => e.label === 'Walk' && e.status === 'open'))
+  assert.deepEqual((await seen()).days, { [DATE]: [] }, 'tasks and no pills on that day')
   await O.call('log:did', { itemId: feed, date: DATE, time: '07:15' })
   await O.call('log:did', { itemId: walk, date: DATE, time: '15:50' })
   await waitFor('the viewer sees the feed and the walk', async () => {

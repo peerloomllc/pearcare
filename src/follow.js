@@ -111,6 +111,7 @@ async function publicFollow (ctx, row, date) {
     days: {}, // { date: [{ label, slot }] } their pills on the days of the last two weeks (for the alerts)
     lastUpdate: null, // the newest updatedAt from their phone
     zone: null, // the clock their times are on, when their phone says so
+    free: [], // weekdays (1 is Monday) on which they have nothing due
   }
   if (!base) return out
   const meta = await viewGet(base, viewWire.META_KEY)
@@ -124,6 +125,7 @@ async function publicFollow (ctx, row, date) {
     out.revokedAt = meta.revokedAt || null
     out.lastUpdate = meta.updatedAt || null
     if (isZone(meta.zone)) out.zone = meta.zone
+    if (Array.isArray(meta.free)) out.free = meta.free
   }
   if (out.zone) date = clockIn(out.zone, Date.now()).date
   const from = addDays(date, -LOOKBACK_DAYS)
@@ -137,7 +139,14 @@ async function publicFollow (ctx, row, date) {
       out.latest = { date: value.date, entries: value.entries }
     }
   } catch {}
-  try { out.tasks = (await viewGet(base, viewWire.tasksKey(date)))?.entries || null } catch {}
+  try {
+    for await (const { value } of base.view.createReadStream({ gte: viewWire.tasksKey(addDays(from, -LOOKBACK_DAYS)), lte: viewWire.tasksKey(date) })) {
+      if (!value || !Array.isArray(value.entries)) continue
+      if (value.date === date) out.tasks = value.entries
+      // Tasks and no day: row, so no pills on that day.
+      out.days[value.date] ||= []
+    }
+  } catch {}
   return out
 }
 

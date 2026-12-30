@@ -6,7 +6,7 @@
 // An alert is only ever "no sign yet": the viewer's copy may be out of date when
 // the owner's phone has not synced, so nothing here ever says "missed".
 
-const { ymdOf, addDays, timeOfSlot } = require('./schedule')
+const { ymdOf, addDays, timeOfSlot, weekdayOf } = require('./schedule')
 const { clockIn, instantIn } = require('./zone')
 
 const DEFAULT_GRACE_MINUTES = 120
@@ -49,8 +49,10 @@ function entryState (e, timeWords) {
 // plans rarely change, and the alert only says there is no sign yet. A pill can be
 // for certain days of the week, so what differed between those two weekdays a week
 // earlier differs now too. Without both of those days it stays the most recent day.
+// None on a weekday their phone says is free (`free`).
 function pillsFor (f, date, today) {
-  if (date === today && f.today) return f.today.filter((e) => e.type === 'pill')
+  if (date === today && (f.today || f.tasks)) return (f.today || []).filter((e) => e.type === 'pill')
+  if (f.free?.includes(weekdayOf(date))) return []
   const base = (f.latest?.entries || []).filter((e) => e.type === 'pill').map((e) => ({ label: e.label, type: e.type, slot: e.slot, status: 'open' }))
   const then = f.latest && f.days?.[addDays(f.latest.date, -7)]
   const same = f.days?.[addDays(date, -7)]

@@ -4,7 +4,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { testNet, letHelp, waitFor, released } = require('./support/phones')
-const { ymdOf } = require('../src/schedule')
+const { ymdOf, addDays, weekdayOf } = require('../src/schedule')
 
 const D = ymdOf(Date.now())
 
@@ -57,3 +57,29 @@ for (const oldOwner of [true, false]) {
     await waitFor('old sees new\'s change', async () => (await dose(old)).detail === 'one')
   })
 }
+
+test('days with nothing due: a family phone knows them, and 1.0.2 keeps getting the rest', async (t) => {
+  const net = await testNet(t)
+  const src = released('v1.0.2', net.tmp())
+  if (!src) return t.skip('this clone has no v1.0.2 tag')
+  const [ann, cas, old] = await Promise.all([net.phone(), net.phone(), net.phone({ src })])
+  await ann.call('profile:create', { kind: 'self', name: 'Ann' })
+  const tomorrow = weekdayOf(addDays(D, 1))
+  const { itemId } = await ann.call('item:add', { name: 'Weekly pill', schedule: { times: ['08:00'], days: [tomorrow] } })
+  for (const p of [cas, old]) {
+    const { link } = await ann.call('share:create', { scope: 'pills-named', alerts: true, date: D, tz: 0 })
+    await p.call('follow:join', { link, displayName: 'Family' })
+  }
+  const card = async (p) => (await p.call('follow:list', { date: D }))[0]
+  await waitFor('both have the share', async () => (await card(cas)).joined && (await card(old)).joined)
+  assert.deepEqual((await card(cas)).free, [1, 2, 3, 4, 5, 6, 7].filter((d) => d !== tomorrow))
+  assert.equal((await card(cas)).today, null)
+  // The pill is due today as well now.
+  await ann.call('item:update', { itemId, schedule: { times: ['08:00'], days: [tomorrow, weekdayOf(D)] } })
+  for (const p of [cas, old]) await waitFor('today is there', async () => (await card(p)).today?.[0]?.label === 'Weekly pill')
+  await waitFor('and no longer free', async () => !(await card(cas)).free.includes(weekdayOf(D)))
+  await ann.call('item:update', { itemId, schedule: { times: ['08:00'] } })
+  await waitFor('no free days with a daily pill', async () => (await card(cas)).free.length === 0)
+  await ann.call('log:mark', { date: D, itemId, slot: '0800', status: 'done' })
+  for (const p of [cas, old]) await waitFor('the mark is there', async () => (await card(p)).today?.[0]?.status === 'done')
+})

@@ -173,3 +173,19 @@ test('the daily check still comes after a day with no pills', () => {
   assert.equal(out.length, 12)
   assert.equal(out[0].at, at(addDays(TUE, 2), '10:00'))
 })
+
+test('no pill is expected on a weekday their phone says is free', () => {
+  const weekly = asEntries([monday])
+  const free = [2, 3, 4, 5, 6, 7]
+  // Tuesday, and nothing from their phone since Monday.
+  const f = { today: null, latest: { date: MON, entries: weekly }, days: { [MON]: [monday] }, free }
+  const ids = (date, over) => planFollowAlerts(...onDay(date, [], {}, { ...f, ...over })).filter((a) => !a.id.includes('check:')).map((a) => a.id.split(':')[2])
+  assert.deepEqual(ids(TUE), [])
+  assert.deepEqual(ids(TUE, { free: [] }), [TUE, addDays(TUE, 1)])
+  // The Monday after is expected again, from the evening before.
+  assert.deepEqual(ids(addDays(MON, 6)), [addDays(MON, 7)])
+  // A pill added for today is in today's row, which counts first.
+  assert.deepEqual(ids(TUE, { today: weekly }), [TUE])
+  // A whole-day share with tasks today and no pill entries: no pills today.
+  assert.deepEqual(ids(TUE, { free: [], tasks: [{ label: 'Task', type: 'check', slot: '0900', status: 'open' }] }), [addDays(TUE, 1)])
+})
