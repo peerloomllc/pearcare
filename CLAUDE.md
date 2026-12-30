@@ -115,6 +115,12 @@ Slice 1 (one person, one phone, no sharing UI):
   methods `device:startPairing|cancelPairing|consumePairLink|linkStatus|list|setNickname|remove`,
   UI in `src/ui/Devices.jsx` (Settings > Your devices) and the join screen. An own
   device follows a move through the personal profile row.
+- Data copied from another phone: `init` fails with code `DEVICE_FILE` and the shell
+  shows `src/ui/Copied.jsx` in place of the app; `shell:startOver` sets the copy
+  aside (`store-copied`) and starts empty (DECISIONS 2026-12-29). Nothing goes into
+  phone backups or a direct move (`plugins/with-android-backup-exclusion.js`,
+  `modules/backup-exclusion`).
+- `modules/local-network` makes iPhone ask for the local network at the first start.
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 

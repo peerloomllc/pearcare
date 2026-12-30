@@ -91,13 +91,13 @@ export default function SeederSection () {
     <>
       <ConnectAnywhere />
       <label>Seeder</label>
-      <p className='muted'>A PeerLoom Seeder is a small computer that stays on, run by you or someone you trust. It keeps a locked copy of your care logs, so helpers and family get updates while your phone is off. Off unless you add one.</p>
+      <p className='muted'>A PeerLoom Seeder is a small computer that stays on, run by you or someone you trust. It keeps a locked copy of your care logs, so helpers and family get updates while your phone is off. It cannot bring your care logs back if you lose this phone. Off unless you add one.</p>
       {(list || []).map((s) => (
         <div className='card' key={s.seederKey}>
           <CardHead title={list.length > 1 ? 'Seeder ' + (list.indexOf(s) + 1) : 'Your seeder'}>
             <RoundIcon icon={Trash} label='Stop using this seeder' tone='danger' onClick={() => { setStopErr(''); setStopping(s) }} />
           </CardHead>
-          <div className='muted'>{s.paired ? 'Backs up your care logs' : 'Added on another of your phones'}</div>
+          <div className='muted'>{s.paired ? 'Keeps your phones in step when they are not online together' : 'Added on another of your phones'}</div>
         </div>
       ))}
       <button className='btn secondary' onClick={() => { setLink(''); setSheet('warn') }}>Add a seeder</button>
@@ -120,7 +120,7 @@ export default function SeederSection () {
         {sheet === 'busy' && <p className='muted' style={{ textAlign: 'center' }}>Talking to the seeder. This can take a minute or two.</p>}
         {sheet && sheet.done && (
           <>
-            <p style={{ textAlign: 'center' }}>Your care logs now back up to it, on this phone and your other phones.</p>
+            <p style={{ textAlign: 'center' }}>It now keeps your phones, helpers and family in step when they are not online together. It cannot bring your care logs back if you lose this phone.</p>
             <button className='btn' onClick={() => setSheet(null)}>Done</button>
           </>
         )}
@@ -135,7 +135,7 @@ export default function SeederSection () {
       <Scanner open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); pair(txt) }} />
 
       <BottomSheet open={!!stopping} onClose={() => { if (!stopBusy) setStopping(null) }} title='Stop using this seeder?'>
-        <p style={{ textAlign: 'center' }}>Your phones stop backing up to it, and it is asked to delete what it holds in 7 days.</p>
+        <p style={{ textAlign: 'center' }}>Your phones stop using it, and it is asked to delete what it holds in 7 days.</p>
         {stopErr && <p className='banner' role='alert'>{stopErr}</p>}
         <button className='btn danger solid' data-haptic='warn' disabled={stopBusy || !stopping} onClick={stop}>{stopBusy ? 'Stopping...' : 'Yes, stop using it'}</button>
         <button className='btn secondary' disabled={stopBusy} onClick={() => setStopping(null)}>No, keep it</button>

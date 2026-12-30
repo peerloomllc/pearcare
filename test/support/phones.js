@@ -2,6 +2,7 @@
 // test network.
 //   const net = await testNet(t)
 //   const ann = await net.phone({ shift, tz, src })   shift: clock error in ms
+//   net.phone({ dataDir, startOver })   opens a data folder the way the app does
 //   await ann.call(method, args)
 
 const fs = require('node:fs')
@@ -9,6 +10,9 @@ const os = require('node:os')
 const path = require('node:path')
 const { fork, execFileSync } = require('node:child_process')
 const createTestnet = require('@hyperswarm/testnet')
+
+// The test and its phones are on the same day, whatever time it is here.
+process.env.TZ = 'Europe/London'
 
 const ROOT = path.join(__dirname, '..', '..')
 const MINUTE = 60 * 1000
@@ -34,15 +38,15 @@ async function testNet (t) {
     for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
   })
 
-  async function phone ({ shift = 0, tz = 'Europe/London', src = path.join(ROOT, 'src') } = {}) {
+  async function phone ({ shift = 0, tz = 'Europe/London', src = path.join(ROOT, 'src'), dataDir = null, startOver = false } = {}) {
     const child = fork(path.join(__dirname, 'phone.js'), [], {
-      env: { ...process.env, TZ: tz, PHONE_SRC: src, PHONE_DIR: tmp(), PHONE_NET: JSON.stringify(testnet.bootstrap), PHONE_SHIFT: String(shift) },
+      env: { ...process.env, TZ: tz, PHONE_SRC: src, PHONE_DIR: dataDir ? '' : tmp(), PHONE_NET: JSON.stringify(testnet.bootstrap), PHONE_SHIFT: String(shift) },
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     })
     const pending = new Map()
     let id = 1
     let gone = false
-    child.on('message', (m) => { const p = pending.get(m.id); if (p) { pending.delete(m.id); if (m.error) p.reject(new Error(m.error)); else p.resolve(m.result) } })
+    child.on('message', (m) => { const p = pending.get(m.id); if (p) { pending.delete(m.id); if (m.error) p.reject(Object.assign(new Error(m.error), { code: m.code })); else p.resolve(m.result) } })
     child.on('exit', () => { gone = true; for (const p of pending.values()) p.reject(new Error('the phone stopped')); pending.clear() })
     const call = (method, args = {}) => new Promise((resolve, reject) => {
       if (gone) return reject(new Error('the phone stopped'))
@@ -57,7 +61,7 @@ async function testNet (t) {
       stop: async () => { if (gone) return; await Promise.race([call('stop').catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1500))]); child.kill('SIGKILL') },
     }
     phones.push(out)
-    await call('init')
+    await call('init', dataDir ? { dataDir, startOver } : {})
     await call('device:provisionMnemonic', { mnemonic: null })
     return out
   }

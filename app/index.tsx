@@ -20,6 +20,7 @@ import * as Haptics from 'expo-haptics'
 import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
 import { excludeFromBackup } from '../modules/backup-exclusion'
+import { requestLocalNetworkPermission } from '../modules/local-network'
 import {
   setupNotifications, notificationsStatus, requestNotifications, openNotificationSettings, exactAlarmStatus,
   openExactAlarmSettings, syncReminders, remindLater,
@@ -67,6 +68,9 @@ async function loadShellTheme (): Promise<Theme> {
 let _worklet: any = null
 let _workletStarted = false
 let _initError: string | null = null
+// The data on this phone was copied from another one, so the storage refuses it. The
+// page then offers to start again (src/ui/Copied.jsx).
+let _copied = false
 let _initDone = false
 let _webViewRef: { current: any } | null = null
 const _pending = new Map<number, (msg: any) => void>()
@@ -148,9 +152,9 @@ async function storeMnemonic (mnemonic: string) {
 // One start at a time: a second caller (a remounted Shell during boot) waits
 // for the same start instead of getting a false "started" while it runs.
 let _startPromise: Promise<string | null> | null = null
-function startWorklet (): Promise<string | null> {
+function startWorklet (opts: { startOver?: boolean } = {}): Promise<string | null> {
   if (!_startPromise) {
-    _startPromise = startWorkletOnce().catch((e) => {
+    _startPromise = startWorkletOnce(opts).catch((e) => {
       _startPromise = null
       _workletStarted = false
       throw e
@@ -159,7 +163,16 @@ function startWorklet (): Promise<string | null> {
   return _startPromise
 }
 
-async function startWorkletOnce (): Promise<string | null> {
+// The page's own storage, on iPhone. The folder is made when the page first loads, so
+// this runs then too.
+function excludePageFromBackup () {
+  const documents = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
+  return excludeFromBackup(documents.replace(/\/Documents$/, '/Library/WebKit'))
+}
+
+// startOver: only after the person tapped "Start again on this phone" (shell:startOver).
+// Core then sets the copied data aside and starts empty.
+async function startWorkletOnce ({ startOver = false } = {}): Promise<string | null> {
   _workletStarted = true
   const asset = Asset.fromModule(
     Platform.OS === 'ios' ? require('../assets/bare-ios.bundle') : require('../assets/bare-universal.bundle')
@@ -202,7 +215,12 @@ async function startWorkletOnce (): Promise<string | null> {
   // is set before any data lands in it.
   try { await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory! + APP_STORE_DIR, { intermediates: true }) } catch {}
   await excludeFromBackup(`${dataDir}/${APP_STORE_DIR}`)
-  const initRes = await callRaw('init', { dataDir })
+  await excludePageFromBackup()
+  // Have iOS ask about the local network, so phones on the same Wi-Fi connect directly
+  // (modules/local-network, from PearNote). No-op off iOS.
+  requestLocalNetworkPermission()
+  const initRes = await callRaw('init', { dataDir, startOver })
+  _copied = initRes?.code === 'DEVICE_FILE'
   // Before anything can start the personal base (care:status, the tap drain).
   try {
     const stored = await loadStoredMnemonic()
@@ -216,8 +234,9 @@ async function startWorkletOnce (): Promise<string | null> {
 }
 
 // Throw the worklet away and start a clean one, after "Set this phone up
-// again" (shell:erase): its corestore is closed and its files are gone.
-async function restartWorklet (): Promise<string | null> {
+// again" (shell:erase): its corestore is closed and its files are gone. Also after
+// "Start again on this phone" (shell:startOver), with copied data.
+async function restartWorklet (opts: { startOver?: boolean } = {}): Promise<string | null> {
   try { _worklet?.terminate() } catch {}
   _worklet = null
   _workletStarted = false
@@ -228,7 +247,7 @@ async function restartWorklet (): Promise<string | null> {
   // tap drain in flight finishes instead of hanging until the app is closed.
   for (const resolve of [..._pending.values()]) { try { resolve({ error: 'PearCare was reset' }) } catch {} }
   _pending.clear()
-  return startWorklet()
+  return startWorklet(opts)
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c])
@@ -239,7 +258,8 @@ function errorHtml (err: string) {
 function buildHtml (jsBundle: string, bg: string, textSize = 100, scene: number | null = null) {
   const platform = JSON.stringify(Platform.OS)
   const shot = scene != null ? `window.__PEARCARE_SCREENSHOT_SCENE=${scene};` : ''
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${textSize}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};${shot}</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+  const copied = _copied ? 'window.__pearCopied=true;' : ''
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${textSize}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};${copied}${shot}</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
 }
 async function loadUiHtml (bg: string, textSize = 100, scene: number | null = null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
@@ -366,7 +386,7 @@ export default function Shell () {
       await setupNotifications()
       const initErr = await startWorklet()
       if (cancelled) return
-      setHtml(initErr ? errorHtml(initErr) : await loadUiHtml(PAPER[themeRef.current], bootText))
+      setHtml(initErr && !_copied ? errorHtml(initErr) : await loadUiHtml(PAPER[themeRef.current], bootText))
       if (!initErr) { drainAndSync(); rediscoverNow(); keepRediscovering(true); syncKeepConnected(call, true).catch(() => {}) }
     })().catch((e) => { if (!cancelled) setHtml(errorHtml('shell boot failed: ' + (e?.message ?? String(e)))) })
     return () => { cancelled = true }
@@ -580,8 +600,13 @@ export default function Shell () {
         // clears its database first (data:erase), then the files, the recovery
         // phrase, the shell's own settings and every reminder go, and a fresh
         // worklet and screen start on the welcome page.
+        // "Start again on this phone" (src/ui/Copied.jsx) does the same with data that
+        // was copied from another phone, but keeps the copy: core sets it aside.
+        case 'shell:startOver':
         case 'shell:erase': {
-          const w = await callRaw('data:erase', {})
+          const startOver = method === 'shell:startOver'
+          if (startOver && !_copied) return replyError(id, 'nothing to start over')
+          const w = startOver ? null : await callRaw('data:erase', {})
           const erased = !(w && w.error)
           if (!erased) {
             reply(id, { ok: false, filesGone: false, reason: w?.error || 'erase failed' })
@@ -589,7 +614,7 @@ export default function Shell () {
           }
           await stopKeepConnected()
           let filesGone = false
-          try { await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true }); filesGone = true } catch {}
+          if (!startOver) try { await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true }); filesGone = true } catch {}
           try { await SecureStore.deleteItemAsync(MNEMONIC_STORE_KEY) } catch {}
           try { await AsyncStorage.clear() } catch {}
           try { await Notifications.cancelAllScheduledNotificationsAsync() } catch {}
@@ -597,7 +622,7 @@ export default function Shell () {
           try { await clearTaps() } catch {}
           setTextSize(100)
           reply(id, { ok: true, filesGone, reason: null })
-          const err = await restartWorklet()
+          const err = await restartWorklet({ startOver })
           if (!err) { rediscoverNow(); keepRediscovering(true); syncKeepConnected(call, true).catch(() => {}) }
           webViewLoaded.current = false
           setHtml(err ? errorHtml(err) : await loadUiHtml(PAPER[themeRef.current], 100))
@@ -643,6 +668,7 @@ export default function Shell () {
 
   const onLoad = () => {
     webViewLoaded.current = true
+    excludePageFromBackup()
     injectInsets()
   }
 
