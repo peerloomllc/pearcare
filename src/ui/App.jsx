@@ -1729,10 +1729,10 @@ function AppLock () {
   return (
     <>
       <div className='setting-row'><span>Lock PearCare</span><Toggle on={lock.on} onChange={change} label='Lock PearCare' /></div>
+      {note && <p className='banner' role='alert'>{note}</p>}
       <p className='muted'>PearCare then asks for your face, your fingerprint or your phone's code before it opens.</p>
       {!lock.available && <p className='banner'>Your phone has no lock yet. Set a code, fingerprint or face in your phone's settings first.</p>}
       {lock.on && <p className='muted'>It asks again when PearCare was closed for a minute. Reminders still ring, and "Took it" and "Later" work without unlocking. To hide names in reminders, open Notifications above.</p>}
-      {note && <p className='banner' role='alert'>{note}</p>}
     </>
   )
 }
