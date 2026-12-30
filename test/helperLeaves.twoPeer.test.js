@@ -97,7 +97,7 @@ async function waitFor (label, fn, ms = 40000) {
 const DATE = '20261129'
 
 // proposals/2026-11-30-helper-leaves.md
-async function setUp (t, names) {
+async function setUp (t, names, beforeApprove = () => {}) {
   deviceLink._resetForTest()
   const testnet = await createTestnet(3)
   const mkSwarm = ({ keyPair }) => new Hyperswarm({ keyPair, bootstrap: testnet.bootstrap })
@@ -126,6 +126,7 @@ async function setUp (t, names) {
     await H.call('help:join', { link: inv.link, displayName: names[i] })
     await waitFor('request ' + names[i], async () => (await O.call('help:list', {})).find((x) => x.label === names[i])?.state === 'waiting')
     const row = (await O.call('help:list', {})).find((x) => x.label === names[i])
+    beforeApprove(H)
     await O.call('help:approve', { inv: row.inv })
     await waitFor(names[i] + ' helping', async () => (await H.call('help:mine', {}))[0]?.state === 'helping')
     out.push({ H, inv: row.inv, groupId: parseHelpLink(inv.link).groupId })
@@ -157,6 +158,29 @@ test('a helper who leaves on their phone: the owner moves and shows them as left
   // OK on the card ends it.
   await O.call('help:decline', { inv: ben.inv })
   assert.equal(await listState(O, 'Ben'), undefined)
+})
+
+test('a helper who leaves while the approval is still being saved does not come back in the list', async (t) => {
+  const saving = { started: false, done: false }
+  const { O, helpers: [ben] } = await setUp(t, ['Ben'], (H) => {
+    const db = H.engine.localDb
+    const put = db.put.bind(db)
+    db.put = async (key, value, ...rest) => {
+      if (saving.started || value?.answer !== 'approved') return put(key, value, ...rest)
+      saving.started = true
+      await new Promise((r) => setTimeout(r, 1500))
+      const out = await put(key, value, ...rest)
+      saving.done = true
+      return out
+    }
+  })
+  await waitFor('the approval is being saved', () => saving.started)
+  assert.equal(saving.done, false, 'still being saved')
+
+  await ben.H.call('help:leave', { groupId: ben.groupId })
+  await waitFor('the approval is saved', () => saving.done)
+  assert.deepEqual(await ben.H.call('help:mine', {}), [], 'gone from the helper and stays gone')
+  await waitFor('the owner shows Ben as left', async () => (await listState(O, 'Ben')) === 'left')
 })
 
 test('a helper who leaves while the owner is offline is handled when the owner is back', async (t) => {
