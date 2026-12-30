@@ -25,12 +25,12 @@ const dateWords = (ms: number) => new Date(ms).toLocaleDateString(undefined, { d
 
 // The alerts this phone should have, or null when the worklet did not answer:
 // then what is pending is left alone.
-export async function planAlerts (call: Call): Promise<any[] | null> {
+export async function planAlerts (call: Call, hideNames = false): Promise<any[] | null> {
   const now = Date.now()
   const res = await call('follow:list', { date: schedule.ymdOf(now) })
   if (res?.error) return null
   const follows = res?.result ?? res ?? []
-  return planFollowAlerts(Array.isArray(follows) ? follows : [], { now, timeWords, dateWords })
+  return planFollowAlerts(Array.isArray(follows) ? follows : [], { now, timeWords, dateWords, hideNames })
 }
 
 // Returns how many are now pending.

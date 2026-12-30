@@ -57,10 +57,12 @@ function pillsFor (f, date, today) {
 //   follows       the reply to follow:list; `zone` is the clock their times are in
 //   now           ms
 //   timeWords, dateWords  as for lastUpdateWords
+//   hideNames     name no medicine and no person
 // Returns [{ id, at, title, body, shareId }], soonest first, at most `limit`
 // per-pill alerts and then the daily checks.
-function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, limit = MAX_ALERTS } = {}) {
+function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, hideNames = false, limit = MAX_ALERTS } = {}) {
   const out = []
+  if (hideNames) follows = (follows || []).map((f) => f && { ...f, ownerName: '' })
   for (const f of follows || []) {
     if (!f || f.revoked || !f.alerts || f.alerts.pills !== true) continue
     const today = clockIn(f.zone, now).date
@@ -78,7 +80,7 @@ function planFollowAlerts (follows, { now = Date.now(), timeWords, dateWords, li
           at,
           shareId: f.shareId,
           title: (f.ownerName || '').trim() || 'PearCare',
-          body: 'No sign yet that ' + name + ' marked their ' + inSentence(e.label) + '. ' +
+          body: 'No sign yet that ' + name + ' marked their ' + (hideNames ? 'pills' : inSentence(e.label)) + '. ' +
             (last ? 'Last update from their phone: ' + last + '.' : 'No update from their phone yet.'),
         })
       }
@@ -104,7 +106,7 @@ function planChecks (follows, { now, dateWords }) {
   const one = people.length === 1 ? people[0] : null
   const names = people.map((p) => p.name || 'someone')
   const news = !one
-    ? 'No news lately from ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + '.'
+    ? people.every((p) => !p.name) ? 'No news lately from the people you follow.' : 'No news lately from ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + '.'
     : Number.isFinite(one.last) && one.last > 0
       ? 'No news from ' + (one.name ? one.name + "'s" : 'their') + ' phone since ' + dateWords(one.last) + '.'
       : 'No news from ' + (one.name ? one.name + "'s" : 'their') + ' phone yet.'

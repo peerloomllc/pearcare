@@ -24,11 +24,12 @@ import { excludeFromBackup } from '../modules/backup-exclusion'
 import { requestLocalNetworkPermission } from '../modules/local-network'
 import {
   setupNotifications, notificationsStatus, requestNotifications, openNotificationSettings, exactAlarmStatus,
-  openExactAlarmSettings, syncReminders, remindLater,
+  openExactAlarmSettings, syncReminders, remindLater, hideNames,
 } from '../lib/reminders'
 import { drainTaps, onTapQueued, clearTaps } from '../lib/taps'
 import { sendBackup, saveBackup, pickBackup, openBackup, readBackupPassword, forgetBackupPassword, deleteBackupCopies } from '../lib/backup'
 import { notifyHelpRequest } from '../lib/helpAlerts'
+import { namesHidden } from '../lib/hideNames'
 import { syncKeepConnected, stopKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
 
 const APP_STORE_DIR = 'pearcare'
@@ -671,6 +672,11 @@ export default function Shell () {
           return reply(id, await keepConnectedInfo(call))
         case 'shell:keepConnected:set':
           return reply(id, await setKeepConnected(call, !!args?.on))
+        case 'shell:hideNames:get':
+          return reply(id, { on: await namesHidden() })
+        case 'shell:hideNames:set':
+          await hideNames(call, !!args?.on)
+          return reply(id, { on: await namesHidden() })
         case 'shell:alarms:status':
           return reply(id, await exactAlarmStatus())
         case 'shell:alarms:open': {
