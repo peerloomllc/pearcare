@@ -124,6 +124,10 @@ Slice 1 (one person, one phone, no sharing UI):
   phone backups or a direct move (`plugins/with-android-backup-exclusion.js`,
   `modules/backup-exclusion`).
 - `modules/local-network` makes iPhone ask for the local network at the first start.
+- Only for this phone, owned by the shell: "Hide names on the lock screen"
+  (`lib/hideNames.ts`, `reminderWords` in `src/voices.js`), "Lock the app"
+  (`lib/appLock.tsx`, the cover in `app/index.tsx`), "Erase PearCare from this phone"
+  (`shell:erase`). DECISIONS 2026-12-30.
 - About page (`src/ui/About.jsx`); donations hidden on iOS by
   `SHOW_DONATIONS_IOS` in `src/ui/donations.js`.
 

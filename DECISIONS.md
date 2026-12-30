@@ -2,6 +2,17 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - Hiding names, erasing and locking are switches of this phone
+Tier: T1.
+Names stay in notifications unless the person hides them, because many people need to
+read which pill it is without opening the app. The lock (from PearPetal) is off by
+default and uses the phone's own unlock. PearCare has no code of its own, so nobody can
+be locked out for good: when the phone's code is gone, the lock turns itself off.
+The lock covers the screen only. The worklet runs, reminders ring, and "Took it" and
+"Later" work without unlocking. Turning the lock on does not hide names in reminders.
+Android keeps no picture of PearCare for the app switcher, also with the lock off: a
+cover drawn by the app comes too late for it.
+
 ## 2026-12-30 - A helper link that ends unused changes the care log's keys
 Tier: T3 (when the care log moves). Proposal approved by Tim 2026-12-30.
 Context: a "Can help" link carries the keys of the care log.
