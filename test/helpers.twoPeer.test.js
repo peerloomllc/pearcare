@@ -159,6 +159,10 @@ test('a helper asks with a link, waits, is approved by the owner and helps; reus
   await X.call('help:join', { link: late.link, displayName: 'Mallory' })
   await waitFor('the late request is refused', async () => (await X.call('help:mine', {}))[0]?.state === 'expired')
   assert.deepEqual((await O.call('help:list', {})).map((x) => x.state), ['waiting', 'expired'])
+  // Open again until Ben is removed: a link that ran out moves the log on the next tick
+  // (test/linksEnd.multiPeer.test.js), and this test looks at the old base.
+  await X.call('help:leave', { groupId })
+  await O.engine.localDb.put(lateRow, cur)
 
   // Approve: the helper becomes a writer, but not an indexer.
   await O.call('help:approve', { inv: waiting.inv })
@@ -173,7 +177,7 @@ test('a helper asks with a link, waits, is approved by the owner and helps; reus
   assert.equal(member.role, 'helper')
   assert.equal(member.displayName, 'Ben')
   assert.equal(member.writerKey, b4a.toString(hb.local.key, 'hex'))
-  assert.deepEqual((await O.call('help:list', {})).map((x) => x.state), ['helping', 'expired'])
+  assert.deepEqual((await O.call('help:list', {})).map((x) => x.state), ['helping', 'open'])
 
   // The person Ben helps is a profile on his phone, and it is the one shown.
   const st = await H.call('care:status', {})
@@ -214,6 +218,7 @@ test('a helper asks with a link, waits, is approved by the owner and helps; reus
   // Stop helping: he is no longer a writer and the app stops showing Rose. The
   // profile moves to a fresh care base (nobody else helps, so the old one is
   // dropped at once); the invite that ran out stays in the list.
+  await O.engine.localDb.put(lateRow, { ...cur, expiresAt: Date.now() - 1 })
   const res = await O.call('help:remove', { inv: waiting.inv })
   assert.ok(res.movedTo && res.movedTo !== groupId)
   await waitFor('the helper sees he was removed', async () => (await H.call('help:mine', {}))[0]?.state === 'removed')
