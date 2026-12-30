@@ -2,6 +2,24 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-29 - A backup file with a password the person chooses
+Tier: T3 (a new file format)
+Context: someone who loses their only phone lost every medicine and the whole care log.
+Choice: one file, locked with a password (Argon2id, 64 MB and 4 rounds, then
+XSalsa20-Poly1305). It holds what people entered and no secret keys. Opening it makes a
+new care log per person, written and signed by the new phone, with only the rows that
+1.0.0 and later know. People who marked something come back as removed members, so the
+record still names them; helpers and family are invited again. Whoever is already on the
+phone is skipped, told apart by the profile's `createdAt`. Items count from the day of
+opening (`since`), so the days nobody knows about do not show as missed. A helper can
+make a backup of the person they help. Today asks for one when a person has a single
+phone, and it is only a card.
+Alternatives: the keys in the file (two phones would write as one); five words made by
+the app as the password; a copy in a cloud (Apple does not allow health data in iCloud).
+Consequence: without the password nobody can open the file. The phone keeps it in its
+secure storage and Settings shows it. A backup is as old as the day it was made.
+Rollback: revert, but keep opening files that were already made.
+
 ## 2026-12-29 - A new phone starts again, and nothing goes into phone backups
 Tier: T3 (device keys)
 Context: the storage refuses data that was copied from another phone, so that two

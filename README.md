@@ -45,6 +45,9 @@ PearCare has no central server. Your care log is not stored with PeerLoom or any
 ### How sync works
 When phones are online at the same time, on the same Wi-Fi or anywhere on the internet, they find each other through a distributed hash table (DHT), much like BitTorrent, and sync directly. If two phones cannot reach each other directly, a PeerLoom relay passes on the encrypted data. The relay cannot read it. You can turn this off with "Connect anywhere" in Settings > Connection.
 
+### Backup File
+One file, locked with a password you choose, holds the people you look after, their medicines and the whole care log. Send it to yourself or to someone you trust and open it on a new phone. Someone who helps can make one too. Helpers and family are invited again afterwards.
+
 ### Optional PeerLoom Seeder
 If you run a [PeerLoom Seeder](https://github.com/peerloomllc/peerloom-seeder) on a computer you trust, it keeps an encrypted copy so updates reach the other phones while yours is off. It is off unless you set it up.
 
@@ -91,7 +94,8 @@ PearCare is a reminder app. It does not give medical advice and does not replace
 - **Phones sync when they are online at the same time**, unless a PeerLoom Seeder is running. You can always read and mark your own care log offline.
 - **Reminders are set up to 14 days ahead.** iOS allows only 64 at a time, so an iPhone with many pills a day has about 3 days. Open PearCare every few days so they keep coming. If they run out, a notice asks you to open it, once a day for a week.
 - **iOS pauses apps in the background**, so on an iPhone sync happens while PearCare is open.
-- **Nobody else keeps a copy.** With PearCare on one phone only, losing that phone loses the care log. Link a second phone or tablet in Settings, and link a new phone before you clear the old one.
+- **Nobody else keeps a copy.** With PearCare on one phone only, losing that phone loses the care log. Link a second phone or tablet, or make a backup in Settings. Link a new phone before you clear the old one.
+- **A forgotten backup password cannot be recovered.** While the phone works, Settings shows it.
 - **No web or desktop version** - there is no server to show one.
 
 ---

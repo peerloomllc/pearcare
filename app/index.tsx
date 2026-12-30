@@ -26,6 +26,7 @@ import {
   openExactAlarmSettings, syncReminders, remindLater,
 } from '../lib/reminders'
 import { drainTaps, onTapQueued, clearTaps } from '../lib/taps'
+import { sendBackup, saveBackup, pickBackup, openBackup, readBackupPassword, forgetBackupPassword, deleteBackupCopies } from '../lib/backup'
 import { notifyHelpRequest } from '../lib/helpAlerts'
 import { syncKeepConnected, stopKeepConnected, isKeepingConnected, keepConnectedInfo, setKeepConnected } from '../lib/keepConnected'
 
@@ -95,11 +96,12 @@ function sendToWorklet (msg: any) {
 // a screen that never loads.
 const IPC_TIMEOUT_MS = 20_000
 const IPC_TIMEOUT_SLOW_MS = 120_000
-const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status', 'device:consumePairLink', 'device:startPairing', 'device:remove', 'help:remove'])
+const SLOW_METHODS = new Set(['init', 'profile:create', 'care:status', 'device:consumePairLink', 'device:startPairing', 'device:remove', 'help:remove', 'backup:make'])
 // Pairing with a seeder waits up to its 5-minute pairing window (core's
 // PAIR_WINDOW_MS); answering "could not reach" after 20 s while it was still
 // trying sent the person away from a pairing that might have worked.
-const PAIR_METHODS = new Set(['seeder:pair'])
+// A long care log takes a while to open from a backup.
+const PAIR_METHODS = new Set(['seeder:pair', 'backup:open'])
 const IPC_TIMEOUT_PAIR_MS = 330_000
 function callRaw (method: string, args: any = {}): Promise<any> {
   return new Promise((resolve) => {
@@ -216,6 +218,7 @@ async function startWorkletOnce ({ startOver = false } = {}): Promise<string | n
   try { await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory! + APP_STORE_DIR, { intermediates: true }) } catch {}
   await excludeFromBackup(`${dataDir}/${APP_STORE_DIR}`)
   await excludePageFromBackup()
+  await deleteBackupCopies()
   // Have iOS ask about the local network, so phones on the same Wi-Fi connect directly
   // (modules/local-network, from PearNote). No-op off iOS.
   requestLocalNetworkPermission()
@@ -517,6 +520,19 @@ export default function Shell () {
         // stops a second, web-style prompt.
         // A plain name for this device, used when the person has not named it
         // (Settings > Your devices): the model on Android, iPhone or iPad on iOS.
+        case 'shell:backup:password':
+          return reply(id, { password: await readBackupPassword() })
+        case 'shell:backup:send':
+        case 'shell:backup:save':
+        case 'shell:backup:pick': {
+          // The page is not reloaded after these, however long the other app was open.
+          _osUiActive = true
+          try {
+            return reply(id, method === 'shell:backup:pick' ? await pickBackup() : await (method === 'shell:backup:send' ? sendBackup : saveBackup)(call, args || {}))
+          } finally { if (_backgroundedAt === 0) _osUiActive = false }
+        }
+        case 'shell:backup:open':
+          return reply(id, await openBackup(call, String(args?.password || '')))
         case 'shell:deviceModel': {
           const k: any = (Platform as any).constants || {}
           const android = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim()
@@ -616,6 +632,8 @@ export default function Shell () {
           let filesGone = false
           if (!startOver) try { await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true }); filesGone = true } catch {}
           try { await SecureStore.deleteItemAsync(MNEMONIC_STORE_KEY) } catch {}
+          await forgetBackupPassword()
+          await deleteBackupCopies()
           try { await AsyncStorage.clear() } catch {}
           try { await Notifications.cancelAllScheduledNotificationsAsync() } catch {}
           try { await Notifications.dismissAllNotificationsAsync() } catch {}

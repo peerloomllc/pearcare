@@ -127,4 +127,4 @@ function twiceWords (marks, timeWords) {
   return s.charAt(0).toUpperCase() + s.slice(1) + '.'
 }
 
-module.exports = { marksOf, addMark, takeBack, markState, givenTwice, twiceWords }
+module.exports = { marksOf, rowOf, addMark, takeBack, markState, givenTwice, twiceWords }

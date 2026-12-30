@@ -8,7 +8,7 @@ const OWNER = 'owner'
 
 //   entry    a careEntries entry (src/careProfiles.js)
 //   profile  the profile row
-// Returns { personOf(device), who(mark), several }.
+// Returns { personOf(device), nameOf(person), who(mark), several }.
 //   personOf  the same answer for every phone of one person
 //   who       { at, me, name } for a mark; name is '' when it is not known
 //   several   more than one person has ever been on this record
@@ -33,6 +33,7 @@ async function readPeople (ctx, entry, profile) {
   const persons = new Set([...members.keys()].map(personOf))
   return {
     personOf,
+    nameOf,
     who: (mark) => { const p = personOf(mark.by); return { at: mark.at, me: p === me, name: nameOf(p) } },
     several: persons.size > 1,
   }

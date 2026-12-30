@@ -40,7 +40,7 @@ const CALL_TIMEOUT_MS = 30_000
 const SLOW = new Set(['profile:create', 'care:status', 'help:remove', 'device:remove', 'device:consumePairLink', 'device:startPairing'])
 const VERY_SLOW = new Set(['seeder:pair'])
 // These wait on a system dialog or settings screen.
-const UNBOUNDED = new Set(['shell:notifications:request', 'shell:alarms:open'])
+const UNBOUNDED = new Set(['shell:notifications:request', 'shell:alarms:open', 'shell:backup:send', 'shell:backup:save', 'shell:backup:pick', 'shell:backup:open'])
 
 export function call (method, args) {
   if (SCREENSHOT_SCENE != null) return screenshotCall(method, args || {})
