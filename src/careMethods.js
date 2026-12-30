@@ -28,6 +28,7 @@ const seeders = require('./seeders')
 const relay = require('./relay')
 const ownDevices = require('./ownDevices')
 const move = require('./careMove')
+const backup = require('./backup')
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
 
@@ -526,6 +527,23 @@ async function dropEverywhere (ctx, bootstrap) {
   for (const p of await s.paired()) s.drop(p.seederKey, bootstrap).catch(() => {})
 }
 
+// Point a new own profile at care base `g`. Returns its profileId.
+async function addOwnProfile (ctx, g, { kind }) {
+  const profileId = newEntityId()
+  await putPersonal(ctx, 'profile', 'profile:' + profileId, signPersonal(ctx, {
+    profileId,
+    kind,
+    careBaseKey: g.bootstrap,
+    careEncKey: g.encryptionKey,
+    // Also kept so the base can be rejoined through core (its topic comes from
+    // groupKey). Additive v1 fields.
+    groupId: g.groupId,
+    groupKey: g.groupKey,
+    createdAt: Date.now(),
+  }))
+  return profileId
+}
+
 // --- methods --------------------------------------------------------------
 
 const { rediscover } = require('./rediscover')
@@ -631,18 +649,7 @@ const methods = {
     await putCare(ctx, g.groupId, wire.memberKey(me), { pubkey: me, role: 'owner', addedBy: me, addedAt: now })
     await putCare(ctx, g.groupId, 'profile', { kind, name: cleanText(name, 80), createdAt: now })
 
-    const profileId = newEntityId()
-    await putPersonal(ctx, 'profile', 'profile:' + profileId, signPersonal(ctx, {
-      profileId,
-      kind,
-      careBaseKey: g.bootstrap,
-      careEncKey: g.encryptionKey,
-      // Also kept so the base can be rejoined through core (its topic comes from
-      // groupKey). Additive v1 fields.
-      groupId: g.groupId,
-      groupKey: g.groupKey,
-      createdAt: now,
-    }))
+    const profileId = await addOwnProfile(ctx, g, { kind })
     if (add) await profiles.setActive(ctx, profileId)
     // Seeders already chosen back this profile up too; helpers learn them here.
     if ((await seeders.ownSeeders(ctx.localDb)).length) await refreshSeederProfiles(ctx).catch(() => {})
@@ -764,6 +771,29 @@ const methods = {
     await nameOwner(ctx)
     if (changed) await refreshShares(ctx)
     return { ok: true, changed }
+  },
+
+  // The backup file (src/backup.js). The shell sends or saves the text of backup:make
+  // and then calls backup:done.
+  //   care  a helped profile: only that person. Without it, everyone looked after here.
+  'backup:make': async ({ password, care } = {}, ctx) => ({
+    text: await backup.make(ctx, { password, care, me: await ownerName(ctx), voiceOf: async (id) => (await prefFor(ctx, id)).voice }),
+  }),
+  'backup:done': async ({ care } = {}, ctx) => { await backup.done(ctx, { care }); return { ok: true } },
+  'backup:status': async ({ care } = {}, ctx) => backup.status(ctx, { care, linked: (await methods['device:list']({}, ctx)).some((d) => !d.self && !d.removed) }),
+  'backup:later': async ({ care } = {}, ctx) => { await backup.later(ctx, { care }); return { ok: true } },
+  // Open one: adds the people in it who are not on this phone yet.
+  'backup:open': async ({ text, password } = {}, ctx) => {
+    const r = await backup.open(ctx, { text, password, addProfile: (g, p) => addOwnProfile(ctx, g, p) })
+    for (const a of r.added) if (VOICE_IDS.includes(a.voice)) await methods['pref:set']({ voice: a.voice, care: a.profileId }, ctx)
+    if (r.empty) await methods['profile:archive']({ care: r.empty }, ctx)
+    if (r.added.length) {
+      await profiles.setActive(ctx, r.added[0].profileId)
+      if (r.me && !(await ownerName(ctx))) await methods['me:set']({ name: r.me }, ctx)
+      else await nameOwner(ctx)
+      if ((await seeders.ownSeeders(ctx.localDb)).length) await refreshSeederProfiles(ctx).catch(() => {})
+    }
+    return r
   },
 
   // The phone owner's own name: how family and helpers see them.

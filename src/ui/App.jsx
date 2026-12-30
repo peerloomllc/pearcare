@@ -11,7 +11,7 @@
 //   approved the person helped is a profile on Today, with a switcher when there are two.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives } from '@phosphor-icons/react'
+import { CheckSquare, Square, MinusSquare, CaretRight, Plus, Check, Bell, Warning, BellRinging, UsersThree, TextAa, HandHeart, DeviceMobile, X, HardDrives, LockKey } from '@phosphor-icons/react'
 import { call, on, haptic, plainError } from './ipc.js'
 import { SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 import { VOICES, MOVES, MOVE_LIBRARY, EAT_PROMPT, lineFor, namePreview, helperReminder } from '../voices.js'
@@ -19,6 +19,7 @@ import About, { DonationNudge } from './About.jsx'
 import WhatsNew, { readWhatsNew } from './WhatsNew.jsx'
 import Sharing, { NewShare, Invite } from './Sharing.jsx'
 import SeederSection from './Seeder.jsx'
+import BackupSection, { BackupCard, OpenBackup } from './Backup.jsx'
 import YourDevices, { nameSelfOnce } from './Devices.jsx'
 import { HelpRequests, HelperList, MyHelpCards, PeopleIHelp, NewHelper, HelpInvite } from './Helping.jsx'
 import { SharedWithMe, JoinFollow, FollowList, useFollows } from './Follow.jsx'
@@ -235,12 +236,12 @@ export default function App () {
   const [backDepth, setBackDepth] = useState(() => getBackDepth())
   useEffect(() => subscribeBackDepth(setBackDepth), [])
   useEffect(() => {
-    const canGoBack = backDepth > 0 || tour || screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about' || screen.name === 'join'
+    const canGoBack = backDepth > 0 || tour || screen.name === 'edit' || screen.name === 'settings' || screen.name === 'about' || screen.name === 'join' || screen.name === 'backup'
     call('shell:navState', { canGoBack }).catch(() => {})
     return on('back', () => {
       if (popBackLayer()) return
       if (tour) { setTour(false); return }
-      setScreen(screen.name === 'join' && screen.back ? screen.back : { name: home })
+      setScreen(screen.back || { name: home })
     })
   }, [backDepth, tour, screen, home])
 
@@ -284,6 +285,21 @@ export default function App () {
       />
     )
   }
+  if (screen.name === 'backup') {
+    return (
+      <OpenBackup
+        onBack={() => setScreen(screen.back)}
+        onDone={async (r) => {
+          await loadStatus()
+          if (!r.added.length) return setScreen(screen.back)
+          store.set(SETUP_KEY, 'done')
+          await call('shell:notifications:request', {}).catch(() => {})
+          call('shell:reminders:sync', {}).catch(() => {})
+          setScreen({ name: 'today' })
+        }}
+      />
+    )
+  }
   if (screen.name === 'setup') {
     return (
       <Setup
@@ -299,6 +315,7 @@ export default function App () {
         reload={loadStatus}
         onFollow={() => setScreen({ name: 'join', back: { name: 'setup', step: 'me' } })}
         onLink={() => setScreen({ name: 'join', mode: 'pair', back: { name: 'setup', step: 'me' } })}
+        onBackup={() => setScreen({ name: 'backup', back: { name: 'setup', step: 'me' } })}
       />
     )
   }
@@ -310,7 +327,7 @@ export default function App () {
   // Top-level screens: scrolling content over the tab bar.
   let body
   const join = () => setScreen({ name: 'join', back: screen })
-  if (screen.name === 'settings') body = <Settings key={status?.profileId || 'none'} status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} />
+  if (screen.name === 'settings') body = <Settings key={status?.profileId || 'none'} status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} onBackup={() => setScreen({ name: 'backup', back: screen })} />
   else if (screen.name === 'about') body = <About onTour={status?.hasProfile || status?.helping > 0 ? () => setTour(true) : null} />
   else if (home === 'shared') {
     body = <SharedWithMe onAdd={join} onSetUp={startSetup} />
@@ -435,7 +452,7 @@ function PictureCard ({ pic, label, sub, on: isOn, onPick, size = 88 }) {
   )
 }
 
-function Setup ({ step, steps, status, go, reload, onFollow, onLink }) {
+function Setup ({ step, steps, status, go, reload, onFollow, onLink, onBackup }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [kind, setKind] = useState(status?.hasProfile ? status.kind : null)
@@ -469,6 +486,7 @@ function Setup ({ step, steps, status, go, reload, onFollow, onLink }) {
             <button className='btn' disabled={!me.trim()} onClick={save}>Next</button>
             <button className='btn plain' onClick={onFollow}>Someone sent me a PearCare link</button>
             <button className='btn plain' onClick={onLink}>I already use PearCare on another phone</button>
+            <button className='btn plain' onClick={onBackup}>I have a backup file</button>
           </>
         )}
       >
@@ -982,6 +1000,8 @@ function Today ({ status, open, reload, onSetUp }) {
           </div>
         </>
       )}
+
+      {!removedHere && <BackupCard key={'backup:' + active.id} active={active} onLink={() => { store.set(SETTINGS_OPEN_KEY, 'devices'); open({ name: 'settings' }) }} />}
 
       {lookAfter
         ? (
@@ -1545,7 +1565,7 @@ function defaultTextSize (status) {
 
 const SETTINGS_OPEN_KEY = 'pearcare:settingsOpen'
 
-function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
+function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup }) {
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
   const [items, setItems] = useState([])
   const [notifOk, setNotifOk] = useState(null)
@@ -1651,6 +1671,10 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow }) {
           <YourDevices status={status} reload={reload} />
         </Collapsible>
       )}
+
+      <Collapsible title='Backup' icon={LockKey} {...sec('backup')}>
+        <BackupSection status={status} onOpenFile={onBackup} />
+      </Collapsible>
 
       {own && (
         <Collapsible title='Connection' icon={HardDrives} {...sec('connection')}>

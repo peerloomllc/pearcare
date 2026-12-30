@@ -144,7 +144,13 @@ iPhone invite links open the app when built with `PEARCARE_ASSOCIATED_DOMAINS=1`
   `src/ui/Seeder.jsx`): personal row `seeders`, profile.seeders for helpers,
   per-viewer `seeder` on the `view:` row. DECISIONS 2026-11-30.
 
-Not built yet: showing the recovery phrase, backup file.
+- Backup file: `src/backupFile.js` (the locked file, Argon2id and XSalsa20-Poly1305),
+  `src/backup.js` (what is in it, opening it as a new care log signed by this phone,
+  when Today asks for one), methods `backup:make|done|status|later|open`, `lib/backup.ts`
+  (send, save, pick, the password in the secure storage), UI in `src/ui/Backup.jsx`.
+  Messages of its errors are shown as they are. DECISIONS 2026-12-29.
+
+Not built yet: showing the recovery phrase.
 
 ## Tests with several phones
 

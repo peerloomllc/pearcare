@@ -26,6 +26,7 @@ const deviceLink = load('deviceLink')
 
 const own = {
   'raw:get': async ({ groupId, key }, ctx) => (await ctx.bases.get(groupId)?.view.get(key))?.value ?? null,
+  'raw:local': async ({ key }, ctx) => (await ctx.localDb.get(key))?.value ?? null,
   // The profile row of an own profile.
   'raw:profile': async ({ care }, ctx) => (await ctx.bases.get((await deviceLink.getPersonal(ctx.localDb, 'profile:' + care)).groupId).view.get('profile')).value,
 }

@@ -174,7 +174,7 @@ export default function YourDevices ({ status, reload }) {
   return (
     <>
       <p className='muted'>Use PearCare on your own phone and tablet. They share one care log and stay in step.</p>
-      {list && list.length === 1 && <p id='only-phone'><b>PearCare is only on this phone.</b> If it gets lost or breaks, the medicines and the care log are gone. Link a second phone or tablet and both have everything.</p>}
+      {list && list.length === 1 && <p id='only-phone'><b>PearCare is only on this phone.</b> If it gets lost or breaks, the medicines and the care log are gone. Link a second phone or tablet and both have everything, or make a backup in Settings, Backup.</p>}
       <p className='muted'>Getting a new phone? Link it here before you clear the old one.</p>
       {(list || []).map((d) => (
         <div className='card' key={d.pubkey}>

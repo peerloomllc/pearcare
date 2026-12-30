@@ -91,7 +91,7 @@ export default function SeederSection () {
     <>
       <ConnectAnywhere />
       <label>Seeder</label>
-      <p className='muted'>A PeerLoom Seeder is a small computer that stays on, run by you or someone you trust. It keeps a locked copy of your care logs, so helpers and family get updates while your phone is off. It cannot bring your care logs back if you lose this phone. Off unless you add one.</p>
+      <p className='muted'>A PeerLoom Seeder is a small computer that stays on, run by you or someone you trust. It keeps a locked copy of your care logs, so helpers and family get updates while your phone is off. It cannot bring your care logs back if you lose this phone, a backup can. Off unless you add one.</p>
       {(list || []).map((s) => (
         <div className='card' key={s.seederKey}>
           <CardHead title={list.length > 1 ? 'Seeder ' + (list.indexOf(s) + 1) : 'Your seeder'}>
@@ -120,7 +120,7 @@ export default function SeederSection () {
         {sheet === 'busy' && <p className='muted' style={{ textAlign: 'center' }}>Talking to the seeder. This can take a minute or two.</p>}
         {sheet && sheet.done && (
           <>
-            <p style={{ textAlign: 'center' }}>It now keeps your phones, helpers and family in step when they are not online together. It cannot bring your care logs back if you lose this phone.</p>
+            <p style={{ textAlign: 'center' }}>It now keeps your phones, helpers and family in step when they are not online together. It cannot bring your care logs back if you lose this phone, a backup can (Settings, Backup).</p>
             <button className='btn' onClick={() => setSheet(null)}>Done</button>
           </>
         )}

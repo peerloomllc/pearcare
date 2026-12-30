@@ -31,7 +31,11 @@ export default function Copied () {
         <p style={{ marginBottom: 0 }}>Do not clear the old phone before that.</p>
       </div>
       <div className='card'>
-        <b>You have no other phone with your PearCare</b>
+        <b>You have a backup file</b>
+        <p style={{ marginBottom: 0 }}>What is in it comes back. Tap the button below, then "I have a backup file".</p>
+      </div>
+      <div className='card'>
+        <b>You have neither</b>
         <p>Your medicines, reminders and care log do not come back. You add them again and invite your helpers and family again.</p>
         <p style={{ marginBottom: 0 }}>For people you help, ask for a new invite.</p>
       </div>
