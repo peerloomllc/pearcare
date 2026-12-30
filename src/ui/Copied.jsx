@@ -37,7 +37,8 @@ export default function Copied () {
       </div>
       <p className='muted'>The copy stays on this phone, but PearCare cannot open it.</p>
       {failed && <p className='banner' role='alert'>PearCare could not start again. Close it completely and open it again.</p>}
-      <div className='foot'>
+      {/* Always in view: the page is longer than the screen, and nothing else says there is a button. */}
+      <div className='foot' style={{ position: 'sticky' }}>
         <button className='btn' disabled={busy} onClick={start}>{busy ? 'Starting...' : 'Start again on this phone'}</button>
       </div>
     </div>
