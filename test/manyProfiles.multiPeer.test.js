@@ -19,6 +19,7 @@ const createTestnet = require('@hyperswarm/testnet')
 const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyCareOp } = require('../src/careWire')
 const admission = require('../src/admission')
+const { linkPhone } = require('./support/linkPhone')
 
 const dirs = []
 const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-many-')); dirs.push(d); return d }
@@ -105,8 +106,7 @@ test('one phone, two people: linking, a later profile, a helper on one and remov
   const mumGroup = await groupOf(A, mum)
 
   // B links and gets both, writable.
-  const pairing = await A.call('device:startPairing', {})
-  await B.call('device:consumePairLink', { url: pairing.url })
+  await linkPhone(A, B)
   await waitFor('B can write Rose', () => B.engine.bases.get(roseGroup)?.writable === true)
   await waitFor('B can write Mum', () => B.engine.bases.get(mumGroup)?.writable === true)
   await waitFor('B lists both', async () => (await B.call('care:status', {})).profiles.filter((p) => p.own).length === 2)

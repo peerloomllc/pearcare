@@ -19,6 +19,7 @@ const createTestnet = require('@hyperswarm/testnet')
 const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyCareOp } = require('../src/careWire')
 const admission = require('../src/admission')
+const { linkPhone } = require('./support/linkPhone')
 
 const SEEDER = path.join(__dirname, '..', '..', 'peerloom-seeder', 'src', 'seeder.js')
 const haveSeeder = fs.existsSync(SEEDER) && fs.existsSync(path.join(__dirname, '..', '..', 'peerloom-seeder', 'node_modules', 'blind-peer'))
@@ -110,8 +111,7 @@ const personal = async (p, key) => (await p.engine.localDb.get('personal:' + key
 
 // Link B to A (A has its own profile) and wait until B is a full own device.
 async function link (A, B) {
-  const pairing = await A.call('device:startPairing', {})
-  await B.call('device:consumePairLink', { url: pairing.url })
+  await linkPhone(A, B)
   await waitFor('B has the profile', async () => (await B.call('care:status', {})).hasProfile)
   await waitFor('A lists B', async () => (await A.call('device:list', {})).some((d) => d.pubkey === pk(B) && !d.self))
 }

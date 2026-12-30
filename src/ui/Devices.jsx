@@ -66,7 +66,8 @@ function LinkSheet ({ onDone }) {
   useEffect(() => {
     const offs = [
       on('paired', () => { linkedRef.current = true; setLinked(true); haptic('success') }),
-      on('pairingFailed', (d) => setMsg('Linking did not work' + (d?.message ? ': ' + d.message : '.') + ' Make a new code and try again.')),
+      // LinkConfirm says why. The code no longer works, so back to "Show the code".
+      on('pairingFailed', () => setCode(null)),
     ]
     const t = setInterval(() => setTick((n) => n + 1), 15_000)
     return () => { offs.forEach((f) => f()); clearInterval(t); if (!linkedRef.current) call('device:cancelPairing', {}).catch(() => {}) }
@@ -102,7 +103,7 @@ function LinkSheet ({ onDone }) {
   const left = minutesLeft(code.expiresAt)
   return (
     <>
-      <p style={{ textAlign: 'center' }}>Open PearCare on the other device, tap <b>I already use PearCare on another phone</b> and scan this code.</p>
+      <p style={{ textAlign: 'center' }}>Open PearCare on the other device, tap <b>I already use PearCare on another phone</b> and scan this code. Both then show a number to compare.</p>
       <QrImage text={code.url} />
       <p className='muted' style={{ textAlign: 'center' }}>It works for {left} more {left === 1 ? 'minute' : 'minutes'}, for one device. Do not send it to anyone.</p>
       {msg && <p className='banner'>{msg}</p>}

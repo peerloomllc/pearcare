@@ -2,6 +2,18 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - Linking a device asks first and shows the same number on both
+Tier: T3 (the own-device link). Proposal approved by Tim 2026-12-29.
+Decision: device-link runs with `confirmLink: true` (0.5.1). The phone with the care log
+asks "Link this device?" with the other device's model, both show the same six digits,
+and only a tap on Link hands anything over. Cancel closes the code for good. The link
+carries `v=2`; a phone or a link without it is refused with what to update.
+Consequences: both devices need this version to link. Devices that are linked already are
+not affected. Linking waits for a person, so `device:consumePairLink` can take the full
+10 minutes of the code; without a connection it still gives up after 90 seconds.
+`LinkConfirm` is rendered in main.jsx, outside App, because the question can come on any
+screen.
+
 ## 2026-12-29 - A backup file with a password the person chooses
 Tier: T3 (a new file format)
 Context: someone who loses their only phone lost every medicine and the whole care log.

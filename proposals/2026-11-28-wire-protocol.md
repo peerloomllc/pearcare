@@ -130,6 +130,9 @@ pear://pearcare/pair?...   (device-link's pair link grammar)
   `expires` at most 10 minutes ahead and ends the pairing session then (the
   library's own session is 15 minutes); the library ends it after one device
   links. A phone that already has its own profile refuses the link.
+- Amended 2026-12-30: the link carries `&v=2`. The showing device asks before it
+  hands anything over, and both devices show the same six digits (device-link's
+  `confirmLink`). A link or a device without it is refused.
 - Admission (amended 2026-11-29, `src/ownDevices.js`): during the handshake
   `collectGroups` hands the new device the keys of the own care base (the one
   `profile:{profileId}` names now) and every view base still shared, each with

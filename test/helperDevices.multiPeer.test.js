@@ -21,6 +21,7 @@ const { createGroupEngine } = require('@peerloom/core/engine')
 const { signValue } = require('@peerloom/core/records')
 const { applyCareOp } = require('../src/careWire')
 const admission = require('../src/admission')
+const { linkPhone } = require('./support/linkPhone')
 
 const dirs = []
 const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pearcare-hdev-')); dirs.push(d); return d }
@@ -115,8 +116,7 @@ const writable = (p, groupId) => !!p.engine.bases.get(groupId)?.writable
 const personal = async (p, key) => (await p.engine.localDb.get('personal:' + key).catch(() => null))?.value || null
 
 async function link (A, B) {
-  const pairing = await A.call('device:startPairing', {})
-  await B.call('device:consumePairLink', { url: pairing.url })
+  await linkPhone(A, B)
   await waitFor('B has the profile', async () => (await B.call('care:status', {})).hasProfile)
   await waitFor('A lists B', async () => (await A.call('device:list', {})).some((d) => d.pubkey === pk(B) && !d.self))
 }

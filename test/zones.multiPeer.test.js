@@ -4,6 +4,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { testNet, letHelp, waitFor } = require('./support/phones')
+const { linkPhone } = require('./support/linkPhone')
 const { planWindow } = require('../src/schedule')
 const { planFollowAlerts } = require('../src/followAlerts')
 
@@ -78,8 +79,7 @@ test('whose clock moves when a phone travels', async (t) => {
 
   // A tablet at home in London is linked and opened: it changes nothing.
   const tab = await net.phone({ tz: LONDON })
-  const { url } = await ann.call('device:startPairing')
-  await tab.call('device:consumePairLink', { url })
+  await linkPhone(ann, tab)
   await waitFor('the tablet may write', async () => (await tab.call('device:linkStatus')).writable)
   await tab.call('phone:note', { zone: LONDON })
   await tab.call('phone:note', { zone: LONDON })

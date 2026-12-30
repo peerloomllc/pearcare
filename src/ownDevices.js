@@ -42,7 +42,7 @@ const { signAddWriter, mintRevokeWriter } = require('./admission')
 const { toInviteKey } = require('./shareLink')
 const { encodePairLink, parsePairLink, pairLinkExpired, PAIR_TTL_MS } = require('./pairLink')
 const deviceLink = require('./deviceLink')
-const { getDeviceLink, putPersonal, getPersonal, listPersonal, republishMirror, adoptPersonalRow } = deviceLink
+const { getDeviceLink, currentDeviceLink, setPhoneName, putPersonal, getPersonal, listPersonal, republishMirror, adoptPersonalRow } = deviceLink
 const profiles = require('./careProfiles')
 const move = require('./careMove')
 const helpers = require('./helpers')
@@ -549,7 +549,8 @@ async function requireOwnOwner (ctx) {
 
 const methods = {
   // The phone that has the profile: a pair link to show as a QR. Ten minutes,
-  // one device (device-link ends the session once a device links).
+  // one device (device-link ends the session once a device links). This phone asks
+  // before it links: 'pairingConfirm', answered with device:answerPairing.
   'device:startPairing': async (_args, ctx) => {
     const st = ensure(ctx)
     await requireOwnOwner(ctx)
@@ -573,7 +574,7 @@ const methods = {
       if (typeof timer.unref === 'function') timer.unref()
       st.pairing = { topic: inv.topicHex, expiresMs, timer }
     }
-    const url = encodePairLink({ topic: inv.topicHex, handshake: inv.handshakeHex, identity: inv.identityHex, expiresMs: st.pairing.expiresMs })
+    const url = encodePairLink({ topic: inv.topicHex, handshake: inv.handshakeHex, identity: inv.identityHex, expiresMs: st.pairing.expiresMs, v: inv.v })
     return { url, expiresAt: st.pairing.expiresMs }
   },
 
@@ -585,24 +586,55 @@ const methods = {
     return { ok: true }
   },
 
-  // The new phone: read the link and link. Resolves once device-link has the
-  // personal base; the profile, the plan and the log follow as they sync.
-  'device:consumePairLink': async ({ url } = {}, ctx) => {
+  // What LinkConfirm shows when the page was loaded again: the open question (this
+  // phone has the care log) or the number (this is the new phone).
+  'device:pairingStatus': async () => {
+    const dl = currentDeviceLink()
+    const { confirm = null, number = null } = dl ? dl.getPairingStatus() : {}
+    return { confirm, number }
+  },
+
+  // The person's answer to 'pairingConfirm'. No closes the code for good.
+  'device:answerPairing': async ({ id, yes } = {}, ctx) => {
+    const dl = await getDeviceLink(ctx)
+    const ok = await dl.answerPairing(id, yes === true)
+    if (yes !== true) ctx.emit('pairingFailed', { code: 'cancelled' })
+    return { ok }
+  },
+
+  // The new phone: read the link and link. The other phone asks first and shows
+  // `phoneName` there. Resolves once device-link has the personal base; the profile,
+  // the plan and the log follow as they sync. { cancelled: true } when the person
+  // cancels here.
+  'device:consumePairLink': async ({ url, phoneName } = {}, ctx) => {
     let parsed
     try { parsed = parsePairLink(url) } catch { throw new Error('This is not a PearCare link from your other phone. Check you copied all of it.') }
     if (pairLinkExpired(parsed)) throw new Error('This code has run out. Make a new one on your other phone.')
     if (await profiles.ownProfileRow(ctx)) throw new Error('This phone already has its own PearCare. Only a phone that has not been set up can be linked.')
     const dl = await getDeviceLink(ctx)
-    // device-link waits until the link runs out; give up sooner (the shell
-    // allows a slow method 120 s) and end the session so a retry can start.
+    // device-link waits until the link runs out; give up sooner and end the session
+    // so a retry can start. Not while the number shows: then the other phone waits
+    // for the person.
     let timer = null
     const timeout = new Promise((_resolve, reject) => {
-      timer = setTimeout(() => {
-        try { dl.cancelPairing() } catch {}
+      const check = () => {
+        if (dl.getPairingStatus().number) { timer = setTimeout(check, CONSUME_TIMEOUT_MS); return }
         reject(new Error('Could not reach your other phone. Check that PearCare is open on both and that both are online, then try again.'))
-      }, CONSUME_TIMEOUT_MS)
+        try { dl.cancelPairing() } catch {}
+      }
+      timer = setTimeout(check, CONSUME_TIMEOUT_MS)
     })
-    try { await Promise.race([dl.consumePairLink(parsed), timeout]) } finally { clearTimeout(timer) }
+    setPhoneName(phoneName)
+    try {
+      await Promise.race([dl.consumePairLink(parsed), timeout])
+    } catch (e) {
+      if (e?.code === 'stopped') return { cancelled: true }
+      if (/expired/.test(e?.message)) throw new Error('This code has run out. Make a new one on your other phone.')
+      throw e
+    } finally {
+      clearTimeout(timer)
+      ctx.emit('pairingNumber', { number: null })
+    }
     ensure(ctx)
     return { ok: true }
   },

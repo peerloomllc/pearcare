@@ -183,8 +183,9 @@ export function SharedWithMe ({ onAdd, onSetUp }) {
 // Paste the link (skipped when it came from opening a link), then their own
 // name. A "Can see" link goes on to the cards; a "Can help" link (sharing
 // slice step 4) asks the owner and goes to Today, where the request waits.
-export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoined }) {
-  const [step, setStep] = useState(given ? (isPairText(given) ? 'pair' : 'name') : 'link')
+// `linked`: this phone was just linked and only waits for the care log.
+export function JoinFollow ({ link: given, defaultName = '', mode, linked = false, onBack, onJoined }) {
+  const [step, setStep] = useState(linked ? 'pair' : given ? (isPairText(given) ? 'pair' : 'name') : 'link')
   const [link, setLink] = useState(given || '')
   const [name, setName] = useState(defaultName)
   const [msg, setMsg] = useState('')
@@ -209,8 +210,11 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
     setBusy(true)
     setMsg('')
     try {
-      await call('device:consumePairLink', { url: link.trim() })
-      if (!aliveRef.current) return
+      if (!linked) {
+        const r = await call('device:consumePairLink', { url: link.trim() })
+        if (!aliveRef.current) return
+        if (r?.cancelled) { setBusy(false); return }
+      }
       setLinking(true)
       const start = Date.now()
       while (aliveRef.current && Date.now() - start < 120_000) {
@@ -231,6 +235,7 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
     }
     if (aliveRef.current) setBusy(false)
   }
+  useEffect(() => { if (linked) pair() }, [])
   const join = async () => {
     setBusy(true)
     setMsg('')
@@ -275,7 +280,7 @@ export function JoinFollow ({ link: given, defaultName = '', mode, onBack, onJoi
         <>
           <h1>Link this phone</h1>
           <p>This phone becomes yours too: the same care log and the same reminders as your other phone.</p>
-          <p className='muted'>Only use a code from your own phone. Keep both phones open and close together.</p>
+          <p className='muted'>Only use a code from your own phone. Keep both phones open and close together. Both then show a number to compare.</p>
           {linking && <p className='voice' style={{ textAlign: 'center' }}>Linking. Your care log is on its way...</p>}
         </>
       )}

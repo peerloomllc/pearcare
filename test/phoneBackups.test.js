@@ -34,7 +34,7 @@ test('copied data is only set aside after the person asked for it', () => {
   assert.equal(shell.split('restartWorklet({ startOver })').length - 1, 1)
   assert.match(shell, /if \(startOver && !_copied\) return replyError/)
   assert.match(read('src/ui/Copied.jsx'), /onClick=\{start\}/)
-  assert.match(read('src/ui/main.jsx'), /window\.__pearCopied \? <Copied \/> : <App \/>/)
+  assert.match(read('src/ui/main.jsx'), /window\.__pearCopied \? <Copied \/> : <><App \/>/)
 })
 
 test('iPhone: the local network question has its text and the service it looks for', () => {

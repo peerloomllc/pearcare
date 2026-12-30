@@ -8,6 +8,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { testNet, waitFor, released } = require('./support/phones')
+const { linkPhone } = require('./support/linkPhone')
 
 const DATE = new Date().toLocaleDateString('sv').replace(/-/g, '')
 
@@ -36,8 +37,14 @@ for (const tag of [null, 'v1.0.2']) {
 
     // The old phone still has everything, also with the new version.
     old = await net.phone({ dataDir: oldDir, src })
-    const { url } = await old.call('device:startPairing')
-    await phone.call('device:consumePairLink', { url })
+    if (src) {
+      // It has to be updated before it can link.
+      const { url } = await old.call('device:startPairing')
+      await assert.rejects(phone.call('device:consumePairLink', { url }), /Update the app on your other device first/)
+      await old.stop()
+      old = await net.phone({ dataDir: oldDir })
+    }
+    await linkPhone(old, phone)
     await waitFor('the new phone shows Rose', async () => { const s = await phone.call('care:status'); return s.hasProfile && s.ready && s.name === 'Rose' })
     await waitFor('the pill and the mark are back', async () => (await phone.call('today:get', { date: DATE })).find((o) => o.itemId === itemId)?.status === 'done')
   })
