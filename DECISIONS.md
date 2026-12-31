@@ -2,6 +2,18 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - Pills at the same time are one reminder
+Tier: T1 (one phone, nothing stored or sent changes)
+Context: five pills at 8:00 were five reminders and five taps.
+Choice: pills of one person at the same set time ring as one, with an id of their own
+(`src/together.js`). Every pill keeps its own `log:` row: the buttons queue one tap per
+pill. An answered pill leaves the reminder, on screen too, without ringing again.
+"After done" pills stay on their own, their next time depends on each answer.
+Alternatives: one row for the group (rejected: older versions, helpers and family read
+one row per pill).
+Consequence: an iPhone keeps more days ahead within its 64. Two people who both answer a
+group still get one "marked twice" notice per pill.
+
 ## 2026-12-30 - Pills for certain weekdays, and what family expects on them
 Tier: T2 (what a share sends)
 Context: the plan could always hold `schedule.days` (1 is Monday), but no screen

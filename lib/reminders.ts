@@ -19,6 +19,9 @@
 // Every occurrence's notification id is 'occ:{yyyymmdd}:{itemId}:{slot}', so it
 // can be cancelled by the occurrence it belongs to. A "Later" repeat is
 // 'later:' + that id, the second ring of an unanswered pill 'again:' + it.
+// Pills of one person at the same time are one reminder with an id of its own
+// (src/together.js) and `itemIds` in its data, comma separated: "Took them all"
+// marks each of them. One that is answered leaves the reminder, on screen too.
 // Viewer alerts for people this phone follows are 'see:' ids (lib/followAlerts.ts);
 // they count toward the same 60.
 //
@@ -39,6 +42,8 @@ const schedule = require('../src/schedule')
 const voices = require('../src/voices')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { clockIn, instantIn } = require('../src/zone')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { togetherId, pillsAt, openPillsAt } = require('../src/together')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { planReminders, keepOpenTimes, parseReminderId, pendingState, AGAIN_MS, KEEP_OPEN_DAYS, KEEP_OPEN_ID } = require('../src/reminderPlan')
 
@@ -65,6 +70,15 @@ export async function setupNotifications () {
   // Same action ids, so the native tap handlers need nothing new.
   await Notifications.setNotificationCategoryAsync('give', [
     { identifier: 'took', buttonTitle: 'Gave it', options: { opensAppToForeground: false } },
+    { identifier: 'later', buttonTitle: 'Later', options: { opensAppToForeground: false } },
+  ]).catch(() => {})
+  // Several pills at once (src/together.js).
+  await Notifications.setNotificationCategoryAsync('pills', [
+    { identifier: 'took', buttonTitle: 'Took them all', options: { opensAppToForeground: false } },
+    { identifier: 'later', buttonTitle: 'Later', options: { opensAppToForeground: false } },
+  ]).catch(() => {})
+  await Notifications.setNotificationCategoryAsync('giveall', [
+    { identifier: 'took', buttonTitle: 'Gave them all', options: { opensAppToForeground: false } },
     { identifier: 'later', buttonTitle: 'Later', options: { opensAppToForeground: false } },
   ]).catch(() => {})
   await Notifications.setNotificationCategoryAsync('nudge', [
@@ -135,14 +149,17 @@ export async function openExactAlarmSettings (): Promise<boolean> {
 function contentFor (o: any, plan: any) {
   const who = (o.care && plan.people && plan.people[o.care]) || plan
   const { title, body } = voices.reminderWords(o, who, plan.hideNames)
-  const data: any = { occ: o.id, date: o.date, itemId: o.itemId, slot: o.slot, type: o.type, at: o.at, v: SET_VERSION }
+  const give = who.kind && who.kind !== 'self'
+  const data: any = { occ: o.id, date: o.date, slot: o.slot, type: o.type, at: o.at, v: SET_VERSION }
+  if (o.pills) data.itemIds = o.pills.map((p: any) => p.itemId).join(',')
+  else data.itemId = o.itemId
   if (o.afterDoneMs > 0) data.afterDoneMs = o.afterDoneMs
   if (o.zone) data.zone = o.zone
   return {
     title,
     body,
     sound: 'default',
-    categoryIdentifier: o.type === 'pill' ? (who.kind && who.kind !== 'self' ? 'give' : 'pill') : 'nudge',
+    categoryIdentifier: o.type !== 'pill' ? 'nudge' : o.pills && o.pills.length > 1 ? (give ? 'giveall' : 'pills') : give ? 'give' : 'pill',
     data,
     // iPhone: a pill comes through Focus, Sleep and the Scheduled Summary
     // (needs the time-sensitive entitlement in app.json).
@@ -150,8 +167,11 @@ function contentFor (o: any, plan: any) {
   }
 }
 
-// The occurrence a pending reminder belongs to, from the plan's item.
-function occurrenceOf (item: any, k: { occId: string, date: string, slot: string }, at: number, plan: any) {
+// The occurrence a reminder belongs to, from the plan's items: one of them, or the
+// pills still open at one time.
+function occurrenceOf (k: any, at: number, plan: any, answered: (occId: string) => boolean) {
+  if (!k.itemId) return { id: k.occId, zone: plan.people?.[k.care]?.zone, date: k.date, slot: k.slot, at, type: 'pill', care: k.care, pills: openPillsAt(plan.items, k, answered) }
+  const item = plan.items.find((i: any) => i.itemId === k.itemId)
   return { id: k.occId, zone: plan.people?.[item.care]?.zone, date: k.date, itemId: item.itemId, slot: k.slot, at, type: item.type, name: item.name, moves: item.moves, care: item.care, afterDoneMs: schedule.afterDoneMs(item.schedule?.afterDone) || undefined }
 }
 
@@ -192,6 +212,13 @@ export function syncReminders (call: Call): Promise<any> {
   return _running
 }
 
+const answeredIn = (plan: any) => (occId: string) => !!plan?.status?.['log:' + occId.slice('occ:'.length)]
+
+// A reminder shown again without ringing. On Android the immediate trigger says so
+// (plugins/with-android-care-taps.js), in front of PearCare on iPhone 'passive'
+// (app/index.tsx).
+const QUIET: any = Platform.OS === 'ios' ? { sound: false, interruptionLevel: 'passive' } : {}
+
 async function syncOnce (call: Call) {
   if (!(await notificationsGranted())) return { scheduled: 0, reason: 'notifications off' }
   const now = Date.now()
@@ -201,7 +228,7 @@ async function syncOnce (call: Call) {
   if (plan) plan.hideNames = await namesHidden()
   const status: Record<string, string> = plan?.status || {}
   const lastDone: Record<string, number> = plan?.lastDone || {}
-  const answered = (occId: string) => !!status['log:' + occId.slice('occ:'.length)]
+  const answered = answeredIn(plan)
   // Current expected occurrence id for each active afterDone item (past or
   // future), so completing it early cancels stale 'later:' snoozes and
   // dismisses any delivered notification from the prior cycle.
@@ -237,12 +264,14 @@ async function syncOnce (call: Call) {
     else if (state === 'cancel') await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
     else {
       open.add(id)
-      const ringsAt = (n.trigger as any)?.value
-      if (rearm && ringsAt > now) {
-        const k = parseReminderId(id)
-        const item = items.find((i: any) => i.itemId === k.itemId)
-        await Notifications.scheduleNotificationAsync({ identifier: id, content: contentFor(occurrenceOf(item, k, at, plan), plan), trigger: triggerFor(ringsAt, false) }).catch(() => {})
-      }
+      // iPhone does not say when a reminder rings. One put off has it in its data.
+      const was = n.content.data as any
+      const ringsAt = (n.trigger as any)?.value ?? was.ringsAt ?? (id.startsWith('again:') ? at + AGAIN_MS : 0)
+      if (!(ringsAt > now)) continue
+      const content = contentFor(occurrenceOf(parseReminderId(id), at, plan, answered), plan)
+      if (!rearm && was.itemIds === content.data.itemIds) continue
+      content.data.ringsAt = ringsAt
+      await Notifications.scheduleNotificationAsync({ identifier: id, content, trigger: triggerFor(ringsAt, false) }).catch(() => {})
     }
   }
   const seeRoom = alerts ? alerts.length : await countPending()
@@ -258,11 +287,20 @@ async function syncOnce (call: Call) {
   try { if (alerts) seeCount = await setAlerts(alerts, CHANNEL_ID) } catch (e: any) {
     console.warn('[reminders] follow alerts failed: ' + (e?.message ?? String(e)))
   }
-  // A reminder already on screen for something now marked goes away too.
+  // A reminder already on screen for something now marked goes away too. One for
+  // several pills stays with the ones still open, and does not ring again.
   try {
     for (const n of await Notifications.getPresentedNotificationsAsync()) {
       const data = (n.request.content.data as any) || {}
       const occ = data.occ
+      if (data.itemIds) {
+        const o = occurrenceOf(parseReminderId(occ), data.at, plan, answered)
+        const shown = data.itemIds.split(',')
+        o.pills = o.pills!.filter((p: any) => shown.includes(p.itemId))
+        if (!o.pills.length) await Notifications.dismissNotificationAsync(n.request.identifier).catch(() => {})
+        else if (o.pills.length < shown.length) await Notifications.scheduleNotificationAsync({ identifier: n.request.identifier, content: { ...contentFor(o, plan), ...QUIET }, trigger: Platform.OS === 'android' ? { channelId: CHANNEL_ID } : null }).catch(() => {})
+        continue
+      }
       const itemId = data.itemId || (typeof occ === 'string' ? occ.split(':')[2] || '' : '')
       if (typeof occ === 'string' && (answered(occ) || staleAfterDone(occ, itemId))) await Notifications.dismissNotificationAsync(n.request.identifier).catch(() => {})
     }
@@ -277,7 +315,7 @@ async function syncOnce (call: Call) {
     if (open.has(id)) continue // "Later" moved it
     const content = contentFor(o, plan)
     const was = have.get(id)?.content
-    const same = was && was.data?.v === SET_VERSION && was.data?.at === o.at && (was.data?.afterDoneMs || 0) === (o.afterDoneMs || 0) && (was.data?.zone || '') === (o.zone || '') && was.title === content.title && was.body === content.body
+    const same = was && was.data?.v === SET_VERSION && was.data?.at === o.at && was.data?.itemIds === content.data.itemIds && (was.data?.afterDoneMs || 0) === (o.afterDoneMs || 0) && (was.data?.zone || '') === (o.zone || '') && was.title === content.title && was.body === content.body
     if (same && !rearm) { unchanged++; continue }
     try {
       // The same id replaces the one that is set, with no gap in between.
@@ -326,7 +364,8 @@ async function syncKeepOpen (occ: any[], rearm: boolean): Promise<number | null>
 
 // "Later" from the Today screen: the same repeat the notification's Later
 // button schedules natively ('later:' + occurrence id, 10 minutes on), so a
-// "Took it" on either path cancels it in syncReminders.
+// "Took it" on either path cancels it in syncReminders. A pill that rings with
+// others is put off with all of them that are open.
 export const LATER_MINUTES = 10
 export async function remindLater (call: Call, o: { date: string, itemId: string, slot: string }) {
   const res = await call('plan:get', { from: o.date, days: 1 })
@@ -335,13 +374,15 @@ export async function remindLater (call: Call, o: { date: string, itemId: string
   if (plan) plan.hideNames = await namesHidden()
   const item = (plan?.items || []).find((i: any) => i.itemId === o.itemId)
   if (!item) return { error: 'item not found' }
-  const occ = schedule.occurrenceId(o)
+  const k = { date: o.date, slot: o.slot, care: item.care }
+  const several = item.type === 'pill' && !schedule.isAfterDone(item) && pillsAt(plan.items, k).length > 1
+  const occ = several ? togetherId(k) : schedule.occurrenceId(o)
   const at = Date.now() + LATER_MINUTES * 60 * 1000
-  const laterId = 'later:' + occ
   const plannedAt = /^\d{4}$/.test(o.slot) ? instantIn(plan.people?.[item.care]?.zone, o.date, schedule.timeOfSlot(o.slot)) : Date.now()
-  const content = contentFor(occurrenceOf(item, { occId: occ, date: o.date, slot: o.slot }, plannedAt, plan), plan)
-  await Notifications.scheduleNotificationAsync({ identifier: laterId, content, trigger: triggerFor(at, false) })
+  const content = contentFor(occurrenceOf(parseReminderId(occ), plannedAt, plan, answeredIn(plan)), plan)
+  const put = (id: string, ringsAt: number) => Notifications.scheduleNotificationAsync({ identifier: id, content: { ...content, data: { ...content.data, ringsAt } }, trigger: triggerFor(ringsAt, false) })
+  await put('later:' + occ, at)
   // The second ring moves with it.
-  if (item.type === 'pill') await Notifications.scheduleNotificationAsync({ identifier: 'again:' + occ, content, trigger: triggerFor(at + AGAIN_MS, false) })
+  if (item.type === 'pill') await put('again:' + occ, at + AGAIN_MS)
   return { at }
 }

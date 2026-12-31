@@ -44,6 +44,11 @@ Slice 1 (one person, one phone, no sharing UI):
   2026-12-29. A viewer's `member:` row is the exception: no extra fields there.
 - `src/marks.js` - who marked a dose and when (`also`, `undone`, "marked twice"),
   names from `src/people.js`; `lib/twiceNotice.ts` shows the notice.
+- `src/together.js` - pills of one person at the same set time are one reminder
+  (`occ:{date}:all-{care}:{slot}`, `itemIds` in its data) and one card on Today.
+  Each pill keeps its own `log:` row: a tap is queued once per pill, "Later" puts off
+  all that are open, an answered one leaves the reminder without ringing.
+  `test/reminderSync.test.js` runs `lib/reminders.ts` against a stand-in phone.
 - `src/zone.js` - clock times in a named time zone. A profile entry's `zone` is
   null when its times are on this phone's clock (`zoneFor` in
   `src/careProfiles.js`). The shell tells the worklet the phone's zone with

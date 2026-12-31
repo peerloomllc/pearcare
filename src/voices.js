@@ -10,6 +10,9 @@
 // Lines are app constants. None of them cross the wire; the chosen voice is in
 // the personal base pref:{profileId} row.
 
+const { partOfDay } = require('./shareProjection')
+const { listNames } = require('./together')
+
 const VOICES = [
   { id: 'caring', label: 'Caring adult child', sample: 'Just checking you took your morning pills. Love you.' },
   { id: 'nagging', label: 'Nagging best friend', sample: 'Pills. Now. I will keep asking, you know I will.' },
@@ -172,6 +175,9 @@ const LINES = {
   },
 }
 
+// Lines that only read well about one pill.
+const FOR_ONE = /misses you|\{pill\} (feels|is) /
+
 // Notification titles per type.
 const TITLES = { pill: 'Pill time', move: 'Time to move', eat: 'Protein check', check: 'To do' }
 
@@ -190,12 +196,13 @@ function hashIndex (seed, n) {
 //   voice  voice id
 //   vars   { pill?, person?, move? }
 //   seed   anything stable for the occurrence (its id), picks among the lines
-function lineFor ({ kind = 'self', type, voice = DEFAULT_VOICE, vars = {}, seed = '' } = {}) {
+//   many   {pill} is several pills, so not a line written for one
+function lineFor ({ kind = 'self', type, voice = DEFAULT_VOICE, vars = {}, seed = '', many = false } = {}) {
   const byKind = LINES[kind] || LINES.self
   const byType = byKind[type] || byKind.pill
   const all = byType[voice] || byType[DEFAULT_VOICE]
   // Lines with {person} are used only when the person gave a first name.
-  const lines = vars.person ? all : all.filter((l) => !l.includes('{person}'))
+  const lines = all.filter((l) => (vars.person || !l.includes('{person}')) && !(many && FOR_ONE.test(l)))
   let line = lines[hashIndex(seed, lines.length)]
   const pool = Array.isArray(vars.moves) && vars.moves.length ? vars.moves : MOVES
   const move = vars.move || pool[hashIndex(seed + ':move', pool.length)]
@@ -230,12 +237,33 @@ function helperReminder ({ type, person = '', pill = '' } = {}) {
   return { title: (who ? who + ': ' : '') + (name || 'To do'), body: who ? 'Time to do this for ' + who + '.' : 'Time to do this.' }
 }
 
+// "Morning pills", for a pet "Morning medicines".
+const togetherWords = (slot, kind) => partOfDay(slot) + (kind === 'pet' ? ' medicines' : ' pills')
+
+// "Morning pills: 5", or "Mum's morning pills: 5" for someone else.
+//   o    { slot, pills }
+//   who  as for reminderWords
+function togetherTitle (o, who) {
+  const other = who.helped || (who.kind && who.kind !== 'self')
+  const words = togetherWords(o.slot, who.kind)
+  return (other && who.name ? who.name + "'s " + words.toLowerCase() : words) + ': ' + o.pills.length
+}
+
+// The voice's line about several pills at once.
+const togetherLine = (o, who, person) => lineFor({ kind: who.kind, type: 'pill', voice: who.voice, vars: { pill: togetherWords(o.slot).toLowerCase(), person }, seed: o.id, many: true })
+  .replace(/([.!?] )([a-z])/g, (_, end, c) => end + c.toUpperCase())
+
 // Title and body of a reminder's notification.
-//   o     the occurrence { id, type, name, moves }
+//   o     the occurrence { id, type, name, moves }, or { id, slot, pills } (src/together.js)
 //   who   the person { helped, kind, name, voice }
 //   hide  name no medicine and no person ("Hide names on the lock screen")
 function reminderWords (o, who, hide = false) {
   const other = who.helped || (who.kind && who.kind !== 'self')
+  if (o.pills && o.pills.length > 1) {
+    if (hide) return other ? { title: 'Time for some pills', body: 'Open PearCare to see who they are for.' } : { title: 'Time for your pills', body: 'Open PearCare to see which ones.' }
+    return { title: togetherTitle(o, who), body: listNames(o.pills) + '.' + (other ? '' : '\n' + togetherLine(o, who, who.name)) }
+  }
+  if (o.pills) o = o.pills[0]
   if (hide && other) return { title: o.type === 'pill' ? 'Time for a pill' : (TITLES[o.type] || 'Reminder'), body: 'Open PearCare to see who it is for.' }
   if (hide && o.type === 'pill') return { title: 'Time for your pill', body: 'Open PearCare to see which one.' }
   if (other) return helperReminder({ type: o.type, person: who.name, pill: o.name })
@@ -245,4 +273,4 @@ function reminderWords (o, who, hide = false) {
   }
 }
 
-module.exports = { reminderWords, helperReminder, namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }
+module.exports = { reminderWords, togetherWords, togetherLine, helperReminder, namePreview, VOICES, VOICE_IDS, DEFAULT_VOICE, MOVES, MOVE_LIBRARY, EAT_PROMPT, LINES, TITLES, lineFor }

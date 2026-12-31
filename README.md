@@ -93,7 +93,7 @@ PearCare is a reminder app. It does not give medical advice and does not replace
 ## Known Limitations
 
 - **Phones sync when they are online at the same time**, unless a PeerLoom Seeder is running. You can always read and mark your own care log offline.
-- **Reminders are set up to 14 days ahead.** iOS allows only 64 at a time, so an iPhone with many pills a day has about 3 days. Open PearCare every few days so they keep coming. If they run out, a notice asks you to open it, once a day for a week.
+- **Reminders are set up to 14 days ahead.** iOS allows only 64 at a time, so an iPhone with reminders at many different times of the day has about 3 days. Open PearCare every few days so they keep coming. If they run out, a notice asks you to open it, once a day for a week.
 - **iOS pauses apps in the background**, so on an iPhone sync happens while PearCare is open.
 - **Nobody else keeps a copy.** With PearCare on one phone only, losing that phone loses the care log. Link a second phone or tablet, or make a backup in Settings. Link a new phone before you clear the old one.
 - **A forgotten backup password cannot be recovered.** While the phone works, Settings shows it.
