@@ -56,11 +56,12 @@ differs".
 | text-secondary | #5e5546 | #bdb29f |
 | border | #ddd4c2 | #3d362c |
 | divider | #e6ddcb | #3a332a |
+| edge (text fields, a switch that is off) | #94815b | #847664 |
 | primary | #2f5a3e | #93cfa0 |
 | text-on-primary | #ffffff | #10261a |
 | note edge (accent) | #c98b4a | #c98b4a |
 
-All text pairs pass 4.5:1. Done and to-do never rely on color alone: a ticked
+All text pairs pass 4.5:1, and field edges, the off switch and its knob pass 3:1. Done and to-do never rely on color alone: a ticked
 box and a line through the text.
 
 ## Rules for new screens
