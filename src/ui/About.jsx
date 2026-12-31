@@ -7,6 +7,7 @@ import { CaretDown, CaretRight, Copy, Check, ArrowSquareOut } from '@phosphor-ic
 import { call } from './ipc.js'
 import { BottomSheet } from './components.jsx'
 import WhatsNew from './WhatsNew.jsx'
+import Licenses from './Licenses.jsx'
 import { colors as c, MONO } from './theme.js'
 import {
   LIGHTNING_ADDRESS, STRIKE_TIP_URL, BTC_ONCHAIN_ADDRESS, BUYMEACOFFEE_URL, LIGHTNING_WALLETS, showDonations,
@@ -106,6 +107,7 @@ export default function About ({ onTour }) {
   const [open, setOpen] = useState(null)
   const [sheet, setSheet] = useState(null)
   const [notes, setNotes] = useState(false)
+  const [licenses, setLicenses] = useState(false)
   const toggle = (id) => setOpen((o) => (o === id ? null : id))
   const share = () => call('shell:share', { title: 'PearCare', text: 'PearCare - care reminders for you and the people you look after. No account and no ads.\n\n' + REPO_URL }).catch(() => {})
   const donations = donationsVisible()
@@ -156,7 +158,10 @@ export default function About ({ onTour }) {
 
         <Section id='oss' title='Open source' open={open} toggle={toggle}>
           <p>PearCare is open source under the MIT license. Read the code, report a problem or help out.</p>
-          <button className='btn secondary' onClick={() => openUrl(REPO_URL)}>View on GitHub</button>
+          <div className='pair'>
+            <button className='btn secondary' onClick={() => openUrl(REPO_URL)}>View on GitHub</button>
+            <button className='btn secondary' onClick={() => setLicenses(true)}>Licenses</button>
+          </div>
         </Section>
 
         <Section id='share' title='Share the app' open={open} toggle={toggle}>
@@ -176,6 +181,7 @@ export default function About ({ onTour }) {
       <p className='muted small' style={{ textAlign: 'center', marginTop: 24 }}>Version {APP_VERSION}</p>
 
       <WhatsNew open={notes} onClose={() => setNotes(false)} />
+      <Licenses open={licenses} onClose={() => setLicenses(false)} />
       {sheet && <DonationSheet detected={sheet.detected} onClose={() => setSheet(null)} />}
     </div>
   )

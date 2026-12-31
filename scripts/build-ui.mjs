@@ -7,6 +7,7 @@
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { licenses } from './licenses.mjs'
 
 // app.json is the release version of record (it drives the store builds); the
 // About footer is stamped from it here so the two can't drift.
@@ -21,6 +22,7 @@ await build({
   define: {
     'process.env.NODE_ENV': '"production"',
     'process.env.APP_VERSION': JSON.stringify(version),
+    __LICENSES__: JSON.stringify(licenses()),
   },
   outfile: 'assets/app-ui.bundle',
   legalComments: 'none',
