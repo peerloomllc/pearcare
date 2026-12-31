@@ -12,7 +12,7 @@ const { newEntityId } = require('@peerloom/core/ids')
 const wire = require('./careWire')
 const { putRow: putCare } = require('./careRow')
 const viewWire = require('./viewWire')
-const { projectDay, projectTasks, sameEntries } = require('./shareProjection')
+const { freeDays, projectDay, projectTasks, sameEntries } = require('./shareProjection')
 const { encodeSeeLink } = require('./shareLink')
 const { dayOccurrences, answeredKeys, addDays, ymdOf, slotOf, isAfterDone, afterDoneOccurrence, plannedSince, isLate } = require('./schedule')
 const { decideDid, adhocEntries } = require('./didIt')
@@ -351,6 +351,8 @@ async function metaFor (ctx, care, share) {
   }
   if (share.scope === 'daily' && share.names === true) meta.names = true
   if (share.alerts) meta.alerts = share.alerts
+  const free = freeDays(await readItems(care.base), share.scope)
+  if (free.length) meta.free = free
   // The viewer fetches from these seeders when the owner turned it on.
   if (share.seeder === true) {
     const list = await seeders.ownSeeders(ctx.localDb)
@@ -364,6 +366,7 @@ const metaChanged = (cur, next) => !cur ||
   cur.ownerName !== next.ownerName ||
   cur.zone !== next.zone ||
   JSON.stringify(cur.owners) !== JSON.stringify(next.owners) ||
+  JSON.stringify(cur.free || []) !== JSON.stringify(next.free || []) ||
   JSON.stringify(cur.alerts || null) !== JSON.stringify(next.alerts || null)
 
 // Bring one share's view base up to date for the given dates. Writes only what

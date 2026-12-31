@@ -5,7 +5,8 @@
 //
 // View base keys:
 //   share:meta       -> singleton { ownerName, profileKind, scope, names?, owners,
-//                       alerts?, createdAt, revoked?, revokedAt? }
+//                       alerts?, free?, createdAt, revoked?, revokedAt? }
+//                       free: weekdays (1 is Monday) with nothing planned
 //   member:{pubkey}  -> the viewer's self-signed { pubkey, displayName? }
 //   day:{yyyymmdd}   -> { date, entries: [{ label, type, slot, status, at?, of?, taken? }] }
 //                       of/taken: several pills at one time, how many are taken

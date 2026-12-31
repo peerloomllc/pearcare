@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { planFollowAlerts: planAll, lastUpdateWords, entryState, inSentence } = require('../src/followAlerts')
-const { localInstant, ymdOf, addDays } = require('../src/schedule')
+const { localInstant, ymdOf, addDays, weekdayOf } = require('../src/schedule')
 
 const pad = (n) => String(n).padStart(2, '0')
 const timeWords = (ms) => { const d = new Date(ms); return d.getHours() + ':' + pad(d.getMinutes()) }
@@ -122,4 +122,70 @@ test('several people share one check a day; none without alerts or pills', () =>
   assert.equal(out[0].title, 'PearCare')
   assert.match(out[0].body, /^No news lately from Rose and Tom\. /)
   assert.deepEqual(checks([follow({ latest, alerts: null }), follow({ latest, revoked: true }), follow({ latest: null })], opts), [])
+})
+
+// A pill for certain days: their day rows of the last two weeks as follow:list gives them.
+const daily = { label: 'Heart pill', slot: '0900' }
+const monday = { label: 'Weekly pill', slot: '0800' }
+const twoWeeks = (monPills, otherPills) => Object.fromEntries(Array.from({ length: 14 }, (_, i) => addDays('20261130', -i)).map((d) => [d, weekdayOf(d) === 1 ? monPills : otherPills]))
+const names = (out, date) => out.filter((a) => a.id.includes(':' + date + ':')).map((a) => /marked their (.*?)\. /.exec(a.body)[1])
+const MON = '20261130'
+const TUE = '20261201'
+const SUN = '20261129'
+const asEntries = (list) => list.map((e) => ({ ...e, type: 'pill', status: 'open' }))
+const onDay = (date, pills, days, over = {}) => [[follow({ today: asEntries(pills), latest: { date, entries: asEntries(pills) }, days, ...over })], { ...opts, now: at(date, '07:00') }]
+
+test('a pill for Mondays: expected on Monday, not on Tuesday', () => {
+  const days = twoWeeks([monday, daily], [daily])
+  const mon = planFollowAlerts(...onDay(MON, [monday, daily], days))
+  assert.deepEqual(names(mon, MON), ['Weekly pill', 'Heart pill'])
+  assert.deepEqual(names(mon, TUE), ['Heart pill'])
+  // Seen from Sunday, with no news since.
+  const { [MON]: later, ...upToSunday } = days
+  assert.ok(later)
+  assert.deepEqual(names(planFollowAlerts(...onDay(SUN, [daily], upToSunday)), MON), ['Weekly pill', 'Heart pill'])
+  // Their phone wrote nothing today: yesterday is the latest day.
+  const tue = planFollowAlerts(...onDay(TUE, [], days, { today: null, latest: { date: MON, entries: asEntries([monday, daily]) } }))
+  assert.deepEqual(names(tue, TUE), ['Heart pill'])
+})
+
+test('without the same days a week ago every pill is still expected', () => {
+  for (const days of [undefined, {}, { [addDays(MON, -7)]: [monday, daily] }, { [addDays(TUE, -7)]: [daily] }]) {
+    assert.deepEqual(names(planFollowAlerts(...onDay(MON, [monday, daily], days)), TUE), ['Weekly pill', 'Heart pill'])
+  }
+})
+
+test('a daily pill that is new, gone or at another time is expected as it is now', () => {
+  const old = twoWeeks([daily], [daily])
+  const fresh = { label: 'New pill', slot: '1200' }
+  assert.deepEqual(names(planFollowAlerts(...onDay(MON, [daily, fresh], old)), TUE), ['Heart pill', 'New pill'])
+  assert.deepEqual(names(planFollowAlerts(...onDay(MON, [fresh], old)), TUE), ['New pill'])
+  // Changed from 9:00 to 10:00 a week ago, on the Tuesday.
+  const moved = { ...daily, slot: '1000' }
+  const days = { ...old, [addDays(TUE, -7)]: [moved] }
+  const out = planFollowAlerts(...onDay(MON, [moved], days)).filter((a) => a.id.includes(TUE))
+  assert.deepEqual(out.map((a) => a.at), [at(TUE, '12:00')])
+})
+
+test('the daily check still comes after a day with no pills', () => {
+  const days = twoWeeks([monday], [])
+  const out = checks(...onDay(TUE, [], { ...days, [TUE]: [] }))
+  assert.equal(out.length, 12)
+  assert.equal(out[0].at, at(addDays(TUE, 2), '10:00'))
+})
+
+test('no pill is expected on a weekday their phone says is free', () => {
+  const weekly = asEntries([monday])
+  const free = [2, 3, 4, 5, 6, 7]
+  // Tuesday, and nothing from their phone since Monday.
+  const f = { today: null, latest: { date: MON, entries: weekly }, days: { [MON]: [monday] }, free }
+  const ids = (date, over) => planFollowAlerts(...onDay(date, [], {}, { ...f, ...over })).filter((a) => !a.id.includes('check:')).map((a) => a.id.split(':')[2])
+  assert.deepEqual(ids(TUE), [])
+  assert.deepEqual(ids(TUE, { free: [] }), [TUE, addDays(TUE, 1)])
+  // The Monday after is expected again, from the evening before.
+  assert.deepEqual(ids(addDays(MON, 6)), [addDays(MON, 7)])
+  // A pill added for today is in today's row, which counts first.
+  assert.deepEqual(ids(TUE, { today: weekly }), [TUE])
+  // A whole-day share with tasks today and no pill entries: no pills today.
+  assert.deepEqual(ids(TUE, { free: [], tasks: [{ label: 'Task', type: 'check', slot: '0900', status: 'open' }] }), [addDays(TUE, 1)])
 })

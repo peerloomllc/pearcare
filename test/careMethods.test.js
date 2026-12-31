@@ -145,6 +145,11 @@ test('one person, one phone: profile, pills, log and today', async (t) => {
   await call('item:update', { itemId, schedule: { times: ['10:00'] } })
   assert.deepEqual((await call('today:get', { date: '20261128' })).map((o) => [o.slot, o.status]), [['0900', 'done'], ['2000', 'skipped']])
   assert.equal((await call('plan:get', { from: '20261128', days: 3 })).status['log:20261128:' + itemId + ':1000'], 'done')
+  // Only on certain days: a Saturday here. Another change keeps the days.
+  await call('item:update', { itemId, schedule: { times: ['10:00'], days: [6, 1, 6] } })
+  await call('item:update', { itemId, name: 'Weekly pill' })
+  assert.deepEqual((await call('item:list')).find((i) => i.itemId === itemId).schedule, { times: ['10:00'], days: [1, 6] })
+  assert.deepEqual(await Promise.all(['20261204', '20261205', '20261206', '20261207'].map(async (date) => (await call('today:get', { date })).length)), [0, 1, 0, 1])
   await call('item:update', { itemId, active: false })
   assert.equal((await call('today:get', { date: '20261128' })).length, 0)
   await call('item:delete', { itemId })

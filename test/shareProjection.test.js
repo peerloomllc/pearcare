@@ -2,7 +2,7 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { projectDay, partOfDay } = require('../src/shareProjection')
+const { freeDays, projectDay, partOfDay } = require('../src/shareProjection')
 
 const DATE = '20261129'
 const ID = (n) => String(n).repeat(32).slice(0, 32)
@@ -160,4 +160,22 @@ test('a dose taken before its time was changed shows once, at the time it was pl
   assert.deepEqual(projectDay({ items: [pill], logs, date: '20261201', scope: 'pills' }), [
     { label: 'Morning pills', type: 'pill', slot: '0800', status: 'done', at: 5 },
   ])
+})
+
+test('freeDays: the weekdays with nothing planned, none when something is daily or repeats', () => {
+  const on = (type, days, over = {}) => ({ itemId: 'x', type, name: 'X', schedule: { times: ['08:00'], ...(days ? { days } : {}) }, active: true, ...over })
+  assert.deepEqual(freeDays([on('pill', [1])], 'pills'), [2, 3, 4, 5, 6, 7])
+  assert.deepEqual(freeDays([on('pill', [1]), on('pill', [3, 4])], 'pills'), [2, 5, 6, 7])
+  assert.deepEqual(freeDays([on('pill', [1]), on('pill')], 'pills'), [])
+  assert.deepEqual(freeDays([on('pill', [1]), on('pill', null, { active: false }), on('pill', null, { deleted: true })], 'pills').length, 6)
+  assert.deepEqual(freeDays([on('pill', [1]), { ...on('pill'), schedule: { afterDone: { value: 1, unit: 'days' } } }], 'pills'), [])
+  // Only a whole-day share has tasks and set times for movement in it.
+  assert.deepEqual(freeDays([on('pill', [1]), on('check', [2]), on('move')], 'pills-named').length, 6)
+  assert.deepEqual(freeDays([on('pill', [1]), on('check', [2])], 'daily'), [3, 4, 5, 6, 7])
+  assert.deepEqual(freeDays([on('pill', [1]), on('move')], 'daily'), [])
+  // One without set times is only noted when it happens.
+  const noted = { ...on('pill'), schedule: { times: [] } }
+  assert.deepEqual(freeDays([on('pill', [1]), noted], 'pills').length, 6)
+  assert.deepEqual(freeDays([noted], 'pills'), [])
+  assert.deepEqual(freeDays([], 'pills'), [])
 })

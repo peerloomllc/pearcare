@@ -10,6 +10,8 @@ import { call, on, plainError } from './ipc.js'
 import { BottomSheet, RoundIcon, useBackLayer } from './components.jsx'
 import { colors as c } from './theme.js'
 import { entryState, lastUpdateWords } from '../followAlerts.js'
+import { weekdayOf } from '../schedule.js'
+import { clockIn } from '../zone.js'
 import Scanner from './Scanner.jsx'
 import NotifyButton from './NotifyButton.jsx'
 import { todayYmd, clockWords, otherClock, zoneLine } from './dates.js'
@@ -69,7 +71,8 @@ function EntryRow ({ e, zone }) {
 function FollowCard ({ f, onRemove, onStop }) {
   const name = f.ownerName || 'Someone'
   // Pills and set times, then tasks and noted entries, in time order.
-  const day = f.today || f.tasks ? [...(f.today || []), ...(f.tasks || [])].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0)) : null
+  const free = f.free?.includes(weekdayOf(clockIn(f.zone, Date.now()).date))
+  const day = f.today || f.tasks || free ? [...(f.today || []), ...(f.tasks || [])].sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0)) : null
   const last = lastUpdateWords(f.lastUpdate, { timeWords: (ms) => clockWords(ms), dateWords })
   return (
     <section className='note' aria-label={name}>

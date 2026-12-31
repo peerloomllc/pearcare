@@ -2,6 +2,20 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - Pills for certain weekdays, and what family expects on them
+Tier: T2 (what a share sends)
+Context: the plan could always hold `schedule.days` (1 is Monday), but no screen
+set it. A viewer's phone expects tomorrow what it saw last, and a day with nothing
+due sends no `day:` row, which looks the same as no news.
+Choice: "Which days" in the editor. The viewer compares with the same two weekdays a
+week earlier (`pillsFor` in `src/followAlerts.js`). `share:meta` has an optional
+`free`, the weekdays with nothing planned (`freeDays` in `src/shareProjection.js`),
+left out when there is none or when something repeats after it is done.
+Alternatives: an empty `day:` row (rejected: 1.0.2 plans the next day from the latest
+row, so after an empty day it would give no alert at all).
+Consequence: 1.0.0 to 1.0.2 ignore `free` and keep alerting on free days. Their editor
+drops `days` when it saves a pill.
+
 ## 2026-12-30 - Hiding names, erasing and locking are switches of this phone
 Tier: T1.
 Names stay in notifications unless the person hides them, because many people need to

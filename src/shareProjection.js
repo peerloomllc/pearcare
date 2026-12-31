@@ -128,4 +128,14 @@ function projectTasks ({ items, logs = {}, date, names = false, lastDone = {}, t
   return out.sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0))
 }
 
-module.exports = { projectDay, sameEntries, partOfDay, SCOPES, projectTasks }
+// The weekdays (1 is Monday) on which a share has nothing planned, so the viewer can
+// tell such a day from no news. Empty when there is none, or when something repeats
+// after it is done and so has no fixed days.
+function freeDays (items, scope) {
+  const shared = (items || []).filter((i) => i && !i.deleted && i.active !== false && (scope === 'daily' || i.type === 'pill'))
+  const planned = shared.filter((i) => i.schedule?.times?.length)
+  if (!planned.length || shared.some(isAfterDone)) return []
+  return [1, 2, 3, 4, 5, 6, 7].filter((d) => planned.every((i) => i.schedule.days?.length && !i.schedule.days.includes(d)))
+}
+
+module.exports = { freeDays, projectDay, sameEntries, partOfDay, SCOPES, projectTasks }

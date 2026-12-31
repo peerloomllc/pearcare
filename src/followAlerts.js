@@ -6,7 +6,7 @@
 // An alert is only ever "no sign yet": the viewer's copy may be out of date when
 // the owner's phone has not synced, so nothing here ever says "missed".
 
-const { ymdOf, addDays, timeOfSlot } = require('./schedule')
+const { ymdOf, addDays, timeOfSlot, weekdayOf } = require('./schedule')
 const { clockIn, instantIn } = require('./zone')
 
 const DEFAULT_GRACE_MINUTES = 120
@@ -46,11 +46,28 @@ function entryState (e, timeWords) {
 // The pill entries expected on a date. Today uses today's day: row when the
 // owner's phone has written one. Otherwise (today before their phone wrote,
 // or tomorrow) the most recent day the viewer has, with every pill "not yet":
-// plans rarely change, and the alert only says there is no sign yet.
+// plans rarely change, and the alert only says there is no sign yet. A pill can be
+// for certain days of the week, so what differed between those two weekdays a week
+// earlier differs now too. Without both of those days it stays the most recent day.
+// None on a weekday their phone says is free (`free`).
 function pillsFor (f, date, today) {
-  if (date === today && f.today) return f.today.filter((e) => e.type === 'pill')
-  const base = f.latest?.entries || []
-  return base.filter((e) => e.type === 'pill').map((e) => ({ label: e.label, type: e.type, slot: e.slot, status: 'open' }))
+  if (date === today && (f.today || f.tasks)) return (f.today || []).filter((e) => e.type === 'pill')
+  if (f.free?.includes(weekdayOf(date))) return []
+  const base = (f.latest?.entries || []).filter((e) => e.type === 'pill').map((e) => ({ label: e.label, type: e.type, slot: e.slot, status: 'open' }))
+  const then = f.latest && f.days?.[addDays(f.latest.date, -7)]
+  const same = f.days?.[addDays(date, -7)]
+  if (!then || !same) return base
+  const has = (list, e) => list.some((x) => x.label === e.label && x.slot === e.slot)
+  const named = (list, e) => list.some((x) => x.label === e.label)
+  const added = same.filter((e) => !named(then, e) && !named(base, e)).map((e) => ({ label: e.label, type: 'pill', slot: e.slot, status: 'open' }))
+  return base.filter((e) => !has(then, e) || has(same, e)).concat(added)
+}
+
+// The times of their pills on the most recent day that had any, earliest first.
+function usualSlots (f) {
+  const days = Object.keys(f.days || {}).sort().reverse().map((d) => f.days[d])
+  const pills = [(f.latest?.entries || []).filter((e) => e.type === 'pill'), ...days].find((list) => list.length) || []
+  return pills.map((e) => e.slot).filter((s) => /^\d{4}$/.test(s)).sort()
 }
 
 // The alerts the viewer's phone should have pending now.
@@ -99,7 +116,7 @@ function planChecks (follows, { now, dateWords }) {
     if (!f || f.revoked || !f.alerts || f.alerts.pills !== true) continue
     const grace = Number.isInteger(f.alerts.graceMinutes) ? f.alerts.graceMinutes : DEFAULT_GRACE_MINUTES
     const theirs = clockIn(f.zone, now).date
-    const slots = pillsFor(f, addDays(theirs, 1), theirs).map((e) => e.slot).filter((s) => /^\d{4}$/.test(s)).sort()
+    const slots = usualSlots(f)
     if (slots.length) people.push({ name: (f.ownerName || '').trim(), grace, today: theirs, zone: f.zone, slot: slots[0], last: f.lastUpdate, shareId: f.shareId })
   }
   if (!people.length) return []
