@@ -22,4 +22,4 @@ REGULATED INDUSTRY
 PearCare is a reminder and logging tool. It does not diagnose, treat or recommend medicines or doses, gives no medical advice and does not connect to any health provider or pharmacy. The person enters their own items and times. It contains no protected third-party material.
 
 PRICE
-PearCare is free: no in-app purchases, no ads and no donation options on iOS.
+PearCare is free: no in-app purchases and no ads. The About page has a "Support development" section with links for optional donations, and the app may show one reminder about it after two weeks. Donating unlocks nothing: every feature works without it.
