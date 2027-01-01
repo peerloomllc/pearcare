@@ -23,6 +23,9 @@
         "NSBonjourServices": [
           "_hyperswarm._udp",
           "_pearcarelan._tcp"
+        ],
+        "LSApplicationQueriesSchemes": [
+          "lightning"
         ]
       }
     },
