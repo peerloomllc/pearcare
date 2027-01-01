@@ -2,7 +2,7 @@
   "expo": {
     "name": "PearCare",
     "slug": "pearcare",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "newArchEnabled": true,
     "orientation": "portrait",
     "scheme": "pearcare",
@@ -13,7 +13,7 @@
       "associatedDomains": [
         "applinks:peerloomllc.com"
       ],
-      "buildNumber": "10",
+      "buildNumber": "11",
       "entitlements": {
         "com.apple.developer.usernotifications.time-sensitive": true
       },
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "com.peerloom.pearcare",
-      "versionCode": 1000002,
+      "versionCode": 1000003,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "monochromeImage": "./assets/images/monochrome-icon.png",

@@ -1,5 +1,43 @@
 [
   {
+    "version": "1.0.3",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Pills and tasks can ring on certain days of the week.",
+          "Pills at the same time are one reminder, and \"Took them all\" marks each one.",
+          "Every pill and task has a history that shows who marked it and when.",
+          "Save a backup file with a password, and open it on a new phone. You find it in Settings.",
+          "Lock PearCare with your phone's own unlock, hide names on the lock screen, or erase PearCare from a phone. All three are in Settings.",
+          "Linking a device asks on your other device first, and both show the same number, so you know it's the right one."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Please update every phone in the family. A pill for certain days only keeps its days when all phones have this version.",
+          "Reminders come back after your phone restarts or closes PearCare, and a pill nobody marked rings once more after 30 minutes.",
+          "\"Taken\" can be undone, and an early pill asks first.",
+          "When two people mark the same pill, both are kept and Today says so.",
+          "Each person's times stay in their own time zone.",
+          "A \"Can help\" link that you cancel or that runs out no longer lets anyone in, and \"Can see\" lists everyone who joined.",
+          "The text follows your phone's size until you pick one, and fields are easier to see.",
+          "Your care log is no longer copied into iCloud or Google backups. Use the backup file for a new phone."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Settings opens again on phones that help someone.",
+          "Changing the time of a pill you already took no longer asks for it again.",
+          "Phones that were offline get everything the others added in the meantime.",
+          "On iPhone, an invite link works when PearCare is closed."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.0.2",
     "sections": [
       {
