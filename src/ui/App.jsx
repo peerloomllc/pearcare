@@ -342,7 +342,7 @@ export default function App () {
   // Top-level screens: scrolling content over the tab bar.
   let body
   const join = () => setScreen({ name: 'join', back: screen })
-  if (screen.name === 'settings') body = <Settings key={status?.profileId || 'none'} status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} onBackup={() => setScreen({ name: 'backup', back: screen })} />
+  if (screen.name === 'settings') body = <Settings key={status?.profileId || 'none'} status={status} reload={loadStatus} themeMode={themeMode} setThemeMode={setThemeMode} onFollow={join} onBackup={() => setScreen({ name: 'backup', back: screen })} onSetUp={status && !status.hasProfile ? startSetup : null} />
   else if (screen.name === 'about') body = <About onTour={status?.hasProfile || status?.helping > 0 ? () => setTour(true) : null} />
   else if (home === 'shared') {
     body = <SharedWithMe onAdd={join} onSetUp={startSetup} />
@@ -1099,6 +1099,7 @@ function Today ({ status, open, reload, onSetUp }) {
       )}
 
       {status?.following > 0 && <SharedSection />}
+      {onSetUp && <button className='btn plain' onClick={onSetUp}>Set up reminders for myself</button>}
 
       <OccurrenceSheet o={sheetO} status={status} give={give} now={now} mark={mark} done={done} onClose={() => setSheetFor(null)} />
       <EarlySheet os={early} status={status} give={give} onYes={(os) => { setEarly(null); mark(os, 'done', true) }} onClose={() => setEarly(null)} />
@@ -1644,7 +1645,7 @@ const TEXT_SIZE_CHOICES = [[90, 'Small'], [100, 'Medium'], [120, 'Large'], [140,
 
 const SETTINGS_OPEN_KEY = 'pearcare:settingsOpen'
 
-function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup }) {
+function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup, onSetUp }) {
   const [voice, setVoice] = useState(status?.pref?.voice || 'plain')
   const [items, setItems] = useState([])
   const [notifOk, setNotifOk] = useState(null)
@@ -1774,6 +1775,7 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup
       )}
 
       {own && <People status={status} reload={reload} part='foot' />}
+      {!own && onSetUp && <button className='btn secondary' onClick={onSetUp}>Set up reminders for myself</button>}
       <ErasePhone onBackup={openKey === 'backup' ? null : sec('backup').onToggle} />
 
       <BottomSheet open={voiceSheet} onClose={() => setVoiceSheet(false)} title='Who should remind you?'>
