@@ -64,7 +64,7 @@ export function useMyHelp (onChange) {
 }
 
 // Approve and Decline, side by side and the same size (DESIGN.md rule 6).
-function Answer ({ h, onDone }) {
+function Answer ({ h, onDone, disabled }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const act = async (method) => {
@@ -84,8 +84,8 @@ function Answer ({ h, onDone }) {
     <>
     {err && <p className='banner' role='alert'>{err}</p>}
     <div className='pair' style={{ marginTop: 12 }}>
-      <button className='btn' data-haptic='success' disabled={busy} onClick={() => act('help:approve')}>Approve</button>
-      <button className='btn secondary' disabled={busy} onClick={() => act('help:decline')}>Decline</button>
+      <button className='btn' data-haptic='success' disabled={busy || disabled} onClick={() => act('help:approve')}>Approve</button>
+      <button className='btn secondary' disabled={busy || disabled} onClick={() => act('help:decline')}>Decline</button>
     </div>
     </>
   )
@@ -122,7 +122,15 @@ export function HelpInvite ({ invite, onDone, person }) {
   const who = invite.label || 'them'
   const [list, refresh] = useHelpers()
   const [approved, setApproved] = useState(false)
+  const [ready, setReady] = useState(false)
   const me = (list || []).find((x) => x.inv === invite.inv)
+  const waiting = Boolean(me && me.state === 'waiting')
+  useEffect(() => {
+    if (!waiting) { setReady(false); return undefined }
+    setReady(false)
+    const t = setTimeout(() => setReady(true), 1000)
+    return () => clearTimeout(t)
+  }, [waiting])
   useEffect(() => {
     if (!approved) return undefined
     haptic('success')
@@ -138,12 +146,12 @@ export function HelpInvite ({ invite, onDone, person }) {
       </div>
     )
   }
-  if (me && me.state === 'waiting') {
+  if (waiting) {
     return (
       <>
         <p style={{ textAlign: 'center', fontWeight: 700 }}>{nameOf(me)} wants to help.</p>
         <p style={{ textAlign: 'center' }}>If you approve, they see everything in {(person !== undefined ? (person ? person + "'s" : 'their') : 'your')} care log and can change it.</p>
-        <Answer h={me} onDone={(m) => { refresh(); if (m === 'help:approve') setApproved(true); else onDone() }} />
+        <Answer h={me} disabled={!ready} onDone={(m) => { refresh(); if (m === 'help:approve') setApproved(true); else onDone() }} />
       </>
     )
   }
