@@ -688,7 +688,12 @@ function NotifyStep ({ steps, back, next, kind, person }) {
       nextLabel={<><Bell size={26} />Allow</>}
       skip={go} skipLabel='Not now'
     >
-      {!isAndroid() && <p className='muted' style={{ textAlign: 'center' }}>Open PearCare every few days, so the reminders keep coming.</p>}
+      {!isAndroid() && (
+        <>
+          <p className='muted' style={{ textAlign: 'center' }}>Open PearCare every few days, so the reminders keep coming.</p>
+          <p className='muted' style={{ textAlign: 'center' }}>If you use a Focus like Do Not Disturb, turn on Time Sensitive Notifications in your iPhone's Settings &gt; Focus &gt; Do Not Disturb &gt; Apps so pill reminders still come through.</p>
+        </>
+      )}
     </StepPage>
   )
 }
@@ -1727,6 +1732,9 @@ function Settings ({ status, reload, themeMode, setThemeMode, onFollow, onBackup
         <div className='setting-row'><span>{own ? 'Reminders' : 'Notifications'}</span><b>{notifOk === null ? '...' : !notifOk ? 'Off' : quiet ? 'Silent or off' : 'On'}</b></div>
         {notifOk === false && <NotifyButton onDone={refresh}>{own ? 'Turn reminders on' : 'Turn notifications on'}</NotifyButton>}
         {notifOk && quiet && <button className='btn' onClick={() => call('shell:notifications:open', { channel: true }).catch(() => {})}>Fix this</button>}
+        {own && !isAndroid() && (
+          <p className='muted' style={{ borderTop: `1px solid ${c.divider}`, paddingTop: 8 }}>If you use a Focus like Do Not Disturb, turn on Time Sensitive Notifications in your iPhone's Settings &gt; Focus &gt; Do Not Disturb &gt; Apps so pill reminders still come through.</p>
+        )}
         {own && alarm && alarm.applies && (
           <>
             <div className='setting-row' style={{ borderTop: `1px solid ${c.divider}`, paddingTop: 8 }}><span>Ring on time (Alarms and reminders)</span><b>{alarm.allowed ? 'On' : 'Off'}</b></div>
